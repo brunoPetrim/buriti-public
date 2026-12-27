@@ -9,8 +9,12 @@
 //! (the own engine does not look at it; the flag only tells the page which engine the CHAT may use).
 //!
 //! `GET /api/translate/models` lists the translation models (catalog entries with the flag, plus installed files named
-//! `translategemma*`), whether each is installed, its size and its published per-language accuracy table
+//! `translategemma*` or `madlad400*`), whether each is installed, its size and its published per-language accuracy table
 //! (`translate_tiers`).
+//!
+//! a64: two kinds of model. The chat kind (TranslateGemma) gets a long written instruction; the `seq2seq` kind (MADLAD-400, an
+//! encoder-decoder, `src/native/seq2seq/`) gets the plain text and the target language, translates sentence by sentence and reports its
+//! progress (`buriti_progress`). `seq2seq::engine::TranslationEngine` picks the engine from the header of the file.
 
 use std::{
     collections::HashMap,
@@ -39,6 +43,7 @@ use crate::{
     embeddings::{measure_ram, plan, Mode, PlanInput},
     engine::{ChatMsg, ChatRequest, Engine},
     errcode::coded,
+    native::model::seq2seq,
     server::{active, Shared},
     translate_typed::{instruction, lang_name},
 };
@@ -69,7 +74,7 @@ fn translator(st: &Shared) -> Arc<Translator> {
     let mut reg = REGISTRY.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     reg.entry(st.port)
         .or_insert_with(|| {
-            let eng: Arc<dyn Engine> = Arc::new(crate::idle::IdleEngine::new(Arc::new(crate::native::NativeEngine::new(st.paths.clone())), st.paths.clone()));
+            let eng: Arc<dyn Engine> = Arc::new(crate::idle::IdleEngine::new(Arc::new(seq2seq::engine::TranslationEngine::new(st.paths.clone())), st.paths.clone()));
             Arc::new(Translator { engine: eng, busy: Arc::new(AtomicBool::new(false)), loaded: tokio::sync::Mutex::new(None) })
         })
         .clone()
@@ -87,6 +92,13 @@ pub struct TrModel {
     pub desc: String,
     /// the key of its accuracy table (`translate_tiers`)
     pub key: String,
+    /// an encoder-decoder translation model (sentence by sentence, plain text) instead of a chat model with an instruction
+    pub seq2seq: bool,
+}
+
+/// The catalog entries that are encoder-decoder models.
+pub fn is_seq2seq_id(id: &str) -> bool {
+    id == "madlad400-3b-mt"
 }
 
 fn is_translategemma_file(name: &str) -> bool {
@@ -94,7 +106,13 @@ fn is_translategemma_file(name: &str) -> bool {
     l.ends_with(".gguf") && l.contains("translategemma") && !l.contains("mmproj")
 }
 
-/// Catalog entries with `translation: true` plus installed local files named `translategemma*` that no entry covers.
+/// Other sizes and quantizations of the same family (`madlad400-3b-mt-q8_0.gguf`...).
+fn is_madlad_file(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    l.ends_with(".gguf") && l.contains("madlad400") && l.contains("-mt")
+}
+
+/// Catalog entries with `translation: true` plus installed local files named `translategemma*` or `madlad400*-mt*` that no entry covers.
 pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
     let mut out: Vec<TrModel> = crate::catalog::CATALOG
         .iter()
@@ -107,6 +125,7 @@ pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
             installed: models_dir.join(e.file).is_file(),
             desc: e.desc.to_string(),
             key: e.id.to_string(),
+            seq2seq: is_seq2seq_id(e.id),
         })
         .collect();
     if let Ok(rd) = std::fs::read_dir(models_dir) {
@@ -114,14 +133,16 @@ pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().to_string();
-                (is_translategemma_file(&name) && !out.iter().any(|m| m.file == name)).then(|| TrModel {
+                let madlad = is_madlad_file(&name);
+                ((is_translategemma_file(&name) || madlad) && !out.iter().any(|m| m.file == name)).then(|| TrModel {
                     id: name.clone(),
                     name: name.clone(),
                     size: e.metadata().map(|m| m.len()).unwrap_or(0),
                     file: name,
                     installed: true,
                     desc: String::new(),
-                    key: "translategemma-4b".to_string(),
+                    key: if madlad { "madlad400-3b-mt" } else { "translategemma-4b" }.to_string(),
+                    seq2seq: madlad,
                 })
             })
             .collect();
@@ -151,7 +172,10 @@ pub async fn models_handler(State(st): State<Shared>) -> Json<Value> {
     let items: Vec<Value> = list
         .iter()
         .map(|m| json!({ "id": m.id, "name": m.name, "file": m.file, "size": m.size, "installed": m.installed, "desc": m.desc,
-            "tiers": crate::translate_tiers::table_json(&m.key), "tier_cutoff": if m.key == "translategemma-4b" { json!((f64::from(crate::translate_tiers::CUTOFF_4B) * 100.0).round() / 100.0) } else { Value::Null } }))
+            "tiers": crate::translate_tiers::table_json(&m.key), "tier_cutoff": if m.key == "translategemma-4b" { json!((f64::from(crate::translate_tiers::CUTOFF_4B) * 100.0).round() / 100.0) } else { Value::Null },
+            // a64: what the page needs to know about the other kind (the languages it has; the ones probably learned without parallel text)
+            "seq2seq": m.seq2seq, "langs": if m.seq2seq { json!(seq2seq::langs::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else { Value::Null },
+            "weak_langs": if m.seq2seq { json!(seq2seq::langs::NO_PARALLEL) } else { Value::Null } }))
         .collect();
     Json(json!({ "models": items, "max_chars": MAX_CHARS }))
 }
@@ -176,6 +200,19 @@ pub fn build_prompt(source: &str, target: &str, text: &str) -> Result<String, St
         return Err(bad());
     }
     instruction(source, target, text)
+}
+
+/// The message an encoder-decoder model receives: the text as it is, the target language in the role. The source language is not told to
+/// the model (it has no place for it); it is only checked. `beams`: 1 = greedy.
+pub fn seq2seq_message(source: &str, target: &str, text: &str, beams: usize) -> Result<ChatMsg, String> {
+    if text.trim().is_empty() || text.chars().count() > MAX_CHARS || seq2seq::langs::same(source, target) {
+        return Err(coded("err_tr_bad_request", &[], "The translation request is invalid (a model, a target language and a text are required; the text has at most 20,000 characters)."));
+    }
+    let missing = |code: &str| seq2seq::langs::tag_of(code).is_none();
+    if let Some(code) = [target, source].into_iter().find(|c| missing(c) && !(*c == "auto" && !missing(target))) {
+        return Err(coded("err_tr_lang_model", &[code], format!("This translation model does not have the language '{code}'.")));
+    }
+    Ok(ChatMsg { role: seq2seq::engine::role(target, beams), content: text.trim().to_string() })
 }
 
 /// The memory rule (the one of the dedicated embedding model): resident when roomy, loaded per request when tight, a coded refusal
@@ -239,7 +276,12 @@ pub async fn handler(State(st): State<Shared>, Json(body): Json<Value>) -> Resul
         let code = crate::errcode::parse(&e).map(|(c, _, _)| c).unwrap_or_default();
         (if code == "err_tr_not_installed" { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, e)
     })?;
-    let prompt = build_prompt(&source, &target, &text).map_err(bad)?;
+    let message = if tm.seq2seq {
+        let beams = body.get("beams").and_then(Value::as_u64).map_or(1, |b| b.clamp(1, seq2seq::run::MAX_BEAMS as u64) as usize);
+        seq2seq_message(&source, &target, &text, beams).map_err(bad)?
+    } else {
+        ChatMsg { role: "user".into(), content: build_prompt(&source, &target, &text).map_err(bad)? }
+    };
     let max_tokens = body.get("max_tokens").and_then(Value::as_u64).map(|v| (v as u32).clamp(16, 8192));
 
     let tr = translator(&st);
@@ -265,7 +307,7 @@ pub async fn handler(State(st): State<Shared>, Json(body): Json<Value>) -> Resul
     };
 
     let req = ChatRequest {
-        messages: vec![ChatMsg { role: "user".into(), content: prompt }],
+        messages: vec![message],
         temperature: Some(0.0),
         max_tokens,
         stop: vec![],
@@ -351,6 +393,22 @@ mod tests {
         assert!(build_prompt("en", "pt-BR", &"x".repeat(MAX_CHARS + 1)).is_err());
         assert!(build_prompt("en", "klingon", "x").is_err());
         assert!(build_prompt("auto", "klingon", "x").is_err());
+    }
+
+    #[test]
+    fn a64_mt_the_plain_text_goes_to_an_encoder_decoder_model() {
+        let m = seq2seq_message("auto", "pt-BR", "  Hi. You?  ", 1).unwrap();
+        assert_eq!((m.role.as_str(), m.content.as_str()), ("translate:pt-BR:1", "Hi. You?"));
+        assert_eq!(seq2seq_message("en", "zh-Hant", "Hi", 4).unwrap().role, "translate:zh-Hant:4");
+        let code = |s: &str, t: &str, x: &str| crate::errcode::parse(&seq2seq_message(s, t, x, 1).err().unwrap()).unwrap().0;
+        assert_eq!(code("pt-PT", "pt-BR", "Oi"), "err_tr_bad_request", "one tag for both");
+        assert_eq!(code("en", "pt-BR", "  "), "err_tr_bad_request");
+        assert_eq!(code("en", "pt-BR", &"x".repeat(MAX_CHARS + 1)), "err_tr_bad_request");
+        assert_eq!(code("en", "klingon", "x"), "err_tr_lang_model");
+        assert_eq!(code("klingon", "en", "x"), "err_tr_lang_model");
+        assert_eq!(code("en", "auto", "x"), "err_tr_lang_model");
+        assert!(is_madlad_file("madlad400-3b-mt-q8_0.gguf") && is_madlad_file("MADLAD400-7b-MT.Q4.gguf") && !is_madlad_file("madlad.txt") && !is_madlad_file("translategemma-4b.gguf"));
+        assert!(crate::catalog::CATALOG.iter().any(|e| is_seq2seq_id(e.id) && e.translation), "the id is the one of the catalog");
     }
 
     #[test]

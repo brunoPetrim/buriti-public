@@ -130,7 +130,7 @@ async fn a40_net_the_page_and_the_api_carry_the_safety_headers() {
     assert_eq!(logo.status().as_u16(), 200);
     assert_eq!(hdr(&logo, "cache-control").as_deref(), Some("public, max-age=86400"), "a route that sets its own cache rule keeps it");
     assert!(hdr(&logo, "content-security-policy").is_none());
-    let script = client().get(url("/i18n.js")).send().await.unwrap();
+    let script = client().get(url("/lang/en.js")).send().await.unwrap();
     assert!(hdr(&script, "content-security-policy").is_none());
     assert_ne!(hdr(&script, "cache-control").as_deref(), Some("no-store"));
     let v1 = client().get(url("/v1/models")).send().await.unwrap();
@@ -176,6 +176,29 @@ async fn a40_net_the_session_token_must_match_in_full() {
     assert!(!token_matches("0123456789abcdef", TOKEN));
     assert!(!token_matches(&TOKEN.to_ascii_uppercase(), TOKEN));
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// NET-13, the rest: the settings and the list of models are open to a paired device, which needs the names and not the folders.
+#[test]
+fn a63_net_the_settings_and_the_models_show_no_folder_to_the_network() {
+    let s = Settings {
+        model_path: "C:\\Team\\models\\a.gguf".into(),
+        draft_model: "/srv/people/someone/b.gguf".into(),
+        fim_model_path: "c.gguf".into(),
+        lora: vec![crate::config::LoraEntry { path: "D:/x/adapters/d.gguf".into(), scale: 1.0 }],
+        ..Settings::default()
+    };
+    let own = settings_view(s.clone(), false);
+    assert_eq!((own.model_path.as_str(), own.lora[0].path.as_str()), (s.model_path.as_str(), "D:/x/adapters/d.gguf"), "the owner's own view does not change");
+    let net = settings_view(s, true);
+    assert_eq!(net.model_path, "a.gguf");
+    assert_eq!(net.draft_model, "b.gguf");
+    assert_eq!(net.fim_model_path, "c.gguf");
+    assert_eq!(net.lora[0].path, "d.gguf");
+    let mut m = json!({ "dir": "C:/a/models", "models": [], "free_bytes": 1 });
+    hide_owner_paths(&mut m, true);
+    assert!(m.get("dir").is_none(), "{m}");
+    assert_eq!(m["free_bytes"], 1);
 }
 
 #[test]

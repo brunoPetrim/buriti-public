@@ -57,7 +57,7 @@ const PLANT = `(() => { const p = document.createElement('p'); p.id = 'planted-t
 // contrast of text >= 4.5:1 and of field borders >= 3:1) and, last, the planted-bug proof that the contrast probe sees what it must.
 // Every screen of the program that has a button in the top bar (web/index.html): the layout, keyboard and contrast suites open all of them. A screen
 // added to the page and not here makes tools/browser-check.test.js fail (until 2026-12-25 only five of the thirteen were opened).
-const APP_TABS = ["t-chat", "t-models", "t-api", "t-cli", "t-img", "t-vid", "t-aud", "t-cmp", "t-rec", "t-lora", "t-mac", "t-cfg", "t-help"];
+const APP_TABS = ["t-chat", "t-models", "t-api", "t-cli", "t-img", "t-vid", "t-aud", "t-cmp", "t-rec", "t-agent", "t-lora", "t-mac", "t-cfg", "t-help"];
 // true when the screen of the button is the one shown: a click that opened nothing would let a probe judge the PREVIOUS screen
 const shownJs = (tabId) => `(() => { const on = [...document.querySelectorAll('section.on')]; return on.length === 1 && on[0].id === '${tabId.replace(/^t-/, "s-")}'; })()`;
 

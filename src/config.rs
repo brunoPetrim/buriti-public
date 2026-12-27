@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 /// Writes a secret (a key, a password) so that nobody else on the machine can read it, on Unix: a folder that THIS call creates
 /// is made `0700` (a folder that already exists, such as a home folder, is left as it is), and the file is created with `0600`
-/// from the start (no window with the default mode); an existing file is tightened too. On Windows the profile folder is
-/// already private to the user, so this is a plain write.
+/// from the start (no window with the default mode); an existing file is tightened too. On Windows the file (and a
+/// folder this call creates) gets an owner-only access list, whatever the folder above allows (`winacl.rs`).
 pub fn write_private(file: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         let existed = dir.exists();
@@ -15,11 +15,14 @@ pub fn write_private(file: &Path, data: &[u8]) -> std::io::Result<()> {
             let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
         #[cfg(not(unix))]
-        let _ = existed;
+        if !existed {
+            let _ = crate::winacl::owner_only(dir);
+        }
     }
     // Atomic: a temp file in the same folder (0600 from the start on Unix) renamed over the target, so another instance
     // that reads the key while it is being replaced never sees a half-written one. The renamed file keeps the 0600 mode.
-    crate::fsafe::write_atomic_with(file, data, true)
+    // On Windows the file gets an access list of its own (`winacl.rs`).
+    crate::fsafe::write_atomic_secret(file, data)
 }
 
 /// Configurações editáveis pela interface web.
@@ -46,6 +49,9 @@ pub struct Settings {
     pub processor: String,
     /// Motor próprio: qual adaptador de GPU usar. "best" = o melhor; ou o nome, o índice ou "backend:vulkan" como em `buriti --gpu-info`.
     pub gpu_device: String,
+    /// Own engine: how many of the first layers go to the GPU when the model is divided with the CPU (a68). 0 = automatic: all of them when they fit,
+    /// otherwise as many as fit. Not `gpu_layers`, which is the `-ngl` of llama.cpp and where 0 means none.
+    pub native_gpu_layers: u32,
     /// Modelo dedicado de autocompletar (FIM, D78): nome de um .gguf da pasta models ("" = nenhum). Só no motor próprio.
     pub fim_model: String,
     /// Como `model_path`, para o modelo FIM: caminho absoluto de um .gguf em qualquer lugar ("" = usar `fim_model`).
@@ -76,6 +82,9 @@ pub struct Settings {
     /// Who runs the Whisper model (ROADMAP item 34): "auto" (the built-in engine when the model file loads, the whisper-server only
     /// as a fallback when it is already installed), "native" (always built-in: no package, no child process) or "server".
     pub whisper_engine: String,
+    /// Skip the silent parts before the built-in Whisper hears the audio (`crate::vad`, ROADMAP item 93). Off by default; the form field
+    /// `vad_filter` of a request wins. The whisper-server never uses it.
+    pub whisper_vad: bool,
     /// Read answers aloud (0.9.1): the voice model, the voice and the speed of the speaker button under an answer. "" = the smallest installed
     /// voice model (Nano, then Pico, then Mini) and its first voice. The ids are those of `audiogen_catalog` (letters, digits, `.`, `-`, `_`).
     pub speak_model: String,
@@ -123,6 +132,8 @@ pub struct Settings {
     pub chat_template: String,
     /// Keep a local history of the runs (model, machine, speed; never the content) in `logs/` of the data folder (`runlog.rs`). OFF by default.
     pub run_log: bool,
+    /// Give the chat of the page the facts the person saved about themselves (`remember/`). OFF by default; changed only by `/api/remember/enable`.
+    pub remember: bool,
 }
 
 /// One LoRA adapter of the settings.
@@ -152,6 +163,7 @@ impl Default for Settings {
             engine_kind: "native".into(),
             processor: "auto".into(),
             gpu_device: "best".into(),
+            native_gpu_layers: 0,
             fim_model: String::new(),
             fim_model_path: String::new(),
             fim_mode: "auto".into(),
@@ -164,6 +176,7 @@ impl Default for Settings {
             transcribe_engine: "auto".into(),
             whisper_model: String::new(),
             whisper_engine: "auto".into(),
+            whisper_vad: false,
             speak_model: String::new(),
             speak_voice: String::new(),
             speak_speed: 1.0,
@@ -178,10 +191,11 @@ impl Default for Settings {
             autostart: crate::autostart::plant(6),
             ui_lang: String::new(),
             resident_models: 1,
-            conv_state: false,
+            conv_state: true,
             conv_state_max_mb: 2048,
             chat_template: "auto".into(),
             run_log: false,
+            remember: false,
         }
     }
 }
@@ -204,6 +218,7 @@ impl Settings {
             }
         }
         self.gpu_layers = self.gpu_layers.min(999);
+        self.native_gpu_layers = self.native_gpu_layers.min(999);
         self.resident_models = crate::residency::clamp_max(self.resident_models as usize) as u32;
         self.conv_state_max_mb = if self.conv_state_max_mb == 0 { 2048 } else { self.conv_state_max_mb.clamp(128, 65536) };
         if !["auto", "generic"].contains(&self.chat_template.as_str()) {
@@ -461,6 +476,7 @@ pub fn valid_model_name(m: &str) -> bool {
             && !m.contains('\\')
             && !m.contains("..")
             && !m.contains('\0')
+            && crate::hardening::plain_file_name(m)
             && m.to_ascii_lowercase().ends_with(".gguf"))
 }
 
@@ -481,6 +497,23 @@ pub struct Paths {
     pub engine_dir: PathBuf,
     pub history: PathBuf,
     pub settings_file: PathBuf,
+}
+
+/// Whether a data folder made by this start is for this account only: yes, unless `BURITI_PRIVATE_DATA` is 0 (also off, false, no), for
+/// people who share one folder and its models between the accounts of a computer.
+fn private_data(v: Option<&str>) -> bool {
+    if crate::hardening::plant_a63(26) {
+        return v == Some("1"); // planted: only on request
+    }
+    !v.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// A data folder of another account (or of an earlier Windows installation, on a disk that was moved) is refused by the system: say what to do.
+fn not_ours(e: std::io::Error, home: &std::path::Path) -> std::io::Error {
+    if e.kind() != std::io::ErrorKind::PermissionDenied {
+        return e;
+    }
+    std::io::Error::new(e.kind(), format!("this account may not write in the data folder {} ({e}). It may belong to another account or to another installation of the system: an administrator can give this account access to it, or choose another folder with BURITI_HOME", home.display()))
 }
 
 impl Paths {
@@ -504,8 +537,19 @@ impl Paths {
     }
 
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.models)?;
-        std::fs::create_dir_all(&self.engine_dir)?;
+        if !self.home.exists() || crate::hardening::plant_a63(27) {
+            // a data folder made by this start belongs to this user; one that was there keeps what its owner chose (it may be shared on purpose)
+            std::fs::create_dir_all(&self.home)?;
+            if private_data(std::env::var("BURITI_PRIVATE_DATA").ok().as_deref()) {
+                crate::fsafe::tighten_dir(&self.home);
+                // a disk without access lists refuses this: the start goes on
+                if let Err(e) = crate::winacl::owner_only(&self.home) {
+                    eprintln!("Note: the data folder keeps the permissions of the folder above it ({e}).");
+                }
+            }
+        }
+        std::fs::create_dir_all(&self.models).map_err(|e| not_ours(e, &self.home))?;
+        std::fs::create_dir_all(&self.engine_dir).map_err(|e| not_ours(e, &self.home))?;
         // the history folder holds the names and sizes of the saved chats: 0700 on Unix (an existing folder is repaired)
         crate::fsafe::ensure_private_dir(&self.history)
     }
@@ -852,6 +896,8 @@ mod tests {
     fn old_settings_files_without_the_new_fields_still_load() {
         let s: Settings = serde_json::from_str(r#"{"model":"a.gguf","engine_kind":"native"}"#).unwrap();
         assert_eq!((s.processor.as_str(), s.gpu_device.as_str()), ("auto", "best"));
+        assert_eq!(s.native_gpu_layers, 0, "0 = automatic (a68)");
+        assert_eq!(Settings { native_gpu_layers: 5000, ..Settings::default() }.sanitize().unwrap().native_gpu_layers, 999);
         assert_eq!((s.fim_model.as_str(), s.fim_model_path.as_str(), s.fim_mode.as_str()), ("", "", "auto"));
     }
 
@@ -906,6 +952,16 @@ mod tests {
 
 #[cfg(test)]
 mod write_private_tests {
+    #[test]
+    fn a63_a_model_name_is_a_plain_file_name_on_every_system() {
+        for ok in ["qwen3-0.6b-q4_k_m.gguf", "Phi 4 (mini).Q4_K_M.gguf", "mod\u{ea}lo.GGUF", "m-00001-of-00003.gguf", "console.gguf", "com10.gguf"] {
+            assert!(super::valid_model_name(ok), "{ok}");
+        }
+        for bad in ["x:y.gguf", "C:x.gguf", "a.txt:s.gguf", "NUL.gguf", "con.gguf", "com1.x.gguf", "LPT9.gguf", "a?.gguf", "a*.gguf", "a|b.gguf", "a\nb.gguf", " a.gguf", ".gguf"] {
+            assert!(!super::valid_model_name(bad), "{bad:?}");
+        }
+    }
+
     use super::write_private;
 
     #[test]
@@ -933,6 +989,38 @@ mod write_private_tests {
             assert_eq!(mode(&base), 0o755, "an existing folder is not changed");
             assert_eq!(mode(&g), 0o600);
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Plant `BURITI_PLANT_A63_SEC=26`: a new data folder is private only on request.
+    #[test]
+    fn a63_a_new_data_folder_is_private_unless_switched_off() {
+        for on in [None, Some(""), Some("1"), Some("yes")] {
+            assert!(super::private_data(on), "{on:?}");
+        }
+        for off in ["0", " 0 ", "off", "False", "no"] {
+            assert!(!super::private_data(Some(off)), "{off:?}");
+        }
+    }
+
+    /// Unix: the data folder that a start creates is 0700; one that was there keeps its mode (plant 27 changes it).
+    #[cfg(unix)]
+    #[test]
+    fn a63_a_new_data_folder_is_private_and_an_old_one_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("buriti-a63-home-{}", crate::history::HistoryStore::new_id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let paths = |home: std::path::PathBuf| super::Paths { models: home.join("models"), engine_dir: home.join("engine"), history: home.join("history"), settings_file: home.join("settings.json"), home };
+        let new = paths(base.join("new"));
+        new.ensure_dirs().unwrap();
+        assert_eq!(mode(&new.home), 0o700);
+        assert!(new.models.is_dir() && new.engine_dir.is_dir());
+        let old = paths(base.join("old"));
+        std::fs::create_dir_all(&old.home).unwrap();
+        std::fs::set_permissions(&old.home, std::fs::Permissions::from_mode(0o755)).unwrap();
+        old.ensure_dirs().unwrap();
+        assert_eq!(mode(&old.home), 0o755, "a folder that was there is not changed");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -20,6 +20,8 @@ use crate::errcode::coded;
 
 /// Largest header accepted (the Hub's own tooling uses the same order of magnitude).
 pub const MAX_HEADER: usize = 100 << 20;
+/// Most tensors one file may have (a judgement call: the largest public models have about 100,000 in all their files together).
+pub const MAX_TENSORS: usize = 200_000;
 /// Most shards one folder may have (the biggest public models have a few hundred).
 pub const MAX_SHARDS: usize = 1024;
 /// Name of the shard index written by `transformers` / `mlx-lm`.
@@ -240,6 +242,9 @@ impl<'de> Deserialize<'de> for Pairs {
             fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Pairs, A::Error> {
                 let mut v = Vec::new();
                 while let Some(kv) = m.next_entry::<String, serde_json::Value>()? {
+                    if v.len() > MAX_TENSORS && !crate::hardening::plant_a63(16) {
+                        return Err(serde::de::Error::custom("too many tensors"));
+                    }
                     v.push(kv);
                 }
                 Ok(Pairs(v))
@@ -454,6 +459,18 @@ mod tests {
         assert_eq!(code_of_err(parse_header(&u64::MAX.to_le_bytes(), 0)), "err_st_header");
         // exactly the limit is not "too large" (it is cut off here, the file being 8 bytes)
         assert_eq!(code_of_err(parse_header(&(MAX_HEADER as u64).to_le_bytes(), 0)), "err_st_trunc");
+        // a header with more entries than any model has is refused while it is read
+        let many = |n: usize| {
+            let mut j = String::from("{");
+            for i in 0..n {
+                j.push_str(if i == 0 { "" } else { "," });
+                j.push_str(&format!("\"{i}\":0"));
+            }
+            j.push('}');
+            parse_header(&raw(&j, &[]), 0).unwrap_err()
+        };
+        assert!(many(MAX_TENSORS + 2).contains("too many tensors"), "a63");
+        assert!(!many(3).contains("too many tensors"));
         // a zero-length header is not JSON
         assert_eq!(code_of_err(parse_header(&raw("", &[]), 0)), "err_st_header");
         // an empty object is a valid shard with no tensor

@@ -18,6 +18,8 @@ const LIC_BY_TEXT = {
   "lfm open license v1.0 (usd 10m revenue cap)": ["lic_lfm"],
   "apache 2.0 + usage policy": ["lic_muse"],
   "gemma terms of use": ["lic_gemma"],
+  // read on the LICENSE.md of the model, 2026-12-26 (MIT with a condition for services and very large companies)
+  "mistral 5 ecosystem open-weight license": ["lic_mistral5"],
   "llama 3.2 community": ["lic_llama"], "llama 3.2 community license": ["lic_llama"],
   "llama 3.1 community": ["lic_llama"], "llama 3.1 community license": ["lic_llama"],
   "mit + llama 3.1 community": ["lic_llama"],

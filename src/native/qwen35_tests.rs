@@ -248,6 +248,9 @@ fn write_gguf_tpl(sp: Spec, w: &[T], path: &std::path::Path, sections: &[i32], t
     body.kv_u32(&format!("{arch}.ssm.time_step_rank"), sp.h_v as u32);
     body.kv_u32(&format!("{arch}.ssm.inner_size"), (sp.s * sp.h_v) as u32);
     body.kv_u32(&format!("{arch}.full_attention_interval"), sp.interval as u32);
+    if w.iter().any(|t| t.name.contains(".nextn.")) {
+        body.kv_u32(&format!("{arch}.nextn_predict_layers"), 1); // A68: the caller counts the block in `sp.n_layer`
+    }
     body.kv_str("tokenizer.ggml.model", "gpt2");
     body.kv_str("tokenizer.ggml.pre", if sp.kind == 2 { "qwen2" } else { "qwen35" });
     body.kv_strs("tokenizer.ggml.tokens", &tokens);
@@ -333,21 +336,27 @@ fn round_f16(v: f64) -> f64 {
 
 /// Logits of the last token, in f64 (only K and V go through f16, as the engine's cache does).
 fn ref_logits(sp: Spec, w: &[T], tokens: &[u32]) -> Vec<f64> {
+    let embd = get(w, "token_embd.weight");
+    let xs = tokens.iter().map(|&tk| embd[tk as usize * sp.n_embd..(tk as usize + 1) * sp.n_embd].iter().map(|&v| v as f64).collect()).collect();
+    let xn = rms_ref(&ref_hidden(sp, w, xs), get(w, "output_norm.weight"));
+    (0..vocab().0.len()).map(|r| (0..sp.n_embd).map(|c| embd[r * sp.n_embd + c] as f64 * xn[c]).sum::<f64>()).collect()
+}
+
+/// The residual stream after the layers for the last of the input rows `xs` (positions 0, 1, ...), before the output norm.
+fn ref_hidden(sp: Spec, w: &[T], xs: Vec<Vec<f64>>) -> Vec<f64> {
     let (hd, n_head, n_kv, s) = (sp.hd, sp.n_head, sp.n_kv, sp.s);
     let (q_dim, kv_dim) = (n_head * hd, n_kv * hd);
     let group = n_head / n_kv;
     let (key_dim, value_dim) = (s * sp.h_k, s * sp.h_v);
     let conv_dim = 2 * key_dim + value_dim;
-    let nv = vocab().0.len();
-    let embd = get(w, "token_embd.weight");
     let mut ks: Vec<Vec<Vec<f64>>> = vec![Vec::new(); sp.n_layer];
     let mut vs: Vec<Vec<Vec<f64>>> = vec![Vec::new(); sp.n_layer];
     let mut hist: Vec<Vec<Vec<f64>>> = vec![Vec::new(); sp.n_layer]; // conv inputs of every past token
     // state per layer and value head: m[i][j], i = key index, j = value index
     let mut st: Vec<Vec<Vec<f64>>> = vec![vec![vec![0f64; s * s]; sp.h_v]; sp.n_layer];
     let mut last = Vec::new();
-    for (pos, &tk) in tokens.iter().enumerate() {
-        let mut x: Vec<f64> = embd[tk as usize * sp.n_embd..(tk as usize + 1) * sp.n_embd].iter().map(|&v| v as f64).collect();
+    for (pos, x0) in xs.into_iter().enumerate() {
+        let mut x = x0;
         for li in 0..sp.n_layer {
             let p = |n: &str| get(w, &format!("blk.{li}.{n}"));
             let xn = rms_ref(&x, p("attn_norm.weight"));
@@ -502,10 +511,7 @@ fn ref_logits(sp: Spec, w: &[T], tokens: &[u32]) -> Vec<f64> {
                 x[i] += down[i];
             }
         }
-        if pos == tokens.len() - 1 {
-            let xn = rms_ref(&x, get(w, "output_norm.weight"));
-            last = (0..nv).map(|r| (0..sp.n_embd).map(|c| embd[r * sp.n_embd + c] as f64 * xn[c]).sum::<f64>()).collect();
-        }
+        last = x;
     }
     last
 }
@@ -2439,3 +2445,6 @@ fn a40_clef_backbone_planted_bugs_are_caught() {
 
 #[path = "qwen35_a44_reuse_tests.rs"]
 mod qwen35_a44_reuse_tests;
+
+#[path = "qwen35_mtp_tests.rs"]
+mod qwen35_mtp_tests;

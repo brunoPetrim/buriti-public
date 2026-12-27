@@ -229,6 +229,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::videogen::api::routes())
         // recipes: saved step-by-step workflows, loopback owner only (`src/recipes/`)
         .merge(crate::recipes::api::routes())
+        // agent: works in steps with the ticked tools, loopback owner only (`src/agent/`)
+        .merge(crate::agent::api::routes())
         // compare two models on the same question, loopback owner only (`src/compare/`)
         .merge(crate::compare::api::routes())
         // memory of the conversation (cache bytes by layer kind) and the expert-load counter, loopback owner only (`src/memory_panel.rs`)
@@ -243,6 +245,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::sheets::api::routes())
         // a restricted language for data analysis on an opened table, run in a child process, loopback owner only (`src/interp/`)
         .merge(crate::interp::api::routes())
+        // MCP client: servers of tools, off by default, loopback owner only (`src/mcp/`)
+        .merge(crate::mcp::api::routes())
         // GRPO: training a small model from rule-based rewards, in a child process, loopback owner only (`src/grpo/`, `src/native/lora_grpo.rs`)
         .merge(crate::grpo::api::routes())
         // a model split between computers: the helper side (a paired device may call it) and the owner's Machines routes (loopback only; a23)
@@ -250,23 +254,28 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::machines_api::routes())
         .merge(crate::autostart::routes())
         .merge(crate::instance::routes())
+        .merge(crate::one_time::code_routes())
+        // facts the person saved about themselves, loopback owner only (`src/remember/`)
+        .merge(crate::remember::api::routes())
+        // "Answer now": ends the thinking of a chat request that is running (A64)
+        .merge(crate::answer_now::routes())
         // the history of runs of this computer (owner only; `runlog.rs`)
         .merge(crate::runlog::routes())
+        // the expensive routes: a few at a time, the network apart from the owner (inside the session check; `heavy.rs`)
+        .layer(middleware::from_fn_with_state(crate::heavy::shared(), crate::heavy::layer))
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     let app = Router::new()
         .route("/", get(index))
-        .route("/i18n.js", get(i18n_js))
-        .route("/i18n2.js", get(i18n2_js))
-        .route("/i18n3.js", get(i18n3_js))
-        .route("/i18n4.js", get(i18n4_js))
-        .route("/i18n5.js", get(i18n5_js))
+        .route("/lang/{file}", get(crate::page_files::lang))
         .route("/search.js", get(|| async { js(web!("search.js")) }))
         .route("/photos.js", get(|| async { js(web!("photos.js")) }))
         .route("/report.js", get(|| async { js(web!("report.js")) }))
         .route("/organize.js", get(|| async { js(web!("organize.js")) }))
         .route("/markdown.js", get(|| async { js(web!("markdown.js")) }))
         .route("/licence.js", get(|| async { js(web!("licence.js")) }))
+        .route("/scores.js", get(|| async { js(web!("scores.js")) }))
+        .route("/translate-models.js", get(|| async { js(web!("translate-models.js")) }))
         .route("/memory.js", get(|| async { js(web!("memory.js")) }))
         .route("/speak.js", get(|| async { js(web!("speak.js")) }))
         .route("/quantize.js", get(|| async { js(web!("quantize.js")) }))
@@ -283,10 +292,13 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/imgtools.js", get(|| async { js(web!("imgtools.js")) }))
         .route("/videogen.js", get(|| async { js(web!("videogen.js")) }))
         .route("/videogen-create.js", get(|| async { js(web!("videogen-create.js")) }))
+        .route("/recipes-steps.js", get(|| async { js(web!("recipes-steps.js")) }))
         .route("/recipes.js", get(|| async { js(web!("recipes.js")) }))
         .route("/compare.js", get(|| async { js(web!("compare.js")) }))
         .route("/advisor.js", get(|| async { js(web!("advisor.js")) }))
         .route("/sheets.js", get(|| async { js(web!("sheets.js")) }))
+        .route("/interp.js", get(|| async { js(web!("interp.js")) }))
+        .route("/agent.js", get(|| async { js(web!("agent.js")) }))
         .route("/machines.js", get(|| async { js(web!("machines.js")) }))
         .route("/chatio.js", get(|| async { js(web!("chatio.js")) }))
         .route("/lora.js", get(|| async { js(web!("lora.js")) }))
@@ -294,8 +306,10 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/batchjob.js", get(|| async { js(web!("batchjob.js")) }))
         .route("/guard.js", get(|| async { js(web!("guard.js")) }))
         .route("/teach.js", get(|| async { js(web!("teach.js")) }))
+        .route("/remember.js", get(|| async { js(web!("remember.js")) }))
         .route("/grpo.js", get(|| async { js(web!("grpo.js")) }))
         .route("/autostart.js", get(|| async { js(web!("autostart.js")) }))
+        .route("/mcp.js", get(|| async { js(web!("mcp.js")) }))
         .route("/connect.js", get(|| async { js(web!("connect.js")) }))
         .route("/json-answer.js", get(|| async { js(web!("json-answer.js")) }))
         .route("/fit-speed.js", get(|| async { js(web!("fit-speed.js")) }))
@@ -305,7 +319,11 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .nest("/v1", crate::openai::router(state.clone()))
         // the Ollama-format API (full `/api/...` paths, its own key guard; `POST /api/chat` comes through `guard` below)
         .merge(crate::ollama::router(state.clone()))
+        // the page changes the one-time code of its address for the session token; no session yet, so it checks for itself (`one_time.rs`)
+        .merge(crate::one_time::enter_routes())
         .with_state(state)
+        // the page and its scripts: compressed, and "not changed" on the next visit
+        .layer(middleware::from_fn(crate::page_files::layer))
         // the source of a run (chat, code, cli, network), decided in one place for every door (`runlog.rs`)
         .layer(middleware::from_fn(crate::runlog::scope_layer));
     let app = if web { app } else { app.layer(middleware::from_fn(api_only)) };
@@ -368,24 +386,6 @@ async fn index() -> Html<String> {
 fn js(body: String) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], body)
 }
-async fn i18n_js() -> impl IntoResponse {
-    js(web!("i18n.js"))
-}
-async fn i18n2_js() -> impl IntoResponse {
-    js(web!("i18n2.js"))
-}
-async fn i18n3_js() -> impl IntoResponse {
-    js(web!("i18n3.js"))
-}
-
-async fn i18n4_js() -> impl IntoResponse {
-    js(web!("i18n4.js"))
-}
-
-async fn i18n5_js() -> impl IntoResponse {
-    js(web!("i18n5.js"))
-}
-
 // Imagens embutidas no binário (um único executável). Lista fixa: nenhum caminho vem do cliente.
 const LOGO: &[u8] = include_bytes!("../web/images/buriti_logo.png");
 const LOGO_DARK: &[u8] = include_bytes!("../web/images/buriti_logo_dark_mode.png");
@@ -450,8 +450,27 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
 
 // ------------------------------------------------------------- configurações
 
-async fn get_settings(State(st): State<Shared>) -> Json<Settings> {
-    Json(st.settings.read().await.clone())
+async fn get_settings(State(st): State<Shared>, headers: HeaderMap) -> Json<Settings> {
+    Json(settings_view(st.settings.read().await.clone(), crate::lan::from_network(&headers)))
+}
+
+/// What a device of the network sees of the settings: a model is named by its file, not by the folders of this computer (NET-13). The
+/// owner sees them as they are.
+pub(crate) fn settings_view(mut s: Settings, from_network: bool) -> Settings {
+    if from_network && !crate::hardening::plant_a63(7) {
+        for p in [&mut s.model_path, &mut s.draft_model, &mut s.fim_model_path, &mut s.guard_model] {
+            *p = last_part(p);
+        }
+        for l in s.lora.iter_mut() {
+            l.path = last_part(&l.path);
+        }
+    }
+    s
+}
+
+/// The last part of a path of any system.
+fn last_part(p: &str) -> String {
+    p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").to_string()
 }
 
 pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Settings>) -> Result<Json<Value>, ApiErr> {
@@ -464,6 +483,7 @@ pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Setti
         let cur = st.settings.read().await;
         new.ui_lang = cur.ui_lang.clone();
         new.autostart = cur.autostart;
+        new.remember = cur.remember; // the switch of the saved facts has a route of its own (`remember/api.rs`)
     }
     st.paths.save_settings(&new).map_err(err500)?;
     let old = std::mem::replace(&mut *st.settings.write().await, new.clone());
@@ -494,7 +514,7 @@ pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Setti
     Ok(Json(json!({ "settings": new, "restarted": restarted, "message": message })))
 }
 
-async fn list_models(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
+async fn list_models(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
     let mut models = Vec::new();
     let fit_ctx = crate::fit_api::context(&st, &Default::default()).await;
     let mut rd = tokio::fs::read_dir(&st.paths.models).await.map_err(err500)?;
@@ -527,7 +547,9 @@ async fn list_models(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
     // the free space of the disk of the models folder (shown beside the title of the catalog); null = unknown
     let models_dir = st.paths.models.clone();
     let free = tokio::task::spawn_blocking(move || crate::download::quantize_job::free_disk_space(&models_dir)).await.ok().flatten();
-    Ok(Json(json!({ "dir": st.paths.models.display().to_string(), "models": models, "free_bytes": free })))
+    let mut out = json!({ "dir": st.paths.models.display().to_string(), "models": models, "free_bytes": free });
+    hide_owner_paths(&mut out, crate::lan::from_network(&headers));
+    Ok(Json(out))
 }
 
 /// The free space of the disk of the models folder (the page shows it beside the title of the catalog and asks again when a download ends); null = unknown.
@@ -571,7 +593,7 @@ async fn system(State(st): State<Shared>, headers: HeaderMap) -> Json<Value> {
 pub(crate) fn hide_owner_paths(out: &mut Value, from_network: bool) {
     if from_network && !a40_plant(5) {
         if let Some(o) = out.as_object_mut() {
-            for k in ["data_dir", "key_file", "engine_path"] {
+            for k in ["data_dir", "key_file", "engine_path", "dir"] {
                 o.remove(k);
             }
         }
@@ -616,7 +638,8 @@ async fn fs_list(Query(q): Query<FsQuery>) -> Result<Json<Value>, ApiErr> {
     let table = q.kind.as_deref() == Some("table");
     let adapter = q.kind.as_deref() == Some("adapter");
     let images = q.kind.as_deref() == Some("images"); // PNG and JPEG files (the image tools, a56)
-    tokio::task::spawn_blocking(move || fs_list_blocking(&path, docs, table, adapter, images))
+    let audio = q.kind.as_deref() == Some("audio"); // WAV recordings (the recipes, a63)
+    tokio::task::spawn_blocking(move || fs_list_blocking(&path, docs, table, adapter, images, audio))
         .await
         .map_err(err500)?
         .map(Json)
@@ -624,7 +647,7 @@ async fn fs_list(Query(q): Query<FsQuery>) -> Result<Json<Value>, ApiErr> {
 }
 
 /// `adapter`: the files of a LoRA adapter, a llama.cpp `.gguf` or a PEFT `.safetensors` (D507).
-fn fs_list_blocking(path: &str, docs: bool, table: bool, adapter: bool, images: bool) -> Result<Value, String> {
+fn fs_list_blocking(path: &str, docs: bool, table: bool, adapter: bool, images: bool, audio: bool) -> Result<Value, String> {
     let mut entries: Vec<Value> = Vec::new();
 
     if path.is_empty() {
@@ -668,7 +691,7 @@ fn fs_list_blocking(path: &str, docs: bool, table: bool, adapter: bool, images: 
         let full = e.path().display().to_string();
         if meta.is_dir() {
             dirs.push(json!({ "name": name, "path": full, "dir": true }));
-        } else if if images { [".png", ".jpg", ".jpeg"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if table { [".csv", ".tsv", ".txt", ".xlsx"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if adapter { name.to_ascii_lowercase().ends_with(".gguf") || name.to_ascii_lowercase().ends_with(".safetensors") } else if docs { crate::search::walk::kind_of(&name).is_some() } else { name.to_ascii_lowercase().ends_with(".gguf") } {
+        } else if if audio { name.to_ascii_lowercase().ends_with(".wav") } else if images { [".png", ".jpg", ".jpeg"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if table { [".csv", ".tsv", ".txt", ".xlsx"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if adapter { name.to_ascii_lowercase().ends_with(".gguf") || name.to_ascii_lowercase().ends_with(".safetensors") } else if docs { crate::search::walk::kind_of(&name).is_some() } else { name.to_ascii_lowercase().ends_with(".gguf") } {
             files.push(json!({ "name": name, "path": full, "dir": false, "size": meta.len() }));
         }
     }
@@ -695,7 +718,8 @@ async fn vision_caps(State(st): State<Shared>) -> Json<Value> {
 
 /// D173: whether the loaded model has a thinking on/off switch; the UI shows its checkbox only when `switch` is true.
 async fn thinking_caps(State(st): State<Shared>) -> Json<Value> {
-    Json(json!({ "switch": active(&st).await.thinking_switch() }))
+    let e = active(&st).await;
+    Json(json!({ "switch": e.thinking_switch(), "limit": e.thinking_limit() }))
 }
 
 /// What the active engine does with audio (`null` = nothing); the UI only prepares an audio when this is set.
@@ -829,12 +853,13 @@ async fn whisper_info(State(st): State<Shared>) -> Json<Value> {
         "models": list,
         "engine": s.transcribe_engine,
         "model": s.whisper_model,
+        "vad": { "size": crate::vad::MODEL.size, "installed": dir.join(crate::vad::MODEL.file).is_file() },
     }))
 }
 
 #[derive(Deserialize)]
 struct WhisperDl {
-    /// "engine" or the id of a model
+    /// "engine", "vad" (the voice detection file) or the id of a model
     what: String,
 }
 
@@ -842,6 +867,8 @@ async fn whisper_download(State(st): State<Shared>, Json(b): Json<WhisperDl>) ->
     if b.what == "engine" {
         st.whisper.stop().await; // the files are replaced: a running server would lock them on Windows
         st.downloads.start_whisper_engine(st.paths.clone()).map_err(err400)?;
+    } else if b.what == crate::vad::MODEL.id {
+        st.downloads.start_whisper_model(st.paths.clone(), &crate::vad::MODEL).map_err(err400)?;
     } else {
         let m = crate::whisper::models::find(&b.what).ok_or_else(|| err400(crate::errcode::coded("err_whisper_bad_model", &[], "Unknown Whisper model.")))?;
         st.downloads.start_whisper_model(st.paths.clone(), m).map_err(err400)?;
@@ -1013,6 +1040,9 @@ async fn chat(State(st): State<Shared>, headers: HeaderMap, Json(body): Json<Val
     // rede de segurança: anexos grandes não podem estourar o contexto configurado
     let audio_tokens = audio_caps.map_or(0, |c| audios.iter().map(|a| c.tokens(a.samples.len())).sum());
     attach::check_context(&messages, st.settings.read().await.ctx_size, audio_tokens).map_err(err400)?;
+    // A64: the facts the person saved about themselves, only when that is on, for the owner, and asked for by the page
+    let media = (!images.is_empty() || !audios.is_empty()).then_some(audio_tokens);
+    let (messages, facts) = crate::remember::api::add(&st, &headers, &body, &engine, messages, media).await;
     // D234: what happens when the conversation does not fit (images and audio keep the size check above)
     let (messages, dropped) = if images.is_empty() && audios.is_empty() {
         let s = st.settings.read().await.clone();
@@ -1027,7 +1057,12 @@ async fn chat(State(st): State<Shared>, headers: HeaderMap, Json(body): Json<Val
         temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
         max_tokens: body.get("max_tokens").and_then(Value::as_u64).map(|v| v as u32),
         stop: vec![],
-        sampling: crate::engine::SamplingOpts { enable_thinking: crate::openai::parse_enable_thinking(&body), ..Default::default() },
+        sampling: crate::engine::SamplingOpts {
+            enable_thinking: crate::openai::parse_enable_thinking(&body),
+            think_limit: crate::openai::parse_think_limit(&body),
+            answer_now: crate::answer_now::register(&body),
+            ..Default::default()
+        },
         images,
         audios,
         constraint,
@@ -1038,7 +1073,7 @@ async fn chat(State(st): State<Shared>, headers: HeaderMap, Json(body): Json<Val
         .header(header::CONTENT_TYPE, "text/event-stream")
         .header(header::CACHE_CONTROL, "no-cache")
         .body(Body::from_stream(stream))
-        .map(|r| crate::ctxpolicy::mark(r, dropped))
+        .map(|r| crate::remember::api::mark(crate::ctxpolicy::mark(r, dropped), &facts))
         .map_err(err500)
 }
 

@@ -52,7 +52,8 @@ pub fn code_of(s: &str) -> Option<String> {
 
 /// The engine status message says that the chat model computes on the GPU (`err_gpu_on`, D69): the processor choice of the embedder,
 /// the reranker, the translation and the search reads it. It was a text match on a Portuguese sentence that the engine stopped
-/// writing, so it never matched.
+/// writing, so it never matched. A model divided between GPU and CPU (`err_gpu_split`, a68) is NOT "on the GPU" here: its CPU half still takes RAM, and
+/// those plans treat a chat model on the GPU as one that leaves the RAM free.
 pub fn is_gpu_on(msg: &str) -> bool {
     code_of(msg).as_deref() == Some("err_gpu_on")
 }

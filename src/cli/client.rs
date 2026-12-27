@@ -139,6 +139,7 @@ impl Client {
             401 => return Err(CliError::fail("wrong PIN (see the network window of Buriti on the other computer)")),
             403 => return Err(CliError::no_instance("network access is switched off on that computer (switch it on in Buriti: network button in the top bar)")),
             429 => return Err(CliError::fail("too many wrong PINs: wait 30 seconds")),
+            503 => return Err(CliError::fail("too many devices are connected to that computer: disconnect one in its network window")),
             s => return Err(CliError::fail(format!("the other computer answered {s} to the pairing"))),
         }
         let v: Value = r.json().await.map_err(|e| CliError::fail(format!("unexpected pairing answer: {e}")))?;

@@ -14,19 +14,28 @@ pub const TOP: usize = 20;
 /// A passage is about 300 tokens; this keeps a passage of digits or of a rare script inside the token limit of a pair.
 const MAX_PASSAGE_CHARS: usize = 3_000;
 
+/// Does the reranker have anything to do? One passage cannot be sorted, but with the cut it can still be unrelated to the question.
+fn worth_reading(ranked: usize, cut: bool) -> bool {
+    if super::plant_a63(1) {
+        return ranked >= 2; // planted: a single passage is never judged
+    }
+    ranked >= 2 || (cut && ranked == 1)
+}
+
 /// The new order of every ranked passage (the first `TOP` reranked), or the code of the reason it was not done.
 /// With `cut` (ROADMAP 29, `rerank_cut.rs`) the passages the reranker finds unrelated are left out, and so is the part of the
 /// first stage's order the reranker did not read; the second value is how many of the READ passages were left out.
-pub(super) async fn order(st: &Shared, index: &Arc<Index>, question: &str, vector: Option<&[f32]>, cut: bool) -> Result<(Vec<usize>, usize), &'static str> {
+/// `model` = the reranker the person chose (a file of the models folder or a catalog id); `None` = the first installed one.
+pub(super) async fn order(st: &Shared, index: &Arc<Index>, question: &str, vector: Option<&[f32]>, cut: bool, model: Option<&str>) -> Result<(Vec<usize>, usize), &'static str> {
     let how = if vector.is_some() { store::How::Both } else { store::How::Words };
     let ranked = {
         let (index, q, v) = (index.clone(), question.to_string(), vector.map(<[f32]>::to_vec));
         tokio::task::spawn_blocking(move || store::rank(&index, &q, v.as_deref(), how)).await.map_err(|_| "rerank_failed")?
     };
-    if ranked.len() < 2 {
-        return Ok((ranked, 0)); // nothing to sort
+    if !worth_reading(ranked.len(), cut) {
+        return Ok((ranked, 0)); // nothing to sort or to judge
     }
-    let (name, path) = rerank::resolve_model(&st.paths.models, None).map_err(|_| "rerank_missing")?;
+    let (name, path) = rerank::resolve_model(&st.paths.models, model).map_err(|_| "rerank_missing")?;
     let backend = rerank::classify(&path).map_err(|_| "rerank_missing")?;
     let bin = st.paths.engine_binary();
     if backend == rerank::Backend::Llama && !bin.is_file() {
@@ -61,4 +70,17 @@ pub(super) async fn order(st: &Shared, index: &Arc<Index>, question: &str, vecto
     let mut out: Vec<usize> = rerank::rank(&scores, top).into_iter().map(|(pos, _)| ranked[pos]).collect();
     out.extend_from_slice(&ranked[top..]);
     Ok((out, 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a63_a_single_passage_is_judged_only_when_the_cut_is_on() {
+        assert!(!worth_reading(0, false) && !worth_reading(0, true), "nothing was found: the reranker is not loaded");
+        assert!(!worth_reading(1, false), "one passage has nothing to be sorted against");
+        assert!(worth_reading(1, true), "one passage can still be unrelated to the question");
+        assert!(worth_reading(2, false) && worth_reading(2, true));
+    }
 }

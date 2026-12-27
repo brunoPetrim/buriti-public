@@ -40,7 +40,7 @@ fn net_err(url: &str, e: reqwest::Error) -> String {
 }
 
 /// The `start` byte of a `Content-Range: bytes start-end/total` header.
-fn content_range_start(resp: &reqwest::Response) -> Option<u64> {
+pub(super) fn content_range_start(resp: &reqwest::Response) -> Option<u64> {
     let v = resp.headers().get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
     v.strip_prefix("bytes ")?.split('-').next()?.trim().parse().ok()
 }
@@ -203,18 +203,11 @@ impl Downloads {
                 tokio::fs::File::create(part).await.map_err(io_err)?
             };
             let start = if append { have } else { 0 };
-            let mut stream = resp.bytes_stream();
+            // the bytes in order, over one or several connections; it has the stall guard inside
+            let mut body = super::ranges::Body::new(super::ranges::Plan::from_env(), client.clone(), &f.url, resp, start, f.size);
             let mut stream_err: Option<String> = None;
             loop {
-                // a second guard besides the client's read timeout: no chunk in STALL_SECS is a stalled connection
-                let chunk = match crate::netfail::within(&f.url, stream.next()).await {
-                    Ok(Some(chunk)) => chunk,
-                    Ok(None) => break,
-                    Err(e) => {
-                        stream_err = Some(e); // the `.part` is kept: the next try continues from here
-                        break;
-                    }
-                };
+                let Some(chunk) = super::or_cancel(cancel, body.next()).await? else { break };
                 if cancel.load(Ordering::Relaxed) {
                     return Err(coded("err_cancelled", &[], "cancelled"));
                 }
@@ -222,7 +215,7 @@ impl Downloads {
                     Ok(c) => c,
                     Err(e) => {
                         // keep what arrived: the next try continues from here
-                        stream_err = Some(crate::netfail::from_stream(&f.url, &e));
+                        stream_err = Some(e);
                         break;
                     }
                 };
@@ -234,7 +227,7 @@ impl Downloads {
                 }
                 hasher.update(&c);
                 file.write_all(&c).await.map_err(io_err)?;
-                self.update(id, |p| p.done = offset + start + written);
+                self.update(id, |p| p.done = offset + start + written + body.ahead());
             }
             file.flush().await.map_err(io_err)?;
             drop(file);

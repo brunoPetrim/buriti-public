@@ -69,7 +69,7 @@ pub(crate) struct Ds2 {
     pub(super) sigmoid: bool,
     /// attention temperature `(scale, floor)` of `mistral4` (`m4.rs`); `None` for every `deepseek2` file
     pub(super) temp: Option<m4::Temp>,
-    /// the multi-token-prediction head (`nextn` block) when the file has one and `BURITI_MTP` does not disable it (`mtp.rs`)
+    /// the multi-token-prediction head (`nextn` block) when the file has one and `BURITI_MTP=1` enables it (`mtp.rs`)
     pub(super) mtp: Option<mtp::Head>,
 }
 
@@ -323,6 +323,7 @@ pub(super) fn load_arch(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         ink: None,
         ds41: None,
         nh: None,
+        nc: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }

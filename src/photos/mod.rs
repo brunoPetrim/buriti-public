@@ -389,6 +389,26 @@ fn picture_of(album: &Album, rel: &str, exclude: &[PathBuf]) -> Result<(Vec<u8>,
     Ok((bytes, mime))
 }
 
+/// The photo search is ready: the model is installed and a folder was read (the check of a recipe before it runs).
+pub(crate) fn ready(st: &Shared) -> Result<(), String> {
+    if !installed(&st.paths.models) {
+        return Err(no_model());
+    }
+    if !album_path(st).is_file() {
+        return Err(no_album());
+    }
+    Ok(())
+}
+
+/// The files of the album that match `text`, the best first (the `find_photos` step of a recipe). Blocking. Only files that are still inside the folder.
+pub(crate) fn find_files(st: &Shared, text: &str, limit: usize) -> Result<Vec<PathBuf>, String> {
+    ready(st)?;
+    let album = load(&album_path(st), &st.history.cipher()).ok_or_else(no_album)?;
+    let q = model::Clip::open(&model_dir(&st.paths.models)).and_then(|c| c.text(text)).map_err(failed)?;
+    let w = walk_photos(&album.path, &excluded(st))?;
+    Ok(rank(&album, &q, usize::MAX).into_iter().filter_map(|(rel, _)| w.files.iter().find(|f| f.rel == rel).map(|f| f.path.clone())).take(limit).collect())
+}
+
 async fn thumb(State(st): State<Shared>, Json(b): Json<ThumbBody>) -> Result<Response, ApiErr> {
     let (file, cipher, exclude) = (album_path(&st), st.history.cipher(), excluded(&st));
     let (bytes, mime) = blocking(move || {

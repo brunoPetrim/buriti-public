@@ -147,9 +147,9 @@ async fn download(ctx: &Ctx) -> bool {
 }
 
 /// One picture at the smallest size of each ticked image model. The content is not judged.
-pub async fn image_models(ctx: &Ctx) {
+pub async fn image_models(ctx: &Ctx, ids: &[String]) {
     let j = &ctx.job;
-    for id in &j.opts.images {
+    for id in ids {
         if j.stopped() {
             return;
         }

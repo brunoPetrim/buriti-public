@@ -568,7 +568,7 @@ mod io {
     fn run_command(cmd: Command, a: &StartArgs) -> bool {
         match cmd {
             Command::Open => {
-                crate::cli::boot::open_browser(&a.url);
+                crate::cli::boot::open_page(a.port);
                 false
             }
             Command::ToggleAutostart => {

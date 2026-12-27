@@ -668,3 +668,6 @@ fn lfm2moe_sliding_window_matches_naive_f64_reference() {
     drop(m);
     let _ = std::fs::remove_file(&path);
 }
+
+#[path = "lfm_spec_tests.rs"]
+mod lfm_spec_tests;

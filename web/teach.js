@@ -216,8 +216,12 @@
       #teach-screen .tch-field { display:flex; flex-direction:column; gap:4px; margin-top:10px; }
       #teach-screen .tch-field select, #teach-screen .tch-field input[type=text], #teach-screen .tch-field input[type=number] { width:100%; box-sizing:border-box; }
       #teach-screen .tch-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
-      #teach-screen .tch-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:12px; }
+      #teach-screen .tch-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:0 12px; }
+      /* label, input and note sit on lines shared by the whole row, so a label that wraps never pushes one input down */
+      #teach-screen .tch-grid > .tch-field { display:grid; grid-template-rows:subgrid; grid-row:span 3; row-gap:4px; margin-top:12px; min-width:0; }
+      #teach-screen .tch-grid > .tch-field > label { align-self:end; margin:0; }
       #teach-screen .tch-check { display:flex; gap:8px; align-items:center; margin-top:6px; }
+      #teach-screen .tch-check > label { margin:0; }
       #teach-screen .tch-state { font-weight:600; margin:10px 0 0; }
       #teach-screen .tch-err { color:var(--err); overflow-wrap:anywhere; }
       #teach-screen .tch-warn { background:var(--warn); border:1px solid var(--warn-line); border-radius:8px; padding:8px 12px; margin-top:10px; }

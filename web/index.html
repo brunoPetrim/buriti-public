@@ -79,8 +79,13 @@
   .msg { padding:10px 14px; border-radius:10px; margin:8px 0; white-space:pre-wrap; border:1px solid var(--line); background:var(--card); }
   .msg.user { background:var(--user); }
   .msg.err { color:var(--err); }
+  .msg.note { border-style:dashed; }
+  .msg .note-from { font-weight:600; font-size:.85em; margin-bottom:6px; white-space:normal; }
   #chatcol { position:relative; }
-  #chat-form { display:flex; flex-direction:column; gap:6px; padding-top:12px; }
+  #chat-form { display:flex; flex-direction:column; gap:6px; padding-top:12px; min-height:0; max-height:60%; }
+  #chat-form > * { flex-shrink:0; }
+  #chat-form > #chat-opts { flex:0 1 auto; min-height:3.4em; overflow:auto; display:flex; flex-direction:column; gap:6px; } /* memory and JSON boxes: they scroll, so the message field and the Send button always stay on the screen */
+  #chat-opts > * { flex-shrink:0; }
   .inputrow { display:flex; gap:8px; }
   /* an unavailable button fades its icon only, so that its tooltip stays readable */
   .inputrow button[data-tip][aria-disabled=true] { opacity:1; }
@@ -291,6 +296,9 @@
   #hmdlg .hm-total { font-weight:600; }
   #hmdlg .hm-foot { position:sticky; bottom:0; background:var(--card); padding:10px 0 4px; border-top:1px solid var(--line); margin-top:12px; }
   .hm-err { color:var(--err); }
+  #hm-panel .hm-eye { border-top:1px solid var(--line); padding:6px 0; } #hm-panel .hm-eye p { margin:4px 0; } #hm-panel .hm-eye .hm-row { margin:4px 0; }
+  #hm-panel .hm-eye input[type=text] { flex:1 1 14em; min-width:0; }
+  #hmdlg .hm-every { border:1px solid var(--field); border-radius:8px; padding:10px 12px; margin:12px 0; }
   #hm-panel .hm-bar { height:12px; border:1px solid var(--field); border-radius:99px; background:var(--line); overflow:hidden; margin:6px 0; }
   #hm-panel .hm-fill { height:100%; background:var(--accent); transition:width .3s; }
   #hm-panel .hm-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
@@ -497,16 +505,17 @@
     <button id="t-models" data-i18n="tab_models"></button>
   </nav>
   <div class="grow" id="morepanel">
-    <span class="tipbox"><button id="t-api" class="btn sec sm navicon" type="button" data-i18n-aria="tab_api" aria-describedby="t-api-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button><span id="t-api-tip" class="tip" role="tooltip" data-i18n="tab_api"></span></span>
-    <span class="tipbox"><button id="t-cli" class="btn sec sm navicon" type="button" data-i18n-aria="cli_tab" aria-describedby="t-cli-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg></button><span id="t-cli-tip" class="tip" role="tooltip" data-i18n="cli_tab"></span></span>
     <span class="tipbox"><button id="t-img" class="btn sec sm navicon" type="button" data-i18n-aria="img_screen_tab" aria-describedby="t-img-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/><circle cx="9" cy="9" r="2"/></svg></button><span id="t-img-tip" class="tip" role="tooltip" data-i18n="img_screen_tab"></span></span>
     <span class="tipbox"><button id="t-vid" class="btn sec sm navicon" type="button" data-i18n-aria="vid_screen_tab" aria-describedby="t-vid-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 4"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button><span id="t-vid-tip" class="tip" role="tooltip" data-i18n="vid_screen_tab"></span></span>
     <span class="tipbox"><button id="t-aud" class="btn sec sm navicon" type="button" data-i18n-aria="aud_screen_tab" aria-describedby="t-aud-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></button><span id="t-aud-tip" class="tip" role="tooltip" data-i18n="aud_screen_tab"></span></span>
     <span class="tipbox"><button id="t-cmp" class="btn sec sm navicon" type="button" data-i18n-aria="cmp_models_tip" aria-describedby="t-cmp-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="5" cy="6" r="3"/><path d="M12 6h5a2 2 0 0 1 2 2v7"/><path d="m15 9-3-3 3-3"/><circle cx="19" cy="18" r="3"/><path d="M12 18H7a2 2 0 0 1-2-2V9"/><path d="m9 15 3 3-3 3"/></svg></button><span id="t-cmp-tip" class="tip" role="tooltip" data-i18n="cmp_models_tip"></span></span>
     <span class="tipbox"><button id="t-rec" class="btn sec sm navicon" type="button" data-i18n-aria="rec_tab" aria-describedby="t-rec-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></svg></button><span id="t-rec-tip" class="tip" role="tooltip" data-i18n="rec_tab"></span></span>
+    <span class="tipbox"><button id="t-agent" class="btn sec sm navicon" type="button" data-i18n-aria="agent_tab" aria-describedby="t-agent-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg></button><span id="t-agent-tip" class="tip" role="tooltip" data-i18n="agent_tab"></span></span>
     <span class="tipbox"><button id="t-lora" class="btn sec sm navicon" type="button" data-i18n-aria="cust_tab" aria-describedby="t-lora-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg></button><span id="t-lora-tip" class="tip" role="tooltip" data-i18n="cust_tab"></span></span>
     <span class="tipbox"><button id="t-mac" class="btn sec sm navicon" type="button" data-i18n-aria="mac_tab" aria-describedby="t-mac-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg></button><span id="t-mac-tip" class="tip" role="tooltip" data-i18n="mac_tab"></span></span>
     <span class="tipbox"><button id="lan-btn" class="btn sec sm" type="button" aria-haspopup="dialog" aria-pressed="false" aria-describedby="lan-tip"></button><span id="lan-tip" class="tip" role="tooltip"></span></span>
+    <span class="tipbox"><button id="t-api" class="btn sec sm navicon" type="button" data-i18n-aria="tab_api" aria-describedby="t-api-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button><span id="t-api-tip" class="tip" role="tooltip" data-i18n="tab_api"></span></span>
+    <span class="tipbox"><button id="t-cli" class="btn sec sm navicon" type="button" data-i18n-aria="cli_tab" aria-describedby="t-cli-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg></button><span id="t-cli-tip" class="tip" role="tooltip" data-i18n="cli_tab"></span></span>
     <span class="tipbox"><button id="t-cfg" class="btn sec sm navicon" type="button" data-i18n-aria="tab_cfg" aria-describedby="t-cfg-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button><span id="t-cfg-tip" class="tip" role="tooltip" data-i18n="tab_cfg"></span></span>
     <span class="tipbox"><button id="theme" class="btn sec sm" type="button" aria-describedby="theme-tip"></button><span id="theme-tip" class="tip" role="tooltip"></span></span>
     <span class="tipbox"><button id="t-help" class="btn sec sm navicon" type="button" data-i18n-aria="tab_help" aria-describedby="t-help-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></svg></button><span id="t-help-tip" class="tip" role="tooltip" data-i18n="tab_help"></span></span>
@@ -548,6 +557,17 @@
         <p id="load-hint" class="hint" hidden></p>
         <div id="fb-note" class="hint" hidden></div>
         <label class="check" id="think-row" hidden><input type="checkbox" id="think-on" checked> <span data-i18n="think_on"></span></label>
+        <div id="think-lim-row" hidden>
+          <label for="think-lim" data-i18n="think_lim"></label>
+          <select id="think-lim" aria-describedby="think-lim-hint">
+            <option value="0" data-i18n="think_lim_none"></option>
+            <option value="512"></option>
+            <option value="2048"></option>
+            <option value="8192"></option>
+          </select>
+          <p class="hint" id="think-lim-hint" data-i18n="think_lim_hint"></p>
+        </div>
+        <div id="chat-opts">
         <details id="mem-box">
           <summary data-i18n="mem_title"></summary>
           <div id="mem-body"></div>
@@ -559,6 +579,7 @@
           <textarea id="js-text" rows="5" spellcheck="false" autocomplete="off" data-i18n-aria="js_label" aria-describedby="js-help js-status" style="width:100%;font-family:monospace"></textarea>
           <p class="hint" id="js-status"></p>
         </details>
+        </div>
         <div class="inputrow">
           <div class="attach-wrap">
             <button class="btn sec" id="attach-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5 11.6 19.9a5.2 5.2 0 0 1-7.4-7.4l9-9a3.4 3.4 0 0 1 4.8 4.8l-9 9a1.6 1.6 0 0 1-2.3-2.3l8.2-8.2"/></svg></button>
@@ -572,6 +593,7 @@
           <button class="btn sec" id="tr-btn" type="button" data-i18n-aria="tr_btn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 5h8M7 3v2M4 9c1.4 3 3.6 5 6.5 6M10 5c-.9 4-3.2 7-6.5 9"/><path d="M13 21l4-10 4 10M14.5 18h5"/></svg></button>
           <textarea id="input" rows="2" data-i18n-aria="chat_label"></textarea>
           <button class="btn" id="send" type="submit" data-i18n="send"></button>
+          <button class="btn sec" id="think-now" type="button" hidden data-i18n="think_now"></button>
           <button class="btn sec" id="stopgen" type="button" hidden data-i18n="chat_stop"></button>
         </div>
         <input type="file" id="file-input" multiple hidden tabindex="-1">
@@ -605,6 +627,12 @@
   <section id="s-rec" aria-labelledby="t-rec">
     <h2 class="sr" data-i18n="rec_tab"></h2>
     <div id="rec-screen"></div>
+  </section>
+
+  <!-- AGENT (agent.js; routes /api/agent*, loopback owner only) -->
+  <section id="s-agent" aria-labelledby="t-agent">
+    <h2 class="sr" data-i18n="agent_tab"></h2>
+    <div id="agent-screen"></div>
   </section>
 
   <!-- COMPARE two models on the same question (compare.js; routes /api/compare*, loopback owner only) -->
@@ -822,6 +850,9 @@
         <label for="gpudev" data-i18n="gpudev_label"></label>
         <select id="gpudev"></select>
         <p class="hint" id="gpulist"></p>
+        <label for="gpuown" data-i18n="gpu_own_layers"></label>
+        <input type="number" id="gpuown" min="0" max="999" step="1" aria-describedby="gpuownhint" />
+        <p class="hint" id="gpuownhint" data-i18n="gpu_own_layers_hint"></p>
         <p><button type="button" class="btn sec sm" id="gputest" data-i18n="gpu_test"></button> <span class="hint" id="gputestmsg" tabindex="-1"></span></p>
       </div>
       <p class="hint" id="gpurun"></p>
@@ -947,13 +978,15 @@
       <option value="stop" data-i18n="ctxo_stop"></option>
     </select>
     <p class="hint" id="ctxohint" data-i18n="ctxo_hint"></p>
-    <!-- Saved state of each conversation (conv_state, own engine): off by default -->
+    <!-- Saved state of each conversation (conv_state, own engine): on by default since A64 -->
     <label for="convstate"><input id="convstate" type="checkbox" aria-describedby="convhint"> <span data-i18n="cs_label"></span></label>
     <p class="hint" id="convhint" data-i18n="cs_hint"></p>
     <label for="convmax" data-i18n="cs_max"></label>
     <input id="convmax" type="number" min="128" max="65536" step="128">
     <p class="hint" id="convinfo"></p>
     <button type="button" class="btn sec sm" id="convclear" data-i18n="cs_clear"></button>
+    <!-- Facts the person saved about themselves (web/remember.js fills it; hidden for a device of the network) -->
+    <div id="rem-cfg" hidden></div>
     <!-- Reasoning effort of gpt-oss (reasoning_effort, A21): the Reasoning line of its system message; other models ignore it -->
     <label for="reasoneffort" data-i18n="re_label" data-i18n-title="re_hint"></label>
     <select id="reasoneffort" data-i18n-title="re_hint" aria-describedby="rehint">
@@ -1029,6 +1062,10 @@
         <span id="whpct" class="hint"></span>
         <button class="btn sec sm" type="button" id="whcancel" data-i18n="cancel" hidden></button>
       </div>
+      <label for="whvad"><input id="whvad" type="checkbox" aria-describedby="whvadhint whvadstate"> <span data-i18n="wh_vad"></span></label>
+      <p class="hint" id="whvadhint" data-i18n="wh_vad_hint"></p>
+      <p class="hint" id="whvadstate"></p>
+      <div class="row"><button class="btn sec sm" type="button" id="whvaddl" data-i18n="wh_vad_dl"></button></div>
       <p class="hint" id="whmsg"></p>
       <p class="hint" id="whvc" data-i18n="wh_vcredist"></p>
       <p class="hint" data-i18n="wh_license"></p>
@@ -1062,6 +1099,8 @@
       <p class="hint" id="lo-lm-hint" data-i18n="lo_lm_hint"></p>
       <p class="hint" id="lo-native" data-i18n="lo_only_llama" hidden></p>
     </details>
+
+    <div class="card" id="mcp-card"></div>
 
     <div class="card" id="as-card"></div>
 
@@ -1262,7 +1301,7 @@
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
       <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_offline"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li><li data-i18n="help_f_connect"></li><li data-i18n="help_f_speed"></li><li data-i18n="help_f_tools"></li><li data-i18n="help_f_cached"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_translate2"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li><li data-i18n="help_f_connect"></li><li data-i18n="help_f_speed"></li><li data-i18n="help_f_tools"></li><li data-i18n="help_f_cached"></li>
     </ul>
 
     <div id="helpme"></div>
@@ -1547,6 +1586,7 @@
     <div id="srch-pick" class="card" hidden></div>
     <div id="srch-job" class="card" hidden><span id="srch-job-t"></span> <progress id="srch-job-p" max="100" value="0" aria-hidden="true"></progress> <button type="button" class="btn sec sm" id="srch-job-x" data-i18n="cancel"></button></div>
     <p class="hint" id="srch-err" style="color:var(--err)"></p>
+    <div id="srch-rr" class="card" role="group" aria-labelledby="srch-rr-h" hidden></div>
     <h3 data-i18n="srch_list"></h3>
     <ul id="srch-list"></ul>
     <div id="photos-box" class="card" role="group" aria-labelledby="photos-h" hidden></div>
@@ -1563,14 +1603,37 @@
   <div id="fslist"></div>
 </dialog>
 
-<script src="/i18n.js"></script>
-<script src="/i18n2.js"></script>
-<script src="/i18n3.js"></script>
-<script src="/i18n4.js"></script>
-<script src="/i18n5.js"></script>
+<script src="/lang/base.js"></script>
+<script src="/lang/en.js"></script>
+<script>
+// The texts: English (the fallback) and the language of this page, one file each (tools/build-lang.js makes them from web/i18n*.js).
+function pickLang() {
+  const has = (c) => Object.prototype.hasOwnProperty.call(LANG_NAMES, c);
+  try { const s = localStorage.getItem("buriti-lang"); if (s && has(s)) return s; } catch {}
+  for (const l of navigator.languages || [navigator.language]) {
+    const c = (l || "").toLowerCase().split("-")[0];
+    const code = c === "tl" ? "fil" : c;
+    if (has(code)) return code;
+  }
+  return "en";
+}
+let LANG = pickLang();
+// written while the page is being read, so the texts are there before the scripts below run
+if (LANG !== "en") document.write('<script src="/lang/' + LANG + '.js"><\/script>');
+// another language later (the picker): its file, then `done`; without the file the page stays in English
+function loadLang(code, done) {
+  if (I18N[code] || !Object.prototype.hasOwnProperty.call(LANG_NAMES, code)) return done();
+  const s = document.createElement("script");
+  s.src = "/lang/" + code + ".js";
+  s.onload = s.onerror = () => done();
+  document.head.append(s);
+}
+</script>
 <script src="/report.js"></script>
 <script src="/markdown.js"></script>
 <script src="/licence.js"></script>
+<script src="/scores.js"></script>
+<script src="/translate-models.js"></script>
 <script src="/speak.js"></script>
 <script src="/quantize.js"></script>
 <script>
@@ -1691,19 +1754,14 @@ function tm(m) {
 
 
 // ---------- idioma
-function pickLang() {
-  try { const s = localStorage.getItem("buriti-lang"); if (s && I18N[s]) return s; } catch {}
-  for (const l of navigator.languages || [navigator.language]) {
-    const c = (l || "").toLowerCase().split("-")[0];
-    const code = c === "tl" ? "fil" : c;
-    if (I18N[code]) return code;
-  }
-  return "en";
-}
-let LANG = pickLang();
+// pickLang, LANG and loadLang are at the top of the scripts, next to the text files
 const t = (k) => (I18N[LANG] && I18N[LANG][k]) || I18N.en[k] || k;
 $("lang").innerHTML = Object.keys(LANG_NAMES).map((c) => `<option value="${c}">${LANG_NAMES[c]}</option>`).join("");
-$("lang").onchange = () => { LANG = $("lang").value; try { localStorage.setItem("buriti-lang", LANG); } catch {} applyLang(); };
+$("lang").onchange = () => {
+  const code = $("lang").value;
+  try { localStorage.setItem("buriti-lang", code); } catch {}
+  loadLang(code, () => { if ($("lang").value === code) { LANG = code; applyLang(); } }); // the last choice wins when two files are on their way
+};
 
 // ---------- tema (claro por padrão; escolha lembrada no navegador)
 let THEME = "light";
@@ -1733,7 +1791,48 @@ let TOKEN = "", SETTINGS = {}, SYS = null, MODELS = [], CATALOG = [], DL = {}, C
 let GPURUN_SIG = null; // last "where it computes" line spoken (mC)
 let lastStatus = null, engineState = "stopped", VISION = null; // VISION: {tile, per_tile, max_grid, longest_edge, fit} do motor ativo, ou null (não enxerga imagens)
 let THINK = false; // D173: the loaded model has a thinking on/off switch (Qwen3.5); its checkbox shows only then
-function thinkBody(b) { if (THINK && !$("think-on").checked) b.enable_thinking = false; return b; } // only "off" is sent: the default is thinking
+let THINK_LIM = false; // A64: the engine can end the thinking of the loaded model early (a limit in tokens, and the button "Answer now")
+let ANSWER_ID = ""; // the random name of the request being answered; only this page knows it
+const thinkOff = () => THINK && !$("think-on").checked;
+// only what differs from the default is sent: "off", and a limit when one was chosen
+function thinkBody(b) {
+  if (thinkOff()) { b.enable_thinking = false; return b; }
+  if (THINK_LIM) {
+    const n = +$("think-lim").value;
+    if (n > 0) b.thinking_limit = n;
+    ANSWER_ID = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    b.answer_id = ANSWER_ID;
+  }
+  return b;
+}
+// is the model thinking now? `text` = the answer so far, `aside` = it sends its reasoning apart (gpt-oss). A model with the on/off switch starts inside
+// the thinking (its prompt opens it), so nothing marks the start.
+function thinkingNow(text, aside) {
+  if (!THINK_LIM || !ANSWER_ID || thinkOff()) return false;
+  if (!text) return !!aside;
+  if (text.includes("</think>")) return false;
+  return text.trimStart().startsWith("<think>") || (THINK && !aside);
+}
+function thinkNowShow(on) {
+  const b = $("think-now");
+  if (b.hidden === !on) return;
+  // the button goes away by itself: the keyboard focus goes to the next one instead of getting lost
+  if (!on && document.activeElement === b) $("stopgen").focus();
+  b.hidden = !on; b.disabled = false;
+}
+function thinkLimLabels() {
+  for (const [i, k] of [[1, "think_lim_short"], [2, "think_lim_medium"], [3, "think_lim_long"]]) { const o = $("think-lim").options[i]; o.textContent = fmt(t(k), { n: (+o.value).toLocaleString(LANG) }); }
+}
+try { const v = localStorage.getItem("buriti-think-limit"); if (["512", "2048", "8192"].includes(v)) $("think-lim").value = v; } catch {}
+$("think-lim").addEventListener("change", () => { try { localStorage.setItem("buriti-think-limit", $("think-lim").value); } catch {} });
+$("think-now").onclick = async () => {
+  const b = $("think-now");
+  b.disabled = true;
+  try {
+    const r = await (await post("/answer-now", { id: ANSWER_ID })).json();
+    if (r.ok) announce(t("think_now_done"));
+  } catch (e) { b.disabled = false; announce(t("error") + ": " + tm(e.message)); }
+};
 try { if (localStorage.getItem("buriti-think") === "0") $("think-on").checked = false; } catch {}
 $("think-on").addEventListener("change", () => { try { localStorage.setItem("buriti-think", $("think-on").checked ? "1" : "0"); } catch {} });
 let AUDIO = null; // {chunk_seconds, tokens_per_chunk, languages, max_seconds} of the active engine, or null (it cannot hear)
@@ -1745,6 +1844,20 @@ try {
   if (m) { sessionStorage.setItem("buriti-token", m[1]); history_replace(); }
   TOKEN = sessionStorage.getItem("buriti-token") || "";
 } catch {}
+// The program opens the browser with a one-time code (src/one_time.rs): it leaves the address bar at once and is changed for the token, which is
+// kept for this tab as above. api() waits for it. A code that was used or is too old changes nothing: the calls then say that the session ended.
+let ENTER = null;
+{
+  const c = location.hash.match(/^#code=([0-9a-f]+)$/);
+  if (c) {
+    history_replace();
+    ENTER = fetch("/api/instance/enter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: c[1] }) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j && j.token) { TOKEN = j.token; try { sessionStorage.setItem("buriti-token", TOKEN); } catch {} } })
+      .catch(() => {})
+      .then(() => { ENTER = null; });
+  }
+}
 function history_replace() { window.history.replaceState(null, "", location.pathname); }
 
 // A page from an earlier run of the program (the session token changes at every start) gets 401 on everything: say so, instead of
@@ -1757,6 +1870,7 @@ function sessionExpired() {
   if (typeof announce === "function") announce(t("err_session"));
 }
 async function api(path, opts = {}) {
+  if (typeof ENTER !== "undefined" && ENTER) await ENTER; // the page was opened with a one-time code: the token is on its way
   const r = await fetch("/api" + path, { ...opts, headers: { "Content-Type": "application/json", "X-Buriti-Token": TOKEN, ...(opts.headers || {}) } });
   if (r.status === 401) { sessionExpired(); const e = new Error(t("err_session")); e.name = "SessionError"; throw e; }
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
@@ -1771,7 +1885,7 @@ function tab(name) {
   document.body.classList.toggle("chatmode", name === "chat");
   window.scrollTo(0, 0);
   if (window.mobileClose) window.mobileClose();
-  for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) {
+  for (const n of ["chat", "img", "vid", "aud", "rec", "agent", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) {
     $("s-" + n).classList.toggle("on", n === name);
     $("t-" + n).classList.toggle("on", n === name);
     if (n === name) $("t-" + n).setAttribute("aria-current", "true"); else $("t-" + n).removeAttribute("aria-current");
@@ -1779,6 +1893,7 @@ function tab(name) {
   document.title = "Buriti — " + tabName(name);
   if (name === "api" && typeof nmRefresh === "function") nmRefresh();
   if (name === "cfg" && typeof asRefresh === "function") asRefresh();
+  if (name === "cfg" && typeof mcpRefresh === "function") mcpRefresh();
 }
 // aviso curto para leitores de tela (região role=status)
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => (a.textContent = msg), 50); }
@@ -1789,7 +1904,7 @@ function goTab(n) {
   if (CFG_DIRTY && n !== "cfg" && $("s-cfg").classList.contains("on")) { askUnsaved(n); return; }
   tab(n);
 }
-for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => goTab(n);
+for (const n of ["chat", "img", "vid", "aud", "rec", "agent", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => goTab(n);
 window.addEventListener("beforeunload", (e) => { if (CFG_DIRTY) { e.preventDefault(); e.returnValue = ""; } });
 function askUnsaved(next) {
   let d = $("cfg-unsaved");
@@ -2023,7 +2138,7 @@ const NOT_CHAT = ["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b", "
 // models that read documents (scans, pages, tables) count under "Documents" too
 const DOC_MODELS = ["qwen3vl-2b", "glm-ocr", "granite-docling-258m"];
 function usesOf(e) {
-  return [!e.embedding && !e.translation && !NOT_CHAT.includes(e.id) && "chat", (e.embedding || DOC_MODELS.includes(e.id)) && "docs", e.vision && "img", e.audio && "audio", e.coding && "code", e.translation && "translate"].filter(Boolean);
+  return [!e.embedding && !e.translation && !NOT_CHAT.includes(e.id) && "chat", ((e.embedding && !e.translation) || DOC_MODELS.includes(e.id)) && "docs", e.vision && "img", e.audio && "audio", e.coding && "code", e.translation && "translate"].filter(Boolean);
 }
 const catShows = (e) => (catOn.size === CAT_USES.length || usesOf(e).some((u) => catOn.has(u))) && catFit.shows(e);
 function renderFilter() {
@@ -2054,12 +2169,12 @@ function renderCatalog() {
   for (const e of byNewest(CATALOG)) {
     if (!catShows(e)) continue;
     const p = DL[e.id];
-    const action = e.installed ? (e.embedding ? h("code", {}, e.decision ? "/v1/systemone" : e.rerank ? "/v1/rerank" : "/v1/embeddings") : h("button", { class: "btn sm", onclick: (ev) => useModel(e.file, ev.currentTarget) }, t("cat_use"))) :
+    const action = e.installed ? (TrSeq.onlyTranslates(e) ? h("button", { class: "btn sm", onclick: () => openTranslate(e.id) }, t("tr_btn")) : e.embedding ? h("code", {}, e.decision ? "/v1/systemone" : e.rerank ? "/v1/rerank" : "/v1/embeddings") : h("button", { class: "btn sm", onclick: (ev) => useModel(e.file, ev.currentTarget) }, t("cat_use"))) :
       p && p.state === "running" ? dlBox(e.id) :
       h("span", {}, h("button", { class: "btn sm", onclick: () => post("/catalog/download", { id: e.id }).then(pollDownloads).catch((x) => alert(tm(x.message))) }, t("cat_dl")), p && p.state === "error" ? dlBox(e.id) : null);
     el.append(h("div", { class: "card", id: "cat-" + e.id, tabindex: "-1" },
       h("div", { class: "cat-title" }, h("strong", {}, e.name), e.id === rec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("cat_have")) : null, e.vision ? h("span", { class: "badge" }, t("cat_vision")) : null, e.audio ? h("span", { class: "badge" }, t("cat_audio")) : null),
-      h("div", { class: "hint" }, modelText(e, "desc") || e.desc), fitBlock(e.fit, "cat:" + e.id), renderCatalogInfo(e), h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + t("cat_ram") + " " + e.min_ram_gb + " GB"),
+      h("div", { class: "hint" }, modelText(e, "desc") || e.desc), fitBlock(e.fit, "cat:" + e.id), scoreBox(e.id), renderCatalogInfo(e), h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + t("cat_ram") + " " + e.min_ram_gb + " GB"),
       e.parts > 1 ? h("div", { class: "hint" }, fmt(t("hf_parts_note"), { n: e.parts }) + (SETTINGS.engine_kind === "native" ? " " + fmt(t("hf_split_hint"), { n: e.parts }) : "")) : null,
       e.embedding ? null : h("div", { class: "hint" }, acceptsText(e)),
       e.audio && e.audio_languages.length ? h("div", { class: "hint" }, fmt(t("cat_audio_langs"), { langs: langNames(e.audio_languages) })) : null,
@@ -2326,8 +2441,10 @@ async function refreshStatus() {
     updateImgBtn();
     const au = canSend() ? await (await api("/audio")).json().catch(() => null) : null;
     if (JSON.stringify(au) !== JSON.stringify(AUDIO)) { AUDIO = au; if (!BUSY) renderAttach(); }
-    const th = canSend() ? !!(await (await api("/thinking")).json().catch(() => null))?.switch : false;
+    const tc = canSend() ? await (await api("/thinking")).json().catch(() => null) : null;
+    const th = !!tc?.switch;
     if (th !== THINK) { THINK = th; $("think-row").hidden = !th; }
+    if (!!tc?.limit !== THINK_LIM) { THINK_LIM = !!tc?.limit; $("think-lim-row").hidden = !THINK_LIM; }
   }
   catch { lastStatus = null; }
   setSend(); updateImgBtn(); renderStatus(); renderSetup(); pollWhileLoading();
@@ -2931,12 +3048,18 @@ function renderWhisper() {
   $("whinstall").disabled = !!busy;
   $("whdl").hidden = srv && !WH.server_supported;
   $("whdl").disabled = !!busy || !cur || cur.installed;
+  // skipping the silent parts (built-in engine only) and its small file
+  const vad = WH.vad || {}, vadText = srv ? t("wh_vad_server") : vad.installed ? t("wh_vad_have") : t("wh_vad_none");
+  if ($("whvadstate").textContent !== vadText) $("whvadstate").textContent = vadText;
+  $("whvad").disabled = srv;
+  $("whvaddl").hidden = srv || !!vad.installed;
+  $("whvaddl").disabled = !!busy || !!running("whisper:vad");
   // progress: one persistent bar, updated in place (a new button every second would take the keyboard focus away)
-  const act = running("whisper-engine") ? DL["whisper-engine"] : sel.value && running(dlId) ? DL[dlId] : null;
+  const act = running("whisper-engine") ? DL["whisper-engine"] : sel.value && running(dlId) ? DL[dlId] : running("whisper:vad") ? DL["whisper:vad"] : null;
   $("whbar").hidden = $("whcancel").hidden = !act;
   if (act) { const pct = act.total ? Math.round((act.done / act.total) * 100) : 0; $("whbar").value = pct; $("whpct").textContent = pct + "%"; $("whcancel").dataset.id = act.id; } else $("whpct").textContent = "";
   // say what happened once per change of state
-  for (const id of ["whisper-engine", ...WH.models.map((m) => "whisper:" + m.id)]) {
+  for (const id of ["whisper-engine", "whisper:vad", ...WH.models.map((m) => "whisper:" + m.id)]) {
     const p = DL[id], was = whPrev[id], now = p && p.state;
     if (now !== was) {
       whPrev[id] = now;
@@ -2951,6 +3074,7 @@ $("whengine").addEventListener("change", renderWhisper);
 $("whmodel").addEventListener("change", renderWhisper);
 $("whinstall").onclick = () => post("/whisper/download", { what: "engine" }).then(() => { announce(t("wh_dl_started")); pollDownloads(); }).catch((e) => { $("whmsg").textContent = t("error") + ": " + tm(e.message); announce(tm(e.message)); });
 $("whdl").onclick = () => post("/whisper/download", { what: $("whmodel").value }).then(() => { announce(t("wh_dl_started")); pollDownloads(); }).catch((e) => { $("whmsg").textContent = t("error") + ": " + tm(e.message); announce(tm(e.message)); });
+$("whvaddl").onclick = () => post("/whisper/download", { what: "vad" }).then(() => { announce(t("wh_dl_started")); pollDownloads(); }).catch((e) => { $("whmsg").textContent = t("error") + ": " + tm(e.message); announce(tm(e.message)); });
 $("whcancel").onclick = () => { const id = $("whcancel").dataset.id; if (id) post("/downloads/cancel", { id }); };
 
 // idle unload (D85): the choices, with what "automatic" does on this computer
@@ -3181,12 +3305,12 @@ async function loadConfig() {
   $("model").value = s.model; $("modeldir").textContent = m.dir; $("modelpath").value = s.model_path || "";
   $("gpu").value = s.gpu_layers; $("gpuv").textContent = s.gpu_layers;
   $("threads").value = s.threads; $("ctx").value = s.ctx_size; $("port").value = s.engine_port; $("enginekind").value = s.engine_kind;
-  $("processor").value = s.processor || "auto"; fillGpuDevices(); updateProcBox();
+  $("processor").value = s.processor || "auto"; $("gpuown").value = s.native_gpu_layers || 0; fillGpuDevices(); updateProcBox();
   $("audiodetail").value = s.audio_detail || "auto";
   $("resident").value = String(s.resident_models >= 1 && s.resident_models <= 4 ? s.resident_models : 1);
   $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window"; $("reasoneffort").value = s.reasoning_effort === "low" || s.reasoning_effort === "high" ? s.reasoning_effort : "medium";
   $("speculative").value = s.speculative || "auto"; $("draftmodel").value = s.draft_model || ""; $("fimmode").value = s.fim_mode === "off" ? "off" : "auto"; $("fimpath").value = s.fim_model_path || "";
-  if (window.Speak) window.Speak.paintSettings(s); if (window.Guard) window.Guard.paintSettings(s); $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; loadWhisper(); loadCuda();
+  if (window.Speak) window.Speak.paintSettings(s); if (window.Guard) window.Guard.paintSettings(s); $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; $("whvad").checked = !!s.whisper_vad; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
   $("convstate").checked = !!s.conv_state; $("convmax").value = s.conv_state_max_mb || 2048; loadConvState();
@@ -3195,7 +3319,7 @@ async function loadConfig() {
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, conv_state: $("convstate").checked, conv_state_max_mb: +$("convmax").value || 2048, resident_models: +$("resident").value || 1, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", speak_model: $("spkmodel").value || "", speak_voice: $("spkvoice").value || "", speak_speed: +$("spkspeed").value || 1, guard_model: $("guardmodel") ? $("guardmodel").value || "" : (SETTINGS.guard_model || ""), cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, conv_state: $("convstate").checked, conv_state_max_mb: +$("convmax").value || 2048, resident_models: +$("resident").value || 1, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", whisper_vad: $("whvad").checked, speak_model: $("spkmodel").value || "", speak_voice: $("spkvoice").value || "", speak_speed: +$("spkspeed").value || 1, guard_model: $("guardmodel") ? $("guardmodel").value || "" : (SETTINGS.guard_model || ""), cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", native_gpu_layers: Math.min(999, Math.max(0, Math.floor(+$("gpuown").value || 0))), llama_opts: loRead() });
 // saved conversation states (A28)
 async function loadConvState() {
   try { const j = await (await api("/conv-state")).json(); $("convinfo").textContent = fmt(t("cs_used"), { n: j.files, size: fmtSize(j.bytes) }); } catch { $("convinfo").textContent = ""; }
@@ -3377,7 +3501,7 @@ async function openChat(id) {
 function chatMarkdown(c) {
   const out = ["# " + (c.title || "Buriti"), "", new Date(c.updated * 1000).toISOString().slice(0, 10), ""];
   for (const m of c.messages) {
-    out.push("## " + (m.role === "user" ? t("chat_you") : m.role === "assistant" ? t("chat_assistant") : m.role), "", m.content, "");
+    out.push("## " + (m.role === "user" ? t("chat_you") : m.role === "assistant" ? t("chat_assistant") : t("imp_note_label")), "", m.content, "");
     if (m.attachments && m.attachments.length) out.push(...m.attachments.map((a) => "- 📎 " + a.name), "");
   }
   return out.join("\n");
@@ -3866,6 +3990,9 @@ async function copyMd(txt, btn, labelKey) {
   if (btn) { btn.textContent = t("md_copied"); setTimeout(() => { btn.textContent = t(labelKey); }, 1200); }
 }
 // ---- chat message modes
+// A note is a text that came with an imported file (src/import_chats.rs): shown with its label, never sent to a model. Whatever is not a
+// message of the person or an answer is one, so a `system` message in an older saved conversation is not obeyed either.
+const isNote = (m) => m.role !== "user" && m.role !== "assistant";
 // The raw/formatted choice of a message is kept per history entry, so renderLog() (language change, chat switch) draws it as chosen.
 const MSGMODE = new WeakMap();
 const MDCTX = { t: (k) => t(k), copy: copyMd };
@@ -3889,6 +4016,10 @@ function addTools(m) {
   m.body.after(m.tools);
 }
 function addMsg(role, text, cls = "", m = null) {
+  if (isNote({ role })) { // the label is text of the page, not of the message: it cannot be mistaken for the person's words
+    const n = h("div", { class: "msg note " + role }, h("div", { class: "note-from", "data-i18n": "imp_note_label" }, t("imp_note_label")), h("div", { class: "body" }, text));
+    n.body = n.lastChild; n.entry = m; $("log").append(n); return n;
+  }
   const who = h("span", { class: "sr", "data-role": role }, t(role === "user" ? "chat_you" : "chat_assistant") + ": ");
   const body = h("div", { class: "body" }, text);
   const d = h("div", { class: "msg " + role + " " + cls }, who, body, m && m.attachments && m.attachments.length ? msgAtts(m) : null);
@@ -3992,7 +4123,8 @@ $("chat-form").onsubmit = async (ev) => {
     // another model may want another shape or size: prepare the kept image again
     const kept = imgAt >= 0 ? history[imgAt]._files.find((x) => x.img) : null;
     if (kept && VISION && kept.file && kept.img.rule !== JSON.stringify(VISION)) kept.img = await prepareImage(kept.file);
-    const r = await post("/chat", convBody(jsonAnswer.apply(wanted, thinkBody(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; return o; }) })))), CHAT_CTL.signal);
+    const r = await post("/chat", convBody(jsonAnswer.apply(wanted, thinkBody((window.Remember ? window.Remember.body : (b) => b)(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; if (window.Remember) window.Remember.mark(o, m); return o; }).filter((o) => !isNote(o)) }), text)))), CHAT_CTL.signal);
+    if (window.Remember) window.Remember.took(r.headers, entry);
     // D234: the server left the oldest messages out because the conversation does not fit the context; say so (seen and announced)
     const cut = +(r.headers.get("x-buriti-context-dropped") || 0);
     if (cut > 0) announce(fmt(t("ctx_dropped"), { n: cut }));
@@ -4020,6 +4152,7 @@ $("chat-form").onsubmit = async (ev) => {
             if (piece) { acc += piece; chunks++; last = performance.now(); if (!first) first = last; showSpeed(chunks, last); }
           }
           if (acc) { clearInterval(dotsTimer); showRich(out, acc); followChat(); }
+          thinkNowShow(thinkingNow(acc, thinking));
         } catch {}
       }
     }
@@ -4071,6 +4204,7 @@ $("chat-form").onsubmit = async (ev) => {
   }
   clearInterval(dotsTimer);
   if (!acc && !out.classList.contains("err") && !(CHAT_CTL && CHAT_CTL.signal.aborted)) setBody(out, "…"); // resposta vazia
+  ANSWER_ID = ""; thinkNowShow(false);
   CHAT_CTL = null; BUSY = false; setSend(); $("log").removeAttribute("aria-busy");
   await saveChat();
   refreshStatus();
@@ -4095,7 +4229,7 @@ const TR_LANGS = [
   ["tr", "Turkish"], ["uk", "Ukrainian"], ["cs", "Czech"], ["el", "Greek"], ["he", "Hebrew"], ["fa", "Persian"], ["sv", "Swedish"],
   ["da", "Danish"], ["fi", "Finnish"], ["hu", "Hungarian"], ["ta", "Tamil"], ["te", "Telugu"], ["mr", "Marathi"],
 ].map(([code, name]) => ({ code, name }));
-const trByCode = (c) => TR_LANGS.find((l) => l.code === c) || null;
+const trByCode = (c) => TR_LANGS.concat(TrSeq.EXTRA).find((l) => l.code === c) || null;
 // the interface language code -> the code used in the instruction
 const trOfInterface = (l) => ({ pt: "pt-BR", zh: "zh-Hans", fil: "fil-PH" }[l] || l);
 // the language in its own name: the interface table when it has it, else the browser's, else the English name
@@ -4123,7 +4257,7 @@ function trClean(s) {
 }
 // The dialog has its OWN model (D129): the chat's model, state and engine do not matter here. Why a translation cannot start now
 // ("" = it can): no translation model listed, or the chosen one is not installed (the dialog then offers the jump to Models).
-let TRM = { list: null, accMsg: "" };
+let TRM = { list: null, accMsg: "", want: "" }; // want: the model asked for by its card in Models
 const trModel = () => (TRM.list || []).find((m) => m.id === $("tr-model").value) || null;
 function trWhy() {
   if (!TRM.list) return "";
@@ -4144,9 +4278,9 @@ async function trLoadModels() {
   const keep = $("tr-model").value;
   TRM.list = j.models || [];
   let saved = ""; try { saved = localStorage.getItem("buriti-tr-model") || ""; } catch {}
-  const pick = [keep, saved].find((id) => id && TRM.list.some((m) => m.id === id)) || (TRM.list.find((m) => m.installed) || TRM.list[0] || {}).id || "";
+  const pick = [TRM.want, keep, saved].find((id) => id && TRM.list.some((m) => m.id === id)) || (TRM.list.find((m) => m.installed) || TRM.list[0] || {}).id || "";
   $("tr-model").replaceChildren(...TRM.list.map((m) => new Option(fmt(t("tr_model_opt"), { name: m.name, size: fmtGB(m.size), state: t(m.installed ? "tr_state_inst" : "tr_state_not") }), m.id)));
-  $("tr-model").value = pick;
+  $("tr-model").value = pick; TRM.want = "";
   if (!TRM.list.length) $("tr-model").replaceChildren(new Option(t("tr_nomodels"), ""));
   trFillLangs(); trSync();
 }
@@ -4155,7 +4289,8 @@ function trFillLangs() {
   let saved = ""; try { saved = localStorage.getItem("buriti-tr-tgt") || ""; } catch {}
   const m = trModel(), tiers = m && m.tiers;
   const tierOf = (c) => (tiers && tiers[c] ? tiers[c].tier : null);
-  const sorted = [...TR_LANGS].sort((a, b) => trOwnName(a).localeCompare(trOwnName(b), LANG));
+  const langs = TrSeq.langs(m, TR_LANGS), known = (c) => langs.some((l) => l.code === c); // a dedicated model lists only the languages it has
+  const sorted = [...langs].sort((a, b) => trOwnName(a).localeCompare(trOwnName(b), LANG));
   const short = { well: "tr_t_well", less: "tr_t_less", none: "tr_t_none" };
   const opt = (l) => { const tr = tierOf(l.code); return new Option(trLabel(l) + (short[tr] ? " - " + t(short[tr]) : ""), l.code); };
   // with a table: grouped by published accuracy (text labels, never colour alone); without one: one flat list
@@ -4170,8 +4305,8 @@ function trFillLangs() {
   };
   fill($("tr-src"), new Option(t("tr_auto"), "auto"));
   fill($("tr-tgt"), null);
-  $("tr-src").value = keep.src || "auto";
-  $("tr-tgt").value = (TR.picked && keep.tgt) || (trByCode(saved) ? saved : trByCode(trOfInterface(LANG)) ? trOfInterface(LANG) : "en");
+  $("tr-src").value = known(keep.src) ? keep.src : "auto";
+  $("tr-tgt").value = (TR.picked && known(keep.tgt) && keep.tgt) || (known(saved) ? saved : known(trOfInterface(LANG)) ? trOfInterface(LANG) : "en");
 }
 function trCount() {
   const n = $("tr-text").value.length, c = $("tr-count");
@@ -4183,7 +4318,8 @@ function trMsg(text, bad) { const m = $("tr-msg"); m.hidden = !text; m.textConte
 function trAccuracy() {
   const m = trModel(), box = $("tr-acc"), src = $("tr-accsrc");
   const lines = [];
-  if (m && !m.tiers) lines.push(t("tr_acc_notable"));
+  if (m && m.seq2seq) for (const n of TrSeq.notes(m, $("tr-src").value, $("tr-tgt").value)) lines.push(fmt(t(n.key), { lang: n.code ? trOwnName(trByCode(n.code)) : "" }));
+  else if (m && !m.tiers) lines.push(t("tr_acc_notable"));
   if (m && m.tiers) {
     const one = (role, code) => {
       const x = m.tiers[code], l = trByCode(code);
@@ -4223,7 +4359,8 @@ function trRunning(on) {
   if (on) { $("tr-copy").disabled = true; $("tr-use").disabled = true; }
   trSync();
 }
-function openTranslate() {
+function openTranslate(id) {
+  TRM.want = typeof id === "string" ? id : ""; // a click handler passes its event
   trFillLangs(); trCount(); trMsg("");
   const dlg = $("trdlg");
   TR.why = ""; TRM.accMsg = "";
@@ -4267,20 +4404,21 @@ $("tr-form").onsubmit = async (ev) => {
   if (!text) { bad(t("tr_empty"), "tr-text"); return; }
   const src = $("tr-src").value === "auto" ? null : trByCode($("tr-src").value), tgt = trByCode($("tr-tgt").value);
   if (!tgt) return;
-  if (src && src.code === tgt.code) { bad(t("tr_same"), "tr-tgt"); return; }
-  if (text.length > TR_MAX_CHARS) { bad(fmt(t("tr_too_big"), { max: TR_MAX_CHARS.toLocaleString(LANG) }), "tr-text"); return; }
   const mdl = trModel();
   if (!mdl) return;
+  if (src && TrSeq.sameLang(mdl, src.code, tgt.code)) { bad(t("tr_same"), "tr-tgt"); return; }
+  if (text.length > TR_MAX_CHARS) { bad(fmt(t("tr_too_big"), { max: TR_MAX_CHARS.toLocaleString(LANG) }), "tr-text"); return; }
   const prompt = trPrompt(src, tgt, text), inTok = estTokens(prompt), room = ctxMax() - inTok;
   // same rule as an attachment: the message may take 90% of the context; the rest has to hold the translation (about as long as the text)
-  if (inTok > msgLimit() || room < estTokens(text) + 32) { bad(fmt(t("tr_too_long"), { used: inTok, max: msgLimit() }), "tr-text"); return; }
+  // (a dedicated model takes sentence by sentence: the context of the chat does not limit it)
+  if (!mdl.seq2seq && (inTok > msgLimit() || room < estTokens(text) + 32)) { bad(fmt(t("tr_too_long"), { used: inTok, max: msgLimit() }), "tr-text"); return; }
   const maxTok = Math.max(32, Math.min(room - 8, Math.max(512, estTokens(text) * 2 + 64)));
   const ctl = new AbortController();
   TR.ctl = ctl; TR.t0 = performance.now(); TR.firstAt = 0; trMsg(t("tr_running")); $("tr-out").value = "";
   trRunning(true); announce(t("tr_running")); $("tr-cancel").focus();
   let acc = "", err = "", cut = false, used = 0;
   try {
-    const r = await api("/translate", { method: "POST", signal: ctl.signal, body: JSON.stringify({ model: mdl.id, source: src ? src.code : "auto", target: tgt.code, text, max_tokens: maxTok }) });
+    const r = await api("/translate", { method: "POST", signal: ctl.signal, body: JSON.stringify({ model: mdl.id, source: src ? src.code : "auto", target: tgt.code, text, max_tokens: mdl.seq2seq ? undefined : maxTok }) });
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = "";
     for (;;) {
@@ -4297,6 +4435,7 @@ $("tr-form").onsubmit = async (ev) => {
           const j = JSON.parse(data);
           if (j.usage?.completion_tokens) used = j.usage.completion_tokens;
           if (j.buriti_status === "loading") { trMsg(t("tr_loading_model")); announce(t("tr_loading_model")); }
+          else if (j.buriti_progress) { const p = TrSeq.progress(j.buriti_progress); if (p) trMsg(fmt(t("tr_seq_progress"), p)); }
           else if (j.buriti_error) err = tm(JSON.stringify(j.buriti_error));
           else {
             const c = j.choices?.[0];
@@ -4313,7 +4452,7 @@ $("tr-form").onsubmit = async (ev) => {
   TR.ctl = null;
   const aborted = ctl.signal.aborted;
   if (!$("trdlg").open) { TR.running = false; return; } // closed meanwhile: nothing to show, and nothing was kept anywhere
-  if (used >= maxTok) cut = true;
+  if (!mdl.seq2seq && used >= maxTok) cut = true;
   const result = trClean(acc).trim();
   $("tr-out").value = result;
   trRunning(false);
@@ -4322,8 +4461,9 @@ $("tr-form").onsubmit = async (ev) => {
   else if (err) { const m = fmt(t("tr_failed"), { reason: err }); trMsg(m, true); announce(m); $("tr-go").focus(); }
   else if (!result) { const m = t("tr_noout"); trMsg(m, true); announce(m); $("tr-go").focus(); }
   else {
-    const m = t("tr_done") + (cut ? " " + t("tr_cut") : "");
-    trMsg(cut ? t("tr_cut") : "", cut); announce(m); $("tr-out").focus();
+    const why = cut ? t(mdl.seq2seq ? "tr_seq_cut" : "tr_cut") : "";
+    const m = t("tr_done") + (cut ? " " + why : "");
+    trMsg(why, cut); announce(m); $("tr-out").focus();
   }
 };
 $("tr-copy").onclick = async () => {
@@ -4488,7 +4628,7 @@ function applyLang() {
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
   paintFree();
   document.querySelectorAll(".msg .sr[data-role]").forEach((e) => (e.textContent = t(e.dataset.role === "user" ? "chat_you" : "chat_assistant") + ": "));
-  document.title = "Buriti — " + tabName(["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat");
+  document.title = "Buriti — " + tabName(["chat", "img", "vid", "aud", "rec", "agent", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat");
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
   fillGpuDevices(); renderIdle(); if (RES) loadResources();
   renderParallel(); renderWhisper(); renderCuda(); renderHosts();
@@ -4499,8 +4639,10 @@ function applyLang() {
   if (typeof lanRelang === "function") lanRelang();
   if (typeof hmRelang === "function") hmRelang();
   if (typeof recRelang === "function") recRelang();
+  if (typeof agentRelang === "function") agentRelang();
   if (typeof cmpRelang === "function") cmpRelang();
   if (typeof sheetsRelang === "function") sheetsRelang();
+  if (typeof interpRelang === "function") interpRelang();
   if (typeof macRelang === "function") macRelang();
   if (typeof loraRelang === "function") loraRelang();
   if (typeof mlxRelang === "function") mlxRelang();
@@ -4511,6 +4653,9 @@ function applyLang() {
   if (typeof imgtRelang === "function") imgtRelang();
   if (typeof nmRelang === "function") nmRelang();
   if (typeof asRelang === "function") asRelang();
+  thinkLimLabels();
+  if (typeof remRelang === "function") remRelang();
+  if (typeof mcpRelang === "function") mcpRelang();
   if (!history.length) $("log").innerHTML = "";
 }
 
@@ -5144,9 +5289,12 @@ applyLang(); tab("chat");
 <script src="/videogen-create.js"></script>
 <script src="/named-models.js"></script>
 <script src="/transcribe-chat.js"></script>
+<script src="/recipes-steps.js"></script>
 <script src="/recipes.js"></script>
+<script src="/agent.js"></script>
 <script src="/compare.js"></script>
 <script src="/sheets.js"></script>
+<script src="/interp.js"></script>
 <script src="/machines.js"></script>
 <script src="/chatio.js"></script>
 <script src="/lora.js"></script>
@@ -5154,10 +5302,12 @@ applyLang(); tab("chat");
 <script src="/guard.js"></script>
 <script src="/autostart.js"></script>
 <script src="/connect.js"></script>
+<script src="/mcp.js"></script>
 <script src="/json-answer.js"></script>
 <script src="/fit-speed.js"></script>
 <script src="/advisor.js"></script>
 <script src="/memory.js"></script>
+<script src="/remember.js"></script>
 <script src="/teach.js"></script>
 <script src="/grpo.js"></script>
 <script src="/batchjob.js"></script>

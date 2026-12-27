@@ -283,5 +283,92 @@
         "name": "email.txt"
       }
     ]
+  },
+  {
+    "version": 1,
+    "id": "describe-picture-aloud",
+    "title": "Describe a photo and read it aloud",
+    "description": "Looks at a photo, writes a clear description of it and makes a recording that reads the description. It needs a model that sees pictures and a voice in English; change the voice for another language.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "image",
+        "label": "The photo to describe"
+      },
+      {
+        "kind": "describe",
+        "prompt": "Describe this photo for a person who cannot see it. Say first what it shows, then the most important details from left to right, and read any text that appears in it. Use short, plain sentences and only what is visible.",
+        "model": "can:vision"
+      },
+      {
+        "kind": "speak",
+        "language": "en",
+        "voice": "",
+        "speed": 1
+      },
+      {
+        "kind": "save",
+        "name": "photo-description.wav"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "summarize-recording",
+    "title": "Transcribe a recording and summarize it",
+    "description": "Writes down what is said in a WAV recording of up to five minutes, then lists the main points. The two results are saved in one text. It needs a Whisper model.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "audio",
+        "label": "The recording"
+      },
+      {
+        "kind": "transcribe",
+        "language": ""
+      },
+      {
+        "kind": "ask",
+        "map": false,
+        "temperature": 0.2,
+        "prompt": "Below is what was said in a recording. Write a short title, then the main points as a list of at most 8 lines, then the decisions and tasks if there are any. Reply in the same language as the text. Use only what was said.\n\nText:\n{previous}"
+      },
+      {
+        "kind": "join",
+        "titles": false
+      },
+      {
+        "kind": "save",
+        "name": "recording-summary.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "picture-from-description",
+    "title": "Make a picture from a description in any language",
+    "description": "Turns your description into a short one in English, which the picture models understand best, and draws it. It needs a picture model; the drawing can take minutes.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "text",
+        "label": "What the picture should show"
+      },
+      {
+        "kind": "ask",
+        "map": false,
+        "temperature": 0.2,
+        "prompt": "Write the description below in English for a program that draws pictures: one sentence of at most 40 words that says what is in the picture, the place, the light and the style. Do not add people or objects that are not in the description. Write only the sentence.\n\nDescription:\n{previous}"
+      },
+      {
+        "kind": "image",
+        "prompt": "{previous}",
+        "model": ""
+      },
+      {
+        "kind": "save",
+        "name": "picture.png"
+      }
+    ]
   }
 ]

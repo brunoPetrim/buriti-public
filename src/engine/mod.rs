@@ -51,6 +51,10 @@ pub struct SamplingOpts {
     pub truncate_history_thinking: Option<bool>,
     /// A21: gpt-oss reasoning effort for this request (`low`, `medium` or `high`; see `reasoning_effort.rs`); `None` = the setting. Other models ignore it.
     pub reasoning_effort: Option<String>,
+    /// A64-THINK: end the thinking after this many tokens and answer (own engine only; `native/think_limit.rs`). `None` = no limit
+    pub think_limit: Option<u32>,
+    /// A64-THINK: set when the person presses "Answer now"
+    pub answer_now: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 pub struct ChatRequest {
@@ -274,6 +278,10 @@ pub trait Engine: Send + Sync {
     /// D173: the loaded model has a thinking on/off switch in its chat template (only Qwen3.5 in the own engine); the UI shows its
     /// checkbox only then. The request option itself (`SamplingOpts::enable_thinking`) is never refused: other models ignore it.
     fn thinking_switch(&self) -> bool {
+        false
+    }
+    /// A64-THINK: the loaded model can think and this engine can cut the thinking short.
+    fn thinking_limit(&self) -> bool {
         false
     }
     /// Chamada de funções (`tools`) no chat (D79): só o motor próprio, e só se o template do modelo carregado tiver ferramentas.

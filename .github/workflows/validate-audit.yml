@@ -1,0 +1,71 @@
+# Buriti "validate-audit": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request.
+#
+# What it does: `cargo audit` compares every package of Cargo.lock with the RustSec advisory database (public, https://rustsec.org) and prints
+# the packages that have a published advisory. It changes nothing: Cargo.lock is read, never written, and Buriti itself is not compiled.
+# `ci.yml` does not run it, because an advisory can be published on any day and must not turn an unrelated push red.
+#
+# The tool is third-party code: it is built here, in a throw-away machine, from crates.io at the version below with the versions of its own lock
+# file (`--locked`; cargo checks the hash of every package). To move to another version edit CARGO_AUDIT_VERSION.
+# Same rules as the other workflows that run third-party programs: permissions contents: read, no secrets, no cache, no artifact, official
+# actions pinned by commit hash, timeouts, public repository only.
+name: validate-audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-audit-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_AUDIT_VERSION: "0.23.0"
+
+jobs:
+  audit:
+    name: Dependency advisories
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Stable Rust (rustup already ships on the image)"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      # outside the checkout, so that no file of this repository has a say in how the tool is built
+      - name: "Build cargo-audit (pinned version, its own lock file)"
+        shell: bash
+        env:
+          BURITI_CI_OUT: ${{ github.workspace }}/ci-out
+        run: |
+          cd "$RUNNER_TEMP"
+          node "$GITHUB_WORKSPACE/tools/ci-report.js" run audit_tool -- cargo install cargo-audit --version "=$CARGO_AUDIT_VERSION" --locked
+      - name: "Compare Cargo.lock with the advisory database"
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js run audit -- cargo audit --file Cargo.lock
+      - name: "Cargo.lock is unchanged"
+        if: always()
+        shell: bash
+        run: git diff --exit-code -- Cargo.lock
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "Dependency advisories"
+        run: node tools/ci-report.js report
+      - name: "Fail the job if a dependency has an advisory"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: "audit_tool,audit"
+        run: node tools/ci-report.js gate

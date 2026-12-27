@@ -4,17 +4,19 @@
 //! English report that the user copies or saves and posts in an issue; the program never sends it.
 //!
 //! Routes (all under `/api`, session token): `GET /helpme/plan`, `POST /helpme/start`, `GET /helpme/status`, `POST /helpme/stop`,
-//! `GET /helpme/report?format=txt|json&download=1`. One job at a time; it runs on a Tokio task and never blocks the server.
+//! `GET /helpme/report?format=txt|json&download=1`, `POST /helpme/answer` (what only a person can see, `eyes.rs`). One job at a time; it runs on a Tokio task and never blocks the server.
 //! Safety: the settings are changed IN MEMORY only (the saved file is never touched) and put back at the end, on a stop and on a failure; the
 //! model the user had loaded is unloaded (and not loaded again); nothing the user had is deleted; a stop is honoured at every safe point;
 //! GPU work happens in a child process, never in the server; the report is redacted at render time.
 
+pub mod eyes;
 pub mod golden;
 mod golden_table;
 pub mod job;
 pub mod plan;
 pub mod report;
 pub mod run;
+pub mod saved;
 pub mod steps;
 pub mod tool_step;
 pub mod video_golden;
@@ -46,6 +48,7 @@ pub fn routes() -> Router<Shared> {
         .route("/helpme/status", get(status_handler))
         .route("/helpme/stop", post(stop_handler))
         .route("/helpme/report", get(report_handler))
+        .route("/helpme/answer", post(answer_handler).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)))
 }
 
 type ApiErr = (StatusCode, String);
@@ -56,8 +59,15 @@ pub async fn private_of(st: &Shared) -> Private {
     Private::from_env(vec![st.token.clone(), key], vec![st.paths.home.display().to_string(), st.paths.models.display().to_string(), std::env::temp_dir().display().to_string()])
 }
 
-async fn plan_handler(State(st): State<Shared>) -> Json<Value> {
-    Json(plan::build(&st).await)
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PlanQuery {
+    /// the language of the page
+    lang: String,
+}
+
+async fn plan_handler(State(st): State<Shared>, Query(q): Query<PlanQuery>) -> Json<Value> {
+    Json(plan::build(&st, &q.lang).await)
 }
 
 #[derive(Deserialize, Default)]
@@ -77,6 +87,16 @@ struct StartBody {
     images: Vec<String>,
     /// installed video models (one tiny clip each; refused when the clip does not fit the memory)
     videos: Vec<String>,
+    /// the step "fastest settings of this computer" (the page ticks it by default; absent = off)
+    speed: bool,
+    /// memory after unloading, load time, permissions, secure connections, speech (ticked by default on the page; absent = off)
+    checks: bool,
+    /// ids of `steps::bigger` (never ticked by default)
+    bigger: Vec<String>,
+    /// one small model of each kind that is not installed (`steps::bigger::to_add`)
+    add: Vec<String>,
+    /// delete every model this battery downloads (absent = they stay)
+    delete_after: bool,
 }
 
 fn bad(status: StatusCode, code: &str, args: &[&str], en: &str) -> ApiErr {
@@ -176,7 +196,28 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
     if !videos.is_empty() && (crate::videogen::api::is_busy(st.port) || crate::imagegen::api::is_busy(st.port)) {
         return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
     }
-    let extras = (clip && !steps::extra::plant(5)) || !images.is_empty() || !videos.is_empty();
+    let offered = if b.bigger.is_empty() { vec![] } else { steps::bigger::offered(&st).await };
+    let mut bigger: Vec<String> = vec![];
+    for id in b.bigger.iter().take(16) {
+        if offered.iter().all(|o| &o.key != id) {
+            return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[&crate::helpme::steps::clip(id, 60)], &format!("Unknown model: {}.", crate::helpme::steps::clip(id, 60))));
+        }
+        if !bigger.contains(id) {
+            bigger.push(id.clone());
+        }
+    }
+    let mut add: Vec<String> = vec![];
+    for id in b.add.iter().take(8) {
+        if !steps::bigger::may_add(id) {
+            return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[&crate::helpme::steps::clip(id, 60)], &format!("Unknown model: {}.", crate::helpme::steps::clip(id, 60))));
+        }
+        if !add.contains(id) && !steps::bigger::is_there(&st, id) {
+            add.push(id.clone());
+        }
+    }
+    // the speed step alone is enough when a small installed model fits
+    let speed_alone = b.speed && inst.iter().any(|i| i.fits != "nofit" && i.model.size / 1_048_576 <= steps::speed::MAX_MB);
+    let extras = (clip && !steps::extra::plant(5)) || !images.is_empty() || !videos.is_empty() || !bigger.is_empty() || !add.is_empty() || speed_alone;
     if models.is_empty() && download.is_empty() && mlx.is_empty() && mlx_download.is_empty() && !extras && !plant(4) {
         return Err(bad(StatusCode::BAD_REQUEST, "err_hm_no_model", &[], "There is no model to test. Tick one of the small models to download, or install a model in the Models tab."));
     }
@@ -189,6 +230,8 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
     let need_mb: u64 = download.iter().filter_map(|id| crate::catalog::find(id)).map(|e| e.size / 1_048_576).sum::<u64>()
         + mlx_download.iter().filter_map(|id| crate::catalog_mlx::find(id)).map(|e| e.total_size() / 1_048_576).sum::<u64>()
         + if clip && !crate::photos::installed(&st.paths.models) { crate::photos::FILES.iter().map(|f| f.2).sum::<u64>() / 1_048_576 } else { 0 }
+        + steps::bigger::disk_mb(&bigger, b.delete_after)
+        + steps::bigger::disk_mb(&add, false)
         + if b.llama && !st.paths.engine_binary().is_file() { plan::LLAMA_DOWNLOAD_MB } else { 0 };
     if need_mb > 0 {
         let need = need_mb + 512;
@@ -198,18 +241,23 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
             }
         }
     }
-    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu, mlx, mlx_download, clip, images, videos });
+    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu, mlx, mlx_download, clip, images, videos, speed: b.speed, checks: b.checks, bigger, add, delete_after: b.delete_after });
+    // the answers of the person are about this computer, not about one battery: a second run keeps them
+    let private = private_of(&st).await;
+    if let Some(old) = job::current_or_saved(st.port, &st.paths.home, &private) {
+        j.set_answers(old.answers());
+    }
     if job::register(st.port, j.clone()).is_err() {
         return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
     }
-    let private = private_of(&st).await;
+    j.keep_at(&st.paths.home, private.clone());
     tokio::spawn(run::run(st.clone(), j.clone(), private));
     Ok(Json(json!({ "job_id": j.id })))
 }
 
 async fn status_handler(State(st): State<Shared>) -> Json<Value> {
     let p = private_of(&st).await;
-    Json(match job::current(st.port) {
+    Json(match job::current_or_saved(st.port, &st.paths.home, &p) {
         Some(j) => j.status_json(&p),
         None => json!({ "state": "idle", "step": { "id": "", "title": "" }, "done": 0, "total": 0, "models": [], "log_tail": [], "started_at": null, "elapsed_s": 0, "can_stop": false }),
     })
@@ -226,6 +274,22 @@ async fn stop_handler(State(st): State<Shared>) -> Json<Value> {
     }
 }
 
+/// One answer of "things only you can see": accepted while a battery runs and after it.
+async fn answer_handler(State(st): State<Shared>, Json(b): Json<Value>) -> Result<Json<Value>, ApiErr> {
+    let p = private_of(&st).await;
+    let Some(j) = job::current_or_saved(st.port, &st.paths.home, &p) else {
+        return Err(bad(StatusCode::NOT_FOUND, "err_hm_no_job", &[], "No battery has been run yet."));
+    };
+    match eyes::parse(&b, std::env::consts::OS) {
+        Ok(a) => {
+            j.answer(a);
+            Ok(Json(json!({ "ok": true })))
+        }
+        Err(eyes::Refused::TooLong) => Err(bad(StatusCode::BAD_REQUEST, "err_hm_comment", &[&eyes::COMMENT_MAX.to_string()], &format!("The comment is longer than {} characters.", eyes::COMMENT_MAX))),
+        Err(eyes::Refused::Unknown) => Err(bad(StatusCode::BAD_REQUEST, "err_hm_answer", &[], "This question or answer is not one of the list.")),
+    }
+}
+
 #[derive(Deserialize, Default)]
 struct ReportQuery {
     format: Option<String>,
@@ -233,10 +297,10 @@ struct ReportQuery {
 }
 
 async fn report_handler(State(st): State<Shared>, Query(q): Query<ReportQuery>) -> Result<Response, ApiErr> {
-    let Some(j) = job::current(st.port) else {
+    let p = private_of(&st).await;
+    let Some(j) = job::current_or_saved(st.port, &st.paths.home, &p) else {
         return Err(bad(StatusCode::NOT_FOUND, "err_hm_no_job", &[], "No battery has been run yet."));
     };
-    let p = private_of(&st).await;
     let download = matches!(q.download.as_deref(), Some("1" | "true"));
     let date = report::utc_iso(j.started_unix);
     let day = &date[..10];

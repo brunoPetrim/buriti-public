@@ -9,6 +9,8 @@
   "use strict";
   const MAX_CHARS = 4000;          // the server refuses more (`err_tts_text_too_long`)
   const POLL_MS = 300;
+  // Portuguese is spoken by Canora when it is installed (owner, 2026-12-27: the only one that sounds Brazilian; slower than the Kitten voices)
+  const PT_VOICE = "canora-portuguese";
   const PREFERENCE = ["kitten-tts-2-nano-pt", "kitten-tts-2-pico-pt", "kitten-tts-2-mini-pt", "canora-portuguese"];
 
   const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (o && o[k] != null ? o[k] : "{" + k + "}"));
@@ -171,6 +173,7 @@
       }
     }
     let e = want ? pool.find((x) => x.id === want) : null;
+    if (!e && lang && baseOf(lang) === "pt") e = pool.find((x) => x.id === PT_VOICE) || null;
     if (!e) { for (const id of PREFERENCE) { e = pool.find((x) => x.id === id); if (e) break; } }
     if (!e) e = pool[0];
     if (opts) lang = (lang && matchLang(e, lang)) || (e.langs && e.langs[0]) || "pt-BR";

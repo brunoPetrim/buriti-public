@@ -31,6 +31,15 @@ impl Session {
         Ok(Session { graph: Graph::from_model(model)? })
     }
 
+    /// Keeps every float16 value of the graph in float32 between the operators instead of rounding it back: the weights stay the ones of the file,
+    /// the activations take twice the memory. For a graph exported to float16 whose running sums leave the range of the format: the sine source of
+    /// Canora multiplies the running phase by 300, which passes 65504 after a few seconds of speech (infinity, then sin = NaN) and has already lost
+    /// whole turns of the phase long before that. An output declared float16 is returned as float32.
+    pub(crate) fn compute_in_f32(mut self) -> Session {
+        self.graph.wide = !super::a41_canora_plant(36);
+        self
+    }
+
     /// The inputs the caller must give (the initializers are not listed).
     pub fn inputs(&self) -> &[IoSpec] {
         &self.graph.inputs

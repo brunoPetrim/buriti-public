@@ -16,7 +16,8 @@
 //!   `k` are L2-normalised per head; per value head `h` (key head `h % H_k`, as the ggml broadcast does) the state `M`
 //!   (`S x S`) evolves token by token: `M *= exp(g)`, `d = (v - M k) * beta`, `M += d k^T`, `out = (M q) / sqrt(S)`; the
 //!   output is `rmsnorm(out, ssm_norm) * silu(z)` per head, then `ssm_out`;
-//! - tied embeddings, vocabulary 248320, no multi-token-prediction tensors in the files of the catalog.
+//! - tied embeddings, vocabulary 248320. Some published files keep the multi-token-prediction block after the trunk
+//!   (`nextn_predict_layers`): it is not a layer of the trunk, `qwen35_mtp.rs` uses it to propose tokens (A68).
 //!
 //! **Liquid LFM2 (arch `lfm2`, round a21, NEVER RUN on a real file)** shares this path: the same layer skeleton (`attn_norm`, a mixer,
 //! `ffn_norm`, SwiGLU), with a gated short convolution (`Mixer::Conv`) in the layers whose `head_count_kv` is 0 and plain attention (no
@@ -28,6 +29,11 @@
 //! last token, taken by `run` before the last token and the generation). `RecSlot::resume` decides what a new prompt may
 //! reuse: the live state when the new prompt continues exactly from it, else the checkpoint when the shared prefix covers
 //! it, else nothing (state zeroed). It never returns a length the state does not have.
+//!
+//! Speculative decoding (A68): the batch that verifies a draft moves the recurrent state past the tokens that turn out to be wrong. Before
+//! that batch the state is copied (`RecSlot::begin_undo`) and the batch logs the few inputs of the state update of every token (convolution
+//! inputs, normalised q/k/v rows, the two gates). `Model::spec_rewind` puts the copy back and applies the logged updates of the accepted
+//! tokens only, with the same kernel and the same inputs, so the state has the same bits as token by token and no weight is read again.
 //!
 //! One code path (generic Rust; the matrix products use the engine's kernels with AVX2 where they have it). Single token
 //! and batch run the SAME function (`forward_core`); only the matrix product differs (`matvec` for one token, `matmat`
@@ -206,6 +212,18 @@ pub(super) struct Q35 {
     inv_freq_swa: Vec<f32>,
     /// A24: rows a sliding-window layer keeps beyond its window (the sliding KV buffer, see `ring_cap`); a field so that the tests can use a small one
     chunk: usize,
+    /// A68: the multi-token-prediction block of the file, used only to propose tokens (`qwen35_mtp.rs`)
+    pub(super) mtp: Option<Box<mtp::Head>>,
+}
+
+/// What a layer pass reads and writes besides the residual stream: the KV rows of the layers of one `Q35` and its recurrent state. The trunk
+/// passes the caches of the session, the multi-token-prediction head its own (A68).
+struct LayerCx<'a> {
+    ctx: usize,
+    g4_base: &'a mut usize,
+    k: &'a mut [Vec<u16>],
+    v: &'a mut [Vec<u16>],
+    rec: &'a mut RecSlot,
 }
 
 impl Q35 {
@@ -260,6 +278,14 @@ pub(crate) struct Rec {
 }
 
 impl Rec {
+    /// Copies `from` into the buffers of `self` (the shapes are those of the same model).
+    fn copy_from(&mut self, from: &Rec) {
+        for (d, s) in self.st.iter_mut().zip(&from.st).chain(self.conv.iter_mut().zip(&from.conv)).chain(self.aux.iter_mut().zip(&from.aux)) {
+            d.copy_from_slice(s);
+        }
+        self.len = from.len;
+    }
+
     fn zeroed(&self) -> Rec {
         Rec { st: self.st.iter().map(|v| vec![0.0; v.len()]).collect(), conv: self.conv.iter().map(|v| vec![0.0; v.len()]).collect(), aux: self.aux.iter().map(|v| vec![0.0; v.len()]).collect(), len: 0 }
     }
@@ -281,6 +307,41 @@ pub(crate) struct RecSlot {
     ring: Vec<Rec>,
     stride: usize,
     max_slots: usize,
+    /// A68: the state before the last speculative batch (kept allocated between batches: a copy into touched memory costs no page faults)
+    spare: Option<Rec>,
+    /// A68: the logged inputs of the state updates of the last speculative batch
+    undo: Option<Undo>,
+}
+
+/// The state updates of one speculative batch (A68), see `RecSlot::begin_undo`.
+struct Undo {
+    /// position the state was at before the batch
+    start: usize,
+    /// true only while the batch itself runs; a later pass that finds a closed log drops it
+    open: bool,
+    layers: Vec<UndoLayer>,
+}
+
+#[derive(Default)]
+struct UndoLayer {
+    /// inputs of the causal convolution, one row per token
+    conv_in: Vec<f32>,
+    /// Gated DeltaNet: the `[q | k | v]` rows the delta rule read, one per token
+    qkv: Vec<f32>,
+    /// Gated DeltaNet: decay and learning rate, one per token and value head
+    g: Vec<f32>,
+    b: Vec<f32>,
+}
+
+/// Pushes the first `m` rows of `rows` (`dim` channels each) through a convolution state of `k` values per channel, oldest first.
+fn push_conv(st: &mut [f32], rows: &[f32], m: usize, dim: usize, k: usize) {
+    for ch in 0..dim {
+        let sc = &mut st[ch * k..(ch + 1) * k];
+        for j in 0..k {
+            // the window is the last `k` values of [old state, new rows]
+            sc[j] = if m + j < k { sc[m + j] } else { rows[(m + j - k) * dim + ch] };
+        }
+    }
 }
 
 /// Memory rule of the ring: `budget` bytes (from `ring_budget_for`, derived from the free RAM; `BURITI_Q35_RING_MB` overrides it) hold at most
@@ -358,6 +419,15 @@ fn ring_budget() -> usize {
 impl RecSlot {
     pub(crate) fn len(&self) -> usize {
         self.cur.len
+    }
+
+    /// A68: before a speculative batch: keeps a copy of the live state and starts the log of its updates.
+    fn begin_undo(&mut self, n_layers: usize) {
+        match &mut self.spare {
+            Some(sp) => sp.copy_from(&self.cur),
+            None => self.spare = Some(self.cur.clone()),
+        }
+        self.undo = Some(Undo { start: self.cur.len, open: true, layers: (0..n_layers).map(|_| UndoLayer::default()).collect() });
     }
 
     /// Keeps a copy of the live state as the checkpoint (it is valid for the first `len()` positions of the session).
@@ -503,7 +573,7 @@ pub(super) fn new_rec_with(cur: Rec, state_bytes: usize, ctx: usize) -> RecSlot 
             ctx
         );
     }
-    RecSlot { cur, ckpt: None, ring: Vec::new(), stride: stride.max(1), max_slots }
+    RecSlot { cur, ckpt: None, ring: Vec::new(), stride: stride.max(1), max_slots, spare: None, undo: None }
 }
 
 // ------------------------------------------------------------------ BURITI_DIAG phase timing (time per phase of the forward)
@@ -857,7 +927,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
     let interleave = arch == "qwen3next";
     let bad = |what: &str| format!("inconsistent hyperparameters in the model ({what})");
     let n_layer_all = g.u64(&key("block_count"))? as usize;
-    // multi-token-prediction blocks come after the trunk and are not used
+    // multi-token-prediction blocks come after the trunk: never layers of the trunk, the first one can propose tokens (`mtp::load_head`)
     let n_next = g.u64(&key("nextn_predict_layers")).unwrap_or(0) as usize;
     if n_next >= n_layer_all {
         return Err(bad("nextn_predict_layers"));
@@ -937,10 +1007,9 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
     }
     let (q_dim, kv_dim) = (n_head * head_dim, n_kv * head_dim);
     let mut layers = Vec::with_capacity(n_layer);
-    for i in 0..n_layer {
+    let load_layer = |i: usize, recurrent: bool| -> Result<Q35Layer, String> {
         let p = |x: &str| format!("blk.{i}.{x}");
         let err = || format!("unexpected tensor shapes in layer {i}");
-        let recurrent = (i + 1) % interval != 0;
         let mixer = if recurrent {
             // Qwen3-Next files store the two projections fused as `ssm_in`; the split names keep the old path (planted 393: never fused)
             let use_fused = interleave && !planted(393) && !g.tensors.contains_key(&p("attn_qkv.weight")) && g.tensors.contains_key(&p("ssm_in.weight"));
@@ -1026,8 +1095,12 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         if l.attn_norm.len() != n_embd || l.post_norm.len() != n_embd {
             return Err(format!("unexpected tensor shapes in layer {i}"));
         }
-        layers.push(l);
+        Ok(l)
+    };
+    for i in 0..n_layer {
+        layers.push(load_layer(i, (i + 1) % interval != 0)?);
     }
+    let mut head = mtp::load_head(&g, n_next, n_layer, n_embd, n_vocab, &load_layer);
     let out_norm = v("output_norm.weight")?;
     if out_norm.len() != n_embd {
         return Err("unexpected shape of output_norm".into());
@@ -1035,7 +1108,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
 
     // same repacking of Q4_K/Q6_K... as the other families (layer matrices only, never the embedding)
     if repack {
-        for l in layers.iter_mut() {
+        for l in layers.iter_mut().chain(head.iter_mut().map(|h| h.layer_mut())) {
             let mut ts: Vec<&mut Tensor> = Vec::new();
             match &mut l.ffn {
                 Ffn::Dense { w_gate, w_up, w_down } => ts.extend([w_gate, w_up, w_down]),
@@ -1073,7 +1146,9 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
     }
 
     let inv_freq: Vec<f32> = (0..n_rot / 2).map(|i| theta.powf(-(2.0 * i as f32) / n_rot as f32)).collect();
-    let q35 = Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone(), interleave, ff_scratch: n_ff_sh, lfm: false, n_embd, n_swa: 0, inv_freq_swa: Vec::new(), chunk: super::gemma4::RING_CHUNK };
+    let geometry = |layers: Vec<Q35Layer>| Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone(), interleave, ff_scratch: n_ff_sh, lfm: false, n_embd, n_swa: 0, inv_freq_swa: Vec::new(), chunk: super::gemma4::RING_CHUNK, mtp: None };
+    let mut q35 = geometry(layers);
+    q35.mtp = head.map(|h| Box::new(h.finish(&geometry)));
     Ok(Model {
         cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert, n_expert_used, moe_norm: is_moe, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
         tok,
@@ -1101,6 +1176,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         ink: None,
         ds41: None,
         nh: None,
+        nc: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }
@@ -1335,7 +1411,7 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
     // planted 251: they take a second base like LFM3
     let inv_freq_swa = if is_l3 { if planted(202) { inv_freq.clone() } else { base_freqs(theta_swa) } } else if n_swa > 0 { if planted(251) { base_freqs(theta * 4.0) } else { inv_freq.clone() } } else { Vec::new() };
     // `s`, `h_k`, `h_v` and the Gated DeltaNet widths are unused by this family; `h_k`/`h_v` are 1 so the shared scratch arithmetic never divides by zero
-    let q35 = Q35 { layers, s: 0, h_k: 1, h_v: 1, conv_k, conv_dim: 0, key_dim: 0, value_dim: 0, inv_freq: inv_freq.clone(), interleave: false, ff_scratch: n_ff, lfm: true, n_embd, n_swa, inv_freq_swa, chunk: super::gemma4::RING_CHUNK };
+    let q35 = Q35 { layers, s: 0, h_k: 1, h_v: 1, conv_k, conv_dim: 0, key_dim: 0, value_dim: 0, inv_freq: inv_freq.clone(), interleave: false, ff_scratch: n_ff, lfm: true, n_embd, n_swa, inv_freq_swa, chunk: super::gemma4::RING_CHUNK, mtp: None };
     Ok(Model {
         cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert, n_expert_used, moe_norm: route.norm, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
         tok,
@@ -1363,6 +1439,7 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         ink: None,
         ds41: None,
         nh: None,
+        nc: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }
@@ -1489,20 +1566,64 @@ impl Model {
     fn forward_piece(&self, q: &Q35, s: &mut Session, tokens: &[u32], start: usize, want_logits: bool) {
         let n = tokens.len();
         let c = &self.cfg;
-        let (hd, n_head, n_kv, n_embd) = (c.head_dim, c.n_head, c.n_kv, c.n_embd);
-        let n_ff = q.ff_scratch;
-        let (q_dim, kv_dim) = (n_head * hd, n_kv * hd);
-        let group = n_head / n_kv;
+        let n_embd = c.n_embd;
         let mm = &self.gguf.mmap[..];
         assert!(start + n <= s.ctx && tokens.iter().all(|&t| (t as usize) < c.n_vocab));
         let mut rec = s.rec.take().expect("a Qwen3.5 session carries its recurrent state");
         // the recurrent state follows the session: a call that does not continue from it would compute silently wrong numbers
         assert_eq!(rec.cur.len, start, "recurrent state is at position {} but the call starts at {start}", rec.cur.len);
+        // A68: a pass that is not a speculative one moves the state on: the log of an earlier batch no longer describes it
+        if rec.undo.as_ref().is_some_and(|u| !u.open) {
+            rec.undo = None;
+        }
+        let mut x = vec![0.0f32; n * n_embd];
+        for (i, &tok) in tokens.iter().enumerate() {
+            dequant_row(self.embd.dtype, self.embd.row(mm, tok as usize), &mut x[i * n_embd..(i + 1) * n_embd]);
+        }
+        self.forward_layers(q, &mut LayerCx { ctx: s.ctx, g4_base: &mut s.g4_base, k: &mut s.k, v: &mut s.v, rec: &mut rec }, &mut x, start, n);
+        rec.cur.len = start + n;
+        s.rec = Some(rec);
+
+        // (A40, Clef) the decision head reads the final normed hidden row of EVERY position (HF `last_hidden_state`: after the output norm,
+        // the vector the output matrix multiplies); the normal path pays one `Option` test
+        if let Some(buf) = s.all_hidden.as_mut() {
+            let mut row = vec![0.0f32; n_embd];
+            for i in 0..n {
+                // planted 402: the rows of a piece come out in reverse order
+                let src = if planted(402) { n - 1 - i } else { i };
+                let xr = &x[src * n_embd..(src + 1) * n_embd];
+                if planted(400) {
+                    row.copy_from_slice(xr); // planted 400: the raw residual stream, no output norm
+                } else if planted(401) {
+                    rmsnorm(&mut row, xr, &vec![1.0f32; n_embd], c.eps); // planted 401: the output norm without its weight
+                } else {
+                    rmsnorm(&mut row, xr, &self.out_norm, c.eps);
+                }
+                buf.extend_from_slice(&row);
+            }
+        }
+
+        if want_logits {
+            let t0 = ph_start();
+            rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
+            self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
+            ph_end(t0, 9);
+        }
+    }
+
+    /// The layers of `q` over the residual stream `x` (`n` rows, positions `start..start + n`), with the caches and the recurrent state of `s`:
+    /// the trunk, and the single block of the multi-token-prediction head.
+    fn forward_layers(&self, q: &Q35, s: &mut LayerCx, x: &mut [f32], start: usize, n: usize) {
+        let c = &self.cfg;
+        let (hd, n_head, n_kv, n_embd) = (c.head_dim, c.n_head, c.n_kv, c.n_embd);
+        let n_ff = q.ff_scratch;
+        let (q_dim, kv_dim) = (n_head * hd, n_kv * hd);
+        let group = n_head / n_kv;
         // sliding KV buffer (A24): when the rows of the sliding layers run out, the last `n_swa - 1` positions move to the front
         let ring = q.ring_on(s.ctx);
-        if ring && start + n - 1 - s.g4_base >= q.ring_cap(s.ctx) {
+        if ring && start + n - 1 - *s.g4_base >= q.ring_cap(s.ctx) {
             let nb = start.saturating_sub(q.n_swa - 1) + usize::from(planted(254)); // planted 254: one row too few is kept
-            let (shift, keep) = (nb - s.g4_base, start - nb);
+            let (shift, keep) = (nb - *s.g4_base, start - nb);
             for (li, l) in q.layers.iter().enumerate() {
                 if let Mixer::Attn(a) = &l.mixer {
                     if a.swa {
@@ -1511,15 +1632,11 @@ impl Model {
                     }
                 }
             }
-            s.g4_base = nb;
+            *s.g4_base = nb;
         }
         let (sd, h_k, h_v, ck, conv_dim, key_dim, value_dim) = (q.s, q.h_k, q.h_v, q.conv_k, q.conv_dim, q.key_dim, q.value_dim);
         let mut ac = ActCache::default();
 
-        let mut x = vec![0.0f32; n * n_embd];
-        for (i, &tok) in tokens.iter().enumerate() {
-            dequant_row(self.embd.dtype, self.embd.row(mm, tok as usize), &mut x[i * n_embd..(i + 1) * n_embd]);
-        }
         let mut xn = vec![0.0f32; n * n_embd];
         let mut tmp = vec![0.0f32; n * n_embd];
         let mut gate = vec![0.0f32; n * n_ff];
@@ -1575,7 +1692,7 @@ impl Model {
                         gl = vec![0.0f32; n * n_head];
                         if planted(208) {
                             ac.clear();
-                            self.mm35(gt, &x, n, &mut gl, &mut ac);
+                            self.mm35(gt, x, n, &mut gl, &mut ac);
                             ac.clear();
                         } else {
                             self.mm35(gt, &xn, n, &mut gl, &mut ac);
@@ -1583,7 +1700,7 @@ impl Model {
                     }
                     let cs_l: &[(f32, f32)] = if a.swa { &cs_swa } else { &cs };
                     // the first position held in row 0 of this layer's cache (0 for a global layer, and for every layer without the sliding buffer)
-                    let base = if a.swa && ring { s.g4_base } else { 0 };
+                    let base = if a.swa && ring { *s.g4_base } else { 0 };
                     for i in 0..n {
                         let pos = start + i;
                         let qrow = &qf[i * qw..(i + 1) * qw];
@@ -1676,7 +1793,9 @@ impl Model {
                     let t0 = ph_start();
                     let mut bcx = vec![0.0f32; n * 3 * n_embd];
                     self.mm35(&a.in_proj, &xn, n, &mut bcx, &mut ac);
-                    let cst = &mut rec.cur.conv[li];
+                    let cst = &mut s.rec.cur.conv[li];
+                    // A68: the values that enter the state, for a speculative batch that may have to be taken back
+                    let mut log = if s.rec.undo.is_some() { vec![0.0f32; n * n_embd] } else { Vec::new() };
                     if planted(107) && n > 1 {
                         cst.fill(0.0); // planted: a batch forgets the state that came before it
                     }
@@ -1686,6 +1805,9 @@ impl Model {
                         for ch in 0..n_embd {
                             let (b, cg, xv) = (row[ch], row[n_embd + ch], row[2 * n_embd + ch]);
                             let bx = if planted(104) { xv } else { b * xv };
+                            if !log.is_empty() {
+                                log[t * n_embd + ch] = bx;
+                            }
                             let w = &a.conv[ch * ck..(ch + 1) * ck];
                             let sc = &mut cst[ch * (ck - 1)..(ch + 1) * (ck - 1)];
                             let mut sum = 0f32;
@@ -1703,6 +1825,9 @@ impl Model {
                             let conv_out = if planted(103) { silu(sum) } else { sum };
                             y[t * n_embd + ch] = (if planted(102) { b } else { cg }) * conv_out;
                         }
+                    }
+                    if let Some(u) = s.rec.undo.as_mut() {
+                        u.layers[li].conv_in.extend_from_slice(&log);
                     }
                     ph_end(t0, 1);
                     let t0 = ph_start();
@@ -1782,8 +1907,8 @@ impl Model {
                     }
                     ph_end(t0, 0);
                     let t0 = ph_start();
-                    let st = &mut rec.cur.st[li];
-                    let cst = &mut rec.cur.conv[li];
+                    let st = &mut s.rec.cur.st[li];
+                    let cst = &mut s.rec.cur.conv[li];
                     // causal depthwise convolution, token by token: the window is the conv state (oldest first) then the input
                     let mut conv_out = vec![0.0f32; n * conv_dim];
                     for t in 0..n {
@@ -1852,6 +1977,14 @@ impl Model {
                             o
                         })
                         .collect();
+                    if let Some(u) = s.rec.undo.as_mut() {
+                        // A68: a few hundred KiB per batch: what `q35_rewind` needs to redo the updates of the accepted tokens
+                        let ul = &mut u.layers[li];
+                        ul.conv_in.extend_from_slice(&qkv);
+                        ul.qkv.extend_from_slice(&conv_out);
+                        ul.g.extend_from_slice(&gv);
+                        ul.b.extend_from_slice(&bv);
+                    }
                     ph_end(t0, 4);
                     let t0 = ph_start();
                     // gated RMSNorm per head: rmsnorm(out, ssm_norm) * silu(z)
@@ -1943,34 +2076,6 @@ impl Model {
             }
             ph_end(t_ffn, 8);
         }
-        rec.cur.len = start + n;
-        s.rec = Some(rec);
-
-        // (A40, Clef) the decision head reads the final normed hidden row of EVERY position (HF `last_hidden_state`: after the output norm,
-        // the vector the output matrix multiplies); the normal path pays one `Option` test
-        if let Some(buf) = s.all_hidden.as_mut() {
-            let mut row = vec![0.0f32; n_embd];
-            for i in 0..n {
-                // planted 402: the rows of a piece come out in reverse order
-                let src = if planted(402) { n - 1 - i } else { i };
-                let xr = &x[src * n_embd..(src + 1) * n_embd];
-                if planted(400) {
-                    row.copy_from_slice(xr); // planted 400: the raw residual stream, no output norm
-                } else if planted(401) {
-                    rmsnorm(&mut row, xr, &vec![1.0f32; n_embd], c.eps); // planted 401: the output norm without its weight
-                } else {
-                    rmsnorm(&mut row, xr, &self.out_norm, c.eps);
-                }
-                buf.extend_from_slice(&row);
-            }
-        }
-
-        if want_logits {
-            let t0 = ph_start();
-            rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
-            self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
-            ph_end(t0, 9);
-        }
     }
 }
 
@@ -1983,6 +2088,10 @@ pub(super) fn h_off(base: usize, h: usize, s: usize) -> usize {
 /// Kimi Delta Attention as a whole mixer layer on plain weights (D206): synthetic only, no loader uses it.
 #[path = "qwen35_kda.rs"]
 pub(super) mod kda;
+
+/// The multi-token-prediction block of the file as a source of drafts, and the way back of a speculative batch (A68).
+#[path = "qwen35_mtp.rs"]
+pub(crate) mod mtp;
 
 #[cfg(test)]
 #[path = "qwen35_tests.rs"]

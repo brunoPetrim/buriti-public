@@ -151,8 +151,12 @@
       #grpo-screen .grp-field { display:flex; flex-direction:column; gap:4px; margin-top:10px; }
       #grpo-screen .grp-field select, #grpo-screen .grp-field input[type=text], #grpo-screen .grp-field input[type=number] { width:100%; box-sizing:border-box; }
       #grpo-screen .grp-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
-      #grpo-screen .grp-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:12px; }
+      #grpo-screen .grp-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:0 12px; }
+      /* label, input and note sit on lines shared by the whole row, so a label that wraps never pushes one input down */
+      #grpo-screen .grp-grid > .grp-field { display:grid; grid-template-rows:subgrid; grid-row:span 3; row-gap:4px; margin-top:12px; min-width:0; }
+      #grpo-screen .grp-grid > .grp-field > label { align-self:end; margin:0; }
       #grpo-screen .grp-check { display:flex; gap:8px; align-items:center; margin-top:6px; }
+      #grpo-screen .grp-check > label { margin:0; }
       #grpo-screen .grp-state { font-weight:600; margin:10px 0 0; }
       #grpo-screen .grp-err { color:var(--err); overflow-wrap:anywhere; }
       #grpo-screen .grp-warn { background:var(--warn); border:1px solid var(--warn-line); border-radius:8px; padding:8px 12px; margin-top:10px; }

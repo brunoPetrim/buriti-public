@@ -425,6 +425,7 @@ async fn measure(addr: &str, pin: &str) -> Result<Value, ApiErr> {
         200 => {}
         401 => return Err((StatusCode::FORBIDDEN, coded("err_linktest_pin", &[], "The PIN shown on the other computer is wrong."))),
         429 => return Err((StatusCode::TOO_MANY_REQUESTS, coded("err_linktest_locked", &[], "The other computer locked pairing after wrong PINs. Wait 30 seconds."))),
+        503 => return Err((StatusCode::SERVICE_UNAVAILABLE, coded("err_linktest_full", &[], "Too many devices are connected to the other computer. Disconnect one in its network window."))),
         403 => return Err((StatusCode::CONFLICT, coded_owned("err_linktest_off", vec![addr.to_string()], format!("The network access is off on the computer at {addr}. Switch it on there first.")))),
         _ => return Err(not_buriti(addr)),
     }

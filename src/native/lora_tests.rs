@@ -804,7 +804,7 @@ fn malformed_adapters_are_errors_never_panics() {
     expect(r.load(&ok, &t), "err_lora_rank", "rank 0");
     let mut t = tensors_of(&r.ad);
     t[0].dims = vec![usize::MAX, 4]; // a dimension that overflows every multiplication
-    expect(r.load(&ok, &t), "err_lora_shape", "absurd dimension");
+    expect(r.load(&ok, &t), "err_lora_truncated", "absurd dimension (refused when the file is opened, before the shapes are compared)");
     let mut t = tensors_of(&r.ad);
     t[0].dims = vec![E, 1 << 40];
     t[1].dims = vec![1 << 40, E];

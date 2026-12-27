@@ -49,6 +49,10 @@ pub enum Tok {
     Gt,
     Ge,
     Assign,
+    /// `+=`
+    AddAssign,
+    /// `-=`
+    SubAssign,
     Eof,
 }
 
@@ -131,6 +135,8 @@ pub fn describe(t: &Tok) -> String {
                 Tok::Gt => ">",
                 Tok::Ge => ">=",
                 Tok::Assign => "=",
+                Tok::AddAssign => "+=",
+                Tok::SubAssign => "-=",
                 _ => "?",
             };
             format!("`{s}`")
@@ -241,6 +247,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                 ('!', Some('=')) => (Tok::NotEq, 2),
                 ('<', Some('=')) => (Tok::Le, 2),
                 ('>', Some('=')) => (Tok::Ge, 2),
+                ('+', Some('=')) => (Tok::AddAssign, 2),
+                ('-', Some('=')) => (Tok::SubAssign, 2),
                 ('/', Some('/')) => (Tok::SlashSlash, 2),
                 ('=', _) => (Tok::Assign, 1),
                 ('<', _) => (Tok::Lt, 1),

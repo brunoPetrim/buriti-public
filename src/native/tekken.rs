@@ -21,6 +21,15 @@ fn is_nl(c: char) -> bool {
     c == '\r' || c == '\n'
 }
 
+/// The same for the `tekken-num3` pattern (Mistral 5): a run of digits is cut in groups of three counted from the RIGHT (`1234567` = `1`, `234`, `567`).
+pub(crate) fn next_pretoken_num3(c: &[char], i: usize) -> usize {
+    if category(c[i]) != NUMBER {
+        return next_pretoken(c, i);
+    }
+    let run = c[i..].iter().take_while(|&&x| category(x) == NUMBER).count();
+    i + if run % 3 == 0 { 3 } else { run % 3 }
+}
+
 /// End (exclusive) of the pre-token that starts at `i`.
 pub(crate) fn next_pretoken(c: &[char], i: usize) -> usize {
     let n = c.len();
@@ -88,6 +97,25 @@ mod tests {
             i = k;
         }
         out
+    }
+
+    #[test]
+    fn a66_num3_groups_digits_from_the_right() {
+        let cut = |s: &str| {
+            let c: Vec<char> = s.chars().collect();
+            let (mut i, mut out) = (0, Vec::new());
+            while i < c.len() {
+                let k = next_pretoken_num3(&c, i);
+                out.push(c[i..k].iter().collect::<String>());
+                i = k;
+            }
+            out
+        };
+        assert_eq!(cut("1"), ["1"]);
+        assert_eq!(cut("123"), ["123"]);
+        assert_eq!(cut("1234567"), ["1", "234", "567"]);
+        assert_eq!(cut("in 12345, x"), ["in", " ", "12", "345", ",", " x"]);
+        assert_eq!(cut("3.1415"), ["3", ".", "1", "415"]);
     }
 
     #[test]

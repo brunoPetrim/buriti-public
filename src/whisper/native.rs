@@ -117,7 +117,7 @@ pub fn to_transcript(nt: NativeTranscript) -> Transcript {
         }
     }
     let text = segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ");
-    Transcript { text, language: nt.language, segments, words }
+    Transcript { text, language: nt.language, segments, words, note: None }
 }
 
 /// Sets the flag when it is dropped: a request whose client went away is dropped by the server, and the worker thread stops.

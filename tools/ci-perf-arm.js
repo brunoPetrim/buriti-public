@@ -34,7 +34,7 @@ const POSITIVE_FRACTION = 0.8; // this share of the rounds must go the same way 
 // not be a baseline), and every configuration sets only its own.
 const SWITCH_VARS = ["BURITI_ARM_PREFETCH", "BURITI_SPIN_POOL_US", "BURITI_DECODE_ROWS", "BURITI_ARM_DECODE_ILP", "BURITI_M1_TILE", "BURITI_NEON_MODE", "BURITI_DIAG", "BURITI_NO_REPACK", "BURITI_NO_REPACK_Q6", "BURITI_FORCE_GENERIC", "BURITI_FLOAT_ACT",
   // the switches of the named-only candidates (SWITCH_CANDIDATES below); each name was checked against the Rust source (src/native/*.rs)
-  "BURITI_ARM_REPACK_ALL", "BURITI_NO_NEON_ATTN", "BURITI_NEON_ATTN", "BURITI_NO_Q41_BLOCKED", "BURITI_NO_REPACK_Q4_1", "BURITI_NO_IQ_WIDE", "BURITI_IQ_WIDE", "BURITI_NO_REPACK_IQ4NL", "BURITI_REPACK_IQ4NL", "BURITI_PREFILL_BATCH"];
+  "BURITI_ARM_REPACK_ALL", "BURITI_NO_NEON_ATTN", "BURITI_NEON_ATTN", "BURITI_NO_Q41_BLOCKED", "BURITI_NO_REPACK_Q4_1", "BURITI_NO_IQ_WIDE", "BURITI_IQ_WIDE", "BURITI_NO_REPACK_IQ4NL", "BURITI_REPACK_IQ4NL", "BURITI_PREFILL_BATCH", "BURITI_ACCELERATE"];
 
 // The configurations. `base` = the configuration the candidate is compared with (the same job, the same round). `identical`: the answer of the
 // engine to IDENTITY_PROMPT must equal the baseline's byte for byte (every kernel candidate is written to give the same bits); the KV cache
@@ -82,7 +82,15 @@ const SWITCH_CANDIDATES = [
   { id: "no_iq_wide", title: "IQ prefill in passes of 8 (BURITI_NO_IQ_WIDE=1)", env: { BURITI_NO_IQ_WIDE: "1" }, base: "baseline", metric: "prefill", identical: true, named_only: true, why: "the wide pass of the IQ formats (32 activations) gives the same sums as passes of 8 by construction; x86-64 AVX2 only, so on ARM this is a control row (expected: no change); it only means something with an IQ file" },
   { id: "no_repack_iq4nl", title: "IQ4_NL not repacked (BURITI_NO_REPACK_IQ4NL=1)", env: { BURITI_NO_REPACK_IQ4NL: "1" }, base: "baseline", metric: "prefill", identical: false, informational: true, named_only: true, why: "informational: the repacked IQ4_NL kernel may sum in another order; x86-64 AVX2 only (ARM never repacks it), so on ARM this is a control row; it only means something with an IQ4_NL file" },
   { id: "prefill_batch1", title: "prefill one token at a time (BURITI_PREFILL_BATCH=1)", env: { BURITI_PREFILL_BATCH: "1" }, base: "baseline", metric: "prefill", identical: true, named_only: true, why: "the batched prefill is proven identical to the token-by-token one (batch_equals_sequential, KV bytes included), so the answer must equal the baseline; the row shows what batching is worth on this CPU (expected: a clear loss)" },
+  { id: "accelerate", title: "prompt through Apple's Accelerate library, 256 tokens per batch (BURITI_ACCELERATE=1)", env: { BURITI_ACCELERATE: "1" }, base: "baseline", metric: "prefill", identical: false, informational: true, named_only: true, why: "informational: the activations stay in float, so the bits change; llama.cpp loses 60% of its prompt speed on the M1 without this library. macOS only: on Linux this is a control row" },
+  { id: "accelerate_b128", title: "the same with 128 tokens per batch", env: { BURITI_ACCELERATE: "1", BURITI_PREFILL_BATCH: "128" }, base: "baseline", metric: "prefill", identical: false, informational: true, named_only: true, why: "informational: a smaller batch stops sooner when the user presses Stop, but pays the conversion of the weights to float more often (on Linux it only changes the batch)" },
+  { id: "accelerate_b512", title: "the same with 512 tokens per batch", env: { BURITI_ACCELERATE: "1", BURITI_PREFILL_BATCH: "512" }, base: "baseline", metric: "prefill", identical: false, informational: true, named_only: true, why: "informational: the batch of llama.cpp; the conversion of the weights is paid once per 512 tokens (on Linux it only changes the batch)" },
+  // a68: thread counts. `threads_of(all)` gives the number for this configuration from the number of the job (one per logical CPU); every other configuration
+  // sends the job's own number, so it never stays on. The answer does not depend on the number of threads.
+  { id: "threads_minus1", title: "one thread less than logical CPUs", env: {}, threads_of: (n) => Math.max(1, n - 1), base: "baseline", metric: "both", identical: true, named_only: true, why: "one core stays free for the system and the web server: a parallel job no longer waits for the thread that was interrupted" },
+  { id: "threads_half", title: "half of the logical CPUs", env: {}, threads_of: (n) => Math.max(1, n >> 1), base: "baseline", metric: "both", identical: true, named_only: true, why: "when the memory is the limit of the generation, fewer threads read as fast and wait less for each other; on a computer with slow cores the half is close to its fast cores" },
 ];
+const threadsOf = (cfg, all) => (cfg.threads_of ? cfg.threads_of(all) : all);
 // every candidate that may run, in the order of the report: the ones of candidates=all, then the named-only ones
 // llama-bench on the CPU only, like tools/ci-compare-run.js: the macOS package has the Metal backend, and with the default devices the Mac jobs up to
 // 2026-12-25 compared the own engine (CPU) with llama.cpp on the paravirtual GPU (46% to 185% at prefill, 534% to 993% at generation: not a comparison).
@@ -439,14 +447,14 @@ async function runMain(a) {
   try { modelBytes = fs.statSync(modelFile).size; } catch (_) {}
 
   const withApp = async (cfg, extraEnv, fn) => {
-    const app = new CR.OwnApp({ exe, home, threads, env: { ...cfg.env, ...extraEnv } });
+    const app = new CR.OwnApp({ exe, home, threads: threadsOf(cfg, threads), env: { ...cfg.env, ...extraEnv } });
     try {
       await app.start();
       await app.loadModel(spec.file, { ctx: 2048, settings: loadSettings(cfg) });
       return await fn(app);
     } finally { await app.stop().catch(() => {}); }
   };
-  const state = new Map(configs.map((c) => [c.id, { id: c.id, env: c.env, settings: c.settings || null, base: c.base || null, status: "ok", rounds: [] }]));
+  const state = new Map(configs.map((c) => [c.id, { id: c.id, env: c.env, threads: threadsOf(c, threads), settings: c.settings || null, base: c.base || null, status: "ok", rounds: [] }]));
   const fail = (id, e) => { const s = state.get(id); if (s.status === "ok") { s.status = "failed"; s.error = String(e && e.message ? e.message : e).slice(0, 300); } log(`configuration ${id} FAILED: ${s.error}`); };
 
   // 1. the answer of each configuration to one fixed prompt (greedy), and the line that proves the switch reached the program
@@ -541,7 +549,7 @@ function selfTest() {
 }
 
 module.exports = {
-  LLAMA_CPU_ARGS, LLAMA_SMALL_ARGS, llamaBackend, DEFAULT_SETTINGS, loadSettings, SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, DIAG_CANDIDATES, SWITCH_CANDIDATES, resolveModel, BENCH_REPACK_CAND_ENV, BENCH_REPACK_SINGLES, answerDiff, repackSingles, NOT_COVERED_PERF_ARM,
+  LLAMA_CPU_ARGS, LLAMA_SMALL_ARGS, llamaBackend, DEFAULT_SETTINGS, loadSettings, threadsOf, SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, DIAG_CANDIDATES, SWITCH_CANDIDATES, resolveModel, BENCH_REPACK_CAND_ENV, BENCH_REPACK_SINGLES, answerDiff, repackSingles, NOT_COVERED_PERF_ARM,
   median, gainsPct, noisePct, judge, analyze, repackTable, readPerfArm, renderMd, pickCandidates, planConfigs, rotate, runMain, planMatrix, RUNNERS,
 };
 

@@ -97,7 +97,7 @@ pub fn load(paths: &Paths) -> Vec<Named> {
 fn save(paths: &Paths, list: &[Named]) -> Result<(), String> {
     let text = serde_json::to_string_pretty(&json!({ "models": list })).map_err(|e| e.to_string())?;
     let _ = std::fs::create_dir_all(&paths.home);
-    crate::fsafe::write_atomic(&file(paths), text.as_bytes()).map_err(|e| e.to_string())
+    crate::fsafe::write_atomic_with(&file(paths), text.as_bytes(), true).map_err(|e| e.to_string())
 }
 
 // ------------------------------------------------------------------------------------------------ validation

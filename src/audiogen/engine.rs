@@ -340,7 +340,9 @@ impl AudioModel {
     /// Loads Canora Portuguese from its folder: `model_fp16.onnx`, `config.json` (it carries the vocabulary), `beatriz.bin` and `rafael.bin` (the voices as raw
     /// float32 rows). The text front end is the Portuguese one: Canora was trained on the same espeak-style phonemes as Kitten.
     pub(crate) fn load_canora(dir: &Path) -> Result<AudioModel, String> {
-        let runner = OnnxRunner::load(&dir.join("model_fp16.onnx"))?;
+        // computed in float32: in float16 a sentence of more than a few seconds overflowed the phase of the sine source and came out as NaN (found 2026-12-27)
+        let mut runner = OnnxRunner::load(&dir.join("model_fp16.onnx"))?;
+        runner.session = runner.session.compute_in_f32();
         let cfg_text = std::fs::read_to_string(dir.join("config.json")).map_err(|e| format!("cannot read config.json: {e}"))?;
         let vocab = Vocab::from_config_json(&cfg_text)?;
         let mut list = Vec::new();

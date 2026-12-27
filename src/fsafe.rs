@@ -33,6 +33,16 @@ fn tmp_name(path: &Path) -> PathBuf {
 
 /// Replaces `path` atomically (see the module notes). The folder must exist. `private`: on Unix the file is `0600` from the start.
 pub fn write_atomic_with(path: &Path, data: &[u8], private: bool) -> std::io::Result<()> {
+    write_atomic_opts(path, data, private, false)
+}
+
+/// The same for a key or a password: private on Unix, and on Windows readable by its owner only from before the first byte is written
+/// (`winacl.rs`; the rename keeps the access list). A disk without access lists changes nothing.
+pub fn write_atomic_secret(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_atomic_opts(path, data, true, true)
+}
+
+fn write_atomic_opts(path: &Path, data: &[u8], private: bool, secret: bool) -> std::io::Result<()> {
     let tmp = tmp_name(path);
     let r = (|| {
         let mut o = OpenOptions::new();
@@ -45,6 +55,9 @@ pub fn write_atomic_with(path: &Path, data: &[u8], private: bool) -> std::io::Re
         #[cfg(not(unix))]
         let _ = private;
         let mut f = o.open(&tmp)?;
+        if secret {
+            let _ = crate::winacl::owner_only(&tmp);
+        }
         f.write_all(data)?;
         f.sync_all()?;
         drop(f);

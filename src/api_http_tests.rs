@@ -927,3 +927,40 @@ async fn the_built_in_whisper_engine_answers_every_format_with_no_server_and_no_
     assert_eq!(st, 502, "{e}");
     assert!(message(&e).contains("no word times"), "{e}");
 }
+
+#[tokio::test]
+async fn a63_vad_filter_field_of_the_transcription_route() {
+    let (port, _fake) = rig(Setup { audio: false, whisper_native: true, ..Default::default() }).await;
+    let quiet = crate::transcribe::wav_of(&vec![0i16; 48_000]);
+    let ask = |fmt: &str, vad: Option<&'static [u8]>| {
+        let mut parts: Vec<(&str, &[u8])> = vec![("model", &b"whisper-1"[..]), ("file", &quiet[..]), ("response_format", fmt.as_bytes())];
+        parts.extend(vad.map(|v| ("vad_filter", v)));
+        let body = form(&parts);
+        async move { post(port, TRANSCRIBE, FORM, body).await }
+    };
+    // off by default, and off when said so: the (fake) model hears the clip
+    for vad in [None, Some(&b"false"[..]), Some(&b"0"[..])] {
+        let (st, t) = ask("json", vad).await;
+        assert_eq!((st, serde_json::from_str::<Value>(&t).unwrap()), (200, json!({ "text": "Ol\u{e1} mundo. Tudo bem?" })), "{t}");
+    }
+    let note = crate::vad::NO_SPEECH_NOTE;
+    let (st, t) = ask("json", Some(&b"true"[..])).await;
+    assert_eq!((st, serde_json::from_str::<Value>(&t).unwrap()), (200, json!({ "text": "", "note": note })), "{t}");
+    let (_, t) = ask("verbose_json", Some(&b"True"[..])).await;
+    assert_eq!(serde_json::from_str::<Value>(&t).unwrap(), json!({ "task": "transcribe", "duration": 3.0, "text": "", "segments": [], "note": note }));
+    let (st, t) = ask("srt", Some(&b"1"[..])).await;
+    assert_eq!((st, t.as_str()), (200, ""));
+    let (_, t) = ask("vtt", Some(&b"1"[..])).await;
+    assert_eq!(t, "WEBVTT\n\n");
+    let (st, t) = ask("json", Some(&b"maybe"[..])).await;
+    assert!(st == 400 && message(&t).contains("vad_filter"), "{t}");
+    // the formats without a place for a note have it in a header
+    let body = form(&[("model", &b"whisper-1"[..]), ("file", &quiet[..]), ("response_format", &b"text"[..]), ("vad_filter", &b"true"[..])]);
+    let r = client().post(format!("http://127.0.0.1:{port}{TRANSCRIBE}")).header("Authorization", "Bearer testkey").header("Content-Type", FORM).body(body).send().await.unwrap();
+    assert_eq!(r.headers().get("x-buriti-note").and_then(|h| h.to_str().ok()), Some(note));
+    assert_eq!(r.text().await.unwrap(), "\n");
+    // another engine: refused with the reason, never ignored
+    let (port, _fake) = rig(Setup { audio: false, ..Default::default() }).await;
+    let (st, t) = post(port, TRANSCRIBE, FORM, form(&[("model", &b"whisper-1"[..]), ("file", &quiet[..]), ("vad_filter", &b"true"[..])])).await;
+    assert!(st == 400 && message(&t).contains("built-in Whisper engine only"), "{t}");
+}

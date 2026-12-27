@@ -179,7 +179,8 @@ async fn a_video_battery_makes_one_tiny_clip_and_checks_it() {
     let txt = r.get("/helpme/report?format=txt").await.1;
     let st = r.status().await.to_string();
     assert!(!txt.contains(video::PROMPT) && !st.contains(video::PROMPT), "the fixed prompt is never recorded");
-    assert_eq!(files_under(&r.dir), before_files, "the clip was held in memory and nothing was left on disk");
+    let after: Vec<_> = files_under(&r.dir).into_iter().filter(|f| !f.contains("helpme-report.json")).collect(); // the report of the battery itself (a68)
+    assert_eq!(after, before_files, "the clip was held in memory and nothing was left on disk");
     assert_eq!(r.settings_json().await, before_settings);
     assert_eq!(r.status().await["models"][0]["state"], "done");
 }

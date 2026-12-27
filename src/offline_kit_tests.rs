@@ -21,7 +21,7 @@ fn every_downloadable_file_is_listed_once_with_its_hash_size_and_url() {
     // the count follows from the data: a split model is its shards (not its first-shard row), a vision or audio model adds its mmproj
     let splits = catalog::SPLITS.len();
     let shards: usize = catalog::SPLITS.iter().map(|s| s.parts.len()).sum();
-    let expected = catalog::CATALOG.len() - splits + shards + catalog::MMPROJ.len() + whisper::models::MODELS.len() + catalog_mlx::MLX_CATALOG.iter().map(|e| e.files.len()).sum::<usize>();
+    let expected = catalog::CATALOG.len() - splits + shards + catalog::MMPROJ.len() + whisper::models::MODELS.len() + 1 /* the voice detection file */ + catalog_mlx::MLX_CATALOG.iter().map(|e| e.files.len()).sum::<usize>();
     assert_eq!(v.len(), expected);
     // no file twice in the same folder (the app would overwrite it)
     let mut seen = HashSet::new();

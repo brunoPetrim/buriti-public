@@ -13,9 +13,59 @@ pub enum Value {
     B(bool),
     S(String),
     A(Vec<Value>),
+    /// a long array of numbers, kept as the bytes of the file (`COMPACT_FROM`): `as_arr` is `None`, read it with `map_arr`
+    N(NumArr),
+}
+
+/// A long numeric array of the metadata (scores, token types, a character map): 1 to 8 bytes per element instead of the 32 of a `Value`.
+#[derive(Clone)]
+pub struct NumArr {
+    /// the GGUF value type of the elements (0 to 7, 10 to 12)
+    ty: u32,
+    raw: Box<[u8]>,
+}
+
+impl std::fmt::Debug for NumArr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[{} numbers]", self.len())
+    }
+}
+
+/// Bytes of one element of a numeric GGUF value type; `None` for strings, arrays and unknown types.
+fn num_size(ty: u32) -> Option<usize> {
+    Some(match ty {
+        0 | 1 | 7 => 1,
+        2 | 3 => 2,
+        4 | 5 | 6 => 4,
+        10 | 11 | 12 => 8,
+        _ => return None,
+    })
+}
+
+impl NumArr {
+    pub fn len(&self) -> usize {
+        self.raw.len() / num_size(self.ty).unwrap_or(1)
+    }
+    fn get(&self, i: usize) -> Option<Value> {
+        let n = num_size(self.ty)?;
+        let mut r = Rd { b: self.raw.get(i.checked_mul(n)?..)?, p: 0, elems: 0 };
+        r.value(self.ty, 0).ok()
+    }
+    /// Every element as a `Value`, one at a time.
+    pub fn iter(&self) -> impl Iterator<Item = Value> + '_ {
+        (0..self.len()).filter_map(|i| self.get(i))
+    }
 }
 
 impl Value {
+    /// Every element of an array, long or short, through `f`; `None` when this is not an array.
+    pub fn map_arr<T>(&self, mut f: impl FnMut(&Value) -> T) -> Option<Vec<T>> {
+        match self {
+            Value::A(a) => Some(a.iter().map(f).collect()),
+            Value::N(n) => Some(n.iter().map(|v| f(&v)).collect()),
+            _ => None,
+        }
+    }
     pub fn as_u64(&self) -> Option<u64> {
         match self {
             Value::U(v) => Some(*v),
@@ -275,6 +325,10 @@ pub(super) struct Header {
 /// is around 1 to 2 million elements; 4 million leaves room and bounds the memory the arrays can take to about 128 MB. (A judgement call.)
 pub(crate) const MAX_META_ELEMS: u64 = 4_000_000;
 
+/// Numeric arrays of the top level with at least this many elements are kept as bytes (`Value::N`). Lists with one entry per layer or per
+/// dimension are far shorter and stay `Value::A`, which is what their readers expect.
+pub(crate) const COMPACT_FROM: usize = 4096;
+
 struct Rd<'a> {
     b: &'a [u8],
     p: usize,
@@ -329,8 +383,8 @@ impl<'a> Rd<'a> {
                 if n > 50_000_000 {
                     return Err("huge array in the GGUF".into());
                 }
-                // PARSE-03: an array of `n` elements takes at least `n * (smallest element)` bytes of the file, and every element becomes a
-                // 32-byte `Value` in memory: refuse a claim the rest of the file cannot hold BEFORE allocating, and bound the total of all arrays.
+                // PARSE-03: an array of `n` elements takes at least `n * (smallest element)` bytes of the file, and an element of a
+                // string or a short array becomes a 32-byte `Value` in memory: refuse a claim the rest of the file cannot hold BEFORE allocating, and bound the total of all arrays.
                 let min_el: usize = match et {
                     0 | 1 | 7 => 1,
                     2 | 3 => 2,
@@ -348,6 +402,10 @@ impl<'a> Rd<'a> {
                 self.elems = self.elems.saturating_add(n as u64);
                 if self.elems > MAX_META_ELEMS && !crate::fsafe::a39_plant(31) {
                     return Err("the GGUF metadata arrays hold too many elements".into());
+                }
+                if let Some(size) = num_size(et).filter(|_| depth == 0 && n >= COMPACT_FROM && !crate::hardening::plant_a63(8)) {
+                    let len = n.checked_mul(size).ok_or("huge array in the GGUF")?;
+                    return Ok(Value::N(NumArr { ty: et, raw: self.take(len)?.into() }));
                 }
                 let mut v = Vec::with_capacity(n.min(1 << 20));
                 for _ in 0..n {
@@ -399,6 +457,12 @@ pub(super) fn parse_header(b: &[u8]) -> Result<Header, String> {
         }
         let ggml_type = r.u32()?;
         let off = r.u64()? as usize;
+        // SUP-17: no reader further on may meet a size that wraps around (whether the data is really there is checked by each of them)
+        let (per_block, block_bytes) = Dtype::from_ggml(ggml_type).map_or((1, 8), Dtype::block);
+        let bytes = dims.iter().try_fold(1usize, |a, d| a.checked_mul(*d)).and_then(|n| n.div_ceil(per_block).checked_mul(block_bytes));
+        if bytes.and_then(|n| n.checked_add(off)).is_none() && !crate::hardening::plant_a63(18) {
+            return Err(format!("tensor {name}: impossible size"));
+        }
         infos.push((name, dims, ggml_type, off));
     }
 

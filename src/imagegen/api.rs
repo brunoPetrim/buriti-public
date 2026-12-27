@@ -423,7 +423,7 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         return Err(err_busy());
     }
     // an image comparison (Compare, Images tab) draws one picture at a time with the same engine
-    if crate::compare::images::blocks_others(st.port) {
+    if crate::compare::images::blocks_others(st.port) || crate::recipes::api::blocks_media(st.port) {
         return Err(err_busy());
     }
     // a video comparison (Compare, Video tab) or a LoRA training (or its side-by-side answer) uses the same machine

@@ -1,6 +1,7 @@
 //! `POST /v1/audio/transcriptions` (D103), in the shape of the OpenAI API: a `multipart/form-data` body with `file`,
 //! `model` and optionally `language`, `temperature` and `response_format` (`json`, the default, `text`, `srt`, `vtt` or
-//! `verbose_json`). With the Whisper engine also `prompt`, `beam_size` (1 to 8, a Buriti extension) and
+//! `verbose_json`). With the Whisper engine also `prompt`, `beam_size` (1 to 8, a Buriti extension), `vad_filter` (`true` or
+//! `false`, a Buriti extension of the built-in Whisper: skip the silent parts; without it the setting `whisper_vad` decides) and
 //! `POST /v1/audio/translations` (into English). Anything else is refused rather than ignored.
 //!
 //! The model gives no timestamps. For `srt`, `vtt` and `verbose_json` the audio is cut into blocks of at most 30 s at the
@@ -141,6 +142,8 @@ pub struct Fields<'a> {
     pub prompt: Option<String>,
     /// Whisper only: beam width, 0 when not given
     pub beam_size: usize,
+    /// built-in Whisper only: skip the silent parts; `None` = the setting decides
+    pub vad_filter: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +159,7 @@ pub enum Format {
 pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
     let (mut file, mut model, mut language, mut temperature, mut format, mut keep) = (None, None, None, None, None, None);
     let mut granularity: Vec<&str> = Vec::new();
-    let (mut prompt, mut beam) = (None, None);
+    let (mut prompt, mut beam, mut vad) = (None, None, None);
     for p in parts {
         let text = || std::str::from_utf8(p.data).map(str::trim).map_err(|_| format!("The field `{}` is not text.", p.name));
         let seen = match p.name.as_str() {
@@ -175,9 +178,10 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
             "keep_alive" => keep.replace(text()?).is_some(),
             "prompt" => prompt.replace(text()?).is_some(),
             "beam_size" => beam.replace(text()?).is_some(),
+            "vad_filter" => vad.replace(text()?).is_some(),
             // a client may say explicitly that it does not want streaming
             "stream" if text()?.eq_ignore_ascii_case("false") => false,
-            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format, timestamp_granularities[], keep_alive, prompt, beam_size).", other.chars().take(40).collect::<String>())),
+            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format, timestamp_granularities[], keep_alive, prompt, beam_size, vad_filter).", other.chars().take(40).collect::<String>())),
         };
         if seen {
             return Err(format!("The field `{}` is repeated.", p.name));
@@ -225,7 +229,13 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
         None => 0,
         Some(b) => b.parse::<usize>().ok().filter(|b| (1..=crate::native::whisper::beam::MAX_BEAM).contains(b)).ok_or("`beam_size` must be a number from 1 to 8.")?,
     };
-    Ok(Fields { file, language, temperature, format, words, words_only, keep, prompt, beam_size })
+    let vad_filter = match vad.map(|v: &str| v.to_ascii_lowercase()).as_deref() {
+        None | Some("") => None,
+        Some("true" | "1") => Some(true),
+        Some("false" | "0") => Some(false),
+        Some(_) => return Err("`vad_filter` must be `true` or `false`.".into()),
+    };
+    Ok(Fields { file, language, temperature, format, words, words_only, keep, prompt, beam_size, vad_filter })
 }
 
 /// The output budget of a transcription: generous for speech (about 3 to 5 tokens per second) and inside the context.
@@ -359,10 +369,10 @@ async fn serve_inner(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool
         let parts = parse_multipart(&raw, &b)?;
         let f = parse_fields(&parts)?;
         let samples = crate::wavconv::to_16k_mono(f.file)?;
-        Ok::<_, String>((samples, f.language, f.temperature, f.format, f.keep, (f.words, f.words_only), (f.prompt, f.beam_size)))
+        Ok::<_, String>((samples, f.language, f.temperature, f.format, f.keep, (f.words, f.words_only), (f.prompt, f.beam_size, f.vad_filter)))
     })
     .await;
-    let (samples, language, temperature, format, keep, words, (prompt, beam_size)) = match prepared {
+    let (samples, language, temperature, format, keep, words, (prompt, beam_size, vad_filter)) = match prepared {
         Ok(Ok(p)) => p,
         Ok(Err(e)) => return bad(e),
         Err(_) => return oai_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Could not process the audio file."),
@@ -376,6 +386,10 @@ async fn serve_inner(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool
     if translate && words.0 {
         return bad("Word timestamps are not available for translations.");
     }
+    // asked for explicitly where it cannot be done: refused, never ignored
+    if vad_filter == Some(true) && (settings.transcribe_engine != "whisper" || settings.whisper_engine == "server") && !crate::vad::plant_vad(33) {
+        return bad("`vad_filter` works with the built-in Whisper engine only: choose Whisper as the transcription engine in Settings, and not the whisper.cpp server.");
+    }
     if settings.transcribe_engine == "whisper" {
         if let Some(p) = pend.as_mut() {
             let engine = if settings.whisper_engine == "server" { "whisper.cpp" } else { "own" };
@@ -383,7 +397,7 @@ async fn serve_inner(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool
             p.run.engine = engine.to_string();
             p.run.processor = "cpu".to_string();
         }
-        let extra = WhisperExtra { prompt, translate, beam_size };
+        let extra = WhisperExtra { prompt, translate, beam_size, vad: wants_vad(vad_filter, settings.whisper_vad) };
         return whisper_response(&st, &settings, samples, language, temperature, format, keep, words, extra).await;
     }
     if translate || prompt.is_some() || beam_size > 1 {
@@ -431,11 +445,17 @@ async fn serve_inner(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool
     render(format, &segments, text, samples.len() as f64 / rate, language, None, "transcribe")
 }
 
+/// Are the silent parts skipped? The field of the request wins over the setting.
+pub(crate) fn wants_vad(field: Option<bool>, setting: bool) -> bool {
+    field.filter(|_| !crate::vad::plant_vad(32)).unwrap_or(setting)
+}
+
 /// What only the Whisper engine takes.
 struct WhisperExtra {
     prompt: Option<String>,
     translate: bool,
     beam_size: usize,
+    vad: bool,
 }
 
 /// The answer in the format asked for, from (start, end, text) segments; shared by every engine.
@@ -469,7 +489,7 @@ fn render(format: Format, segments: &[(f64, f64, String)], text: String, duratio
 async fn whisper_response(st: &Shared, settings: &crate::config::Settings, samples: Vec<i16>, language: Option<String>, temperature: f32, format: Format, keep: Option<crate::idle::KeepAlive>, words: (bool, bool), extra: WhisperExtra) -> Response {
     let timed = matches!(format, Format::Srt | Format::Vtt | Format::Verbose);
     let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
-    let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed, words: words.0, prompt: extra.prompt, translate: extra.translate, beam_size: extra.beam_size };
+    let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed, words: words.0, prompt: extra.prompt, translate: extra.translate, beam_size: extra.beam_size, vad: extra.vad };
     let task = if extra.translate { "translate" } else { "transcribe" };
     drop(samples);
     let t = match st.whisper.transcribe_keep(settings, job, keep).await {
@@ -479,6 +499,9 @@ async fn whisper_response(st: &Shared, settings: &crate::config::Settings, sampl
             return if crate::whisper::is_setup_error(&e) { oai_err(StatusCode::CONFLICT, "model_not_ready", msg) } else { oai_err(StatusCode::BAD_GATEWAY, "engine_error", msg) };
         }
     };
+    if let Some(note) = t.note {
+        return no_speech(format, note, duration, language, words, task);
+    }
     let segments = if timed { t.segments } else if t.text.is_empty() { vec![] } else { vec![(0.0, duration, t.text.clone())] };
     let text = if timed { segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ") } else { t.text };
     if words.0 && t.words.is_empty() && !segments.is_empty() {
@@ -486,6 +509,30 @@ async fn whisper_response(st: &Shared, settings: &crate::config::Settings, sampl
     }
     let word_list = t.words;
     render(format, &segments, text, duration, t.language.or(language), words.0.then_some((&word_list[..], words.1)), task)
+}
+
+/// The answer when voice detection found no speech: the empty transcript of the format, with the reason in `note` (JSON) and in the header
+/// `X-Buriti-Note` (every format).
+fn no_speech(format: Format, note: &'static str, duration: f64, language: Option<String>, words: (bool, bool), task: &str) -> Response {
+    let mut r = match format {
+        Format::Json => Json(json!({ "text": "", "note": note })).into_response(),
+        Format::Verbose => {
+            let mut out = json!({ "task": task, "duration": duration, "text": "", "note": note });
+            if !words.1 {
+                out["segments"] = json!([]);
+            }
+            if words.0 {
+                out["words"] = json!([]);
+            }
+            if let Some(l) = language {
+                out["language"] = json!(l);
+            }
+            Json(out).into_response()
+        }
+        Format::Text | Format::Srt | Format::Vtt => render(format, &[], String::new(), duration, None, None, task),
+    };
+    r.headers_mut().insert("x-buriti-note", header::HeaderValue::from_static(note));
+    r
 }
 
 /// An error the engine reports inside the stream (the own engine's `buriti_error`, or llama-server's `error`).

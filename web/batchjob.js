@@ -152,7 +152,10 @@
       #batch-screen .bat-field { display:flex; flex-direction:column; gap:4px; margin-top:10px; }
       #batch-screen .bat-field select, #batch-screen .bat-field input[type=text], #batch-screen .bat-field input[type=number], #batch-screen .bat-field textarea { width:100%; box-sizing:border-box; }
       #batch-screen .bat-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
-      #batch-screen .bat-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:12px; }
+      #batch-screen .bat-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:0 12px; }
+      /* label, input and note sit on lines shared by the whole row, so a label that wraps never pushes one input down */
+      #batch-screen .bat-grid > .bat-field { display:grid; grid-template-rows:subgrid; grid-row:span 3; row-gap:4px; margin-top:12px; min-width:0; }
+      #batch-screen .bat-grid > .bat-field > label { align-self:end; margin:0; }
       #batch-screen fieldset { border:1px solid var(--line); border-radius:8px; margin:10px 0 0; padding:6px 12px 10px; }
       #batch-screen .bat-radio { display:flex; gap:8px; align-items:center; margin-top:6px; }
       #batch-screen .bat-state { font-weight:600; margin:10px 0 0; }

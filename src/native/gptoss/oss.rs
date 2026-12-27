@@ -253,6 +253,15 @@ impl Model {
             }
         }
 
+        // A68: the hidden row of every token, for the pass that verifies a draft (the same call as the logits row below)
+        if let Some(buf) = s.all_hidden.as_mut() {
+            let at = buf.len();
+            buf.resize(at + n * n_embd, 0.0);
+            for i in 0..n {
+                rmsnorm(&mut buf[at + i * n_embd..at + (i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &self.out_norm, c.eps);
+            }
+        }
+
         if want_logits {
             rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
             self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
@@ -486,7 +495,7 @@ pub(crate) mod tests {
                     s(b, x);
                     8
                 }
-                Value::A(_) => unreachable!("nested array"),
+                Value::A(_) | Value::N(_) => unreachable!("nested array"),
             }
         }
         let mut kv = Vec::new();

@@ -5,12 +5,14 @@
 //! with a prompt that can use `{input}` and `{previous}`), `translate` (an `ask` with a fixed prompt), `sheet` (a question about the
 //! spreadsheet of the input, run by the query program of `src/sheets/`), `search` (passages of a document index the user built),
 //! `if` (skips ONLY the next step when a plain test of the previous text is false) and `save` (a text file in a folder the user
-//! chose). There is no shell, no network, no code and no step chosen by the model: the order is the user's. A recipe holds no path
+//! chose). The third slice (A63-RECIPES) added a model per step (`models.rs`), pictures and recordings (`types.rs`: what each step takes and
+//! gives; `tools.rs`: the engines behind `image`, `speak`, `transcribe`, `describe`, `find_photos` and `rank`) and the steps `for_each`, `join`
+//! and `ask_person` (`each.rs`). There is no shell, no network, no code and no step chosen by the model: the order is the user's. A recipe holds no path
 //! and no index id: files, folders and the index are chosen on this computer when it runs.
 //!
 //! A recipe is stored as plain JSON in `<data>/recipes/<id>.json` (`Store`); the user never sees the file, the screen builds it.
 //! A stored recipe holds only steps: the text of a document is never in it (the type has no field for it and unknown fields are
-//! refused). Four example recipes ship as DATA (`builtin.json`), read-only; the screen copies one to make a user recipe.
+//! refused). Example recipes ship as DATA (`builtin.json`), read-only; the screen copies one to make a user recipe.
 //!
 //! - `portable.rs`: import of a recipe from a file (untrusted text: checked, previewed, saved only when accepted).
 //! - `schedule.rs`: runs a recipe on a timer while the program runs (no operating system scheduler; off by default).
@@ -19,9 +21,16 @@
 //! - `tests.rs`: unit tests with a FAKE generator, planted bugs under `BURITI_PLANT_A18_RECIPES=<n>`.
 
 pub mod api;
+pub mod check;
+pub mod each;
+pub mod models;
 pub mod portable;
 pub mod runner;
 pub mod schedule;
+pub mod tools;
+pub mod types;
+#[cfg(test)]
+mod a63_tests;
 #[cfg(test)]
 mod a26_tests;
 #[cfg(test)]
@@ -48,10 +57,19 @@ pub const MAX_RECIPE_BYTES: u64 = 64 * 1024;
 pub const MAX_RECIPES: usize = 200;
 /// Longest file name a `save` step may write.
 pub const MAX_FILENAME_CHARS: usize = 100;
-/// The only kinds of file a recipe may write (plain text; never something that can be run).
-pub const SAVE_EXTENSIONS: [&str; 5] = ["txt", "md", "csv", "json", "html"];
+/// The only kinds of file a recipe may write (plain text, pictures and recordings; never something that can be run). Which one goes with which
+/// result is in `types.rs`.
+pub const SAVE_EXTENSIONS: [&str; 8] = ["txt", "md", "csv", "json", "html", "png", "webp", "wav"];
+/// The most files a `for_each` step goes over, and the number a new one starts with.
+pub const MAX_EACH: u32 = 200;
+pub const DEFAULT_EACH: u32 = 20;
+/// The most photos a `find_photos` step gives, and the most lines a `rank` step keeps.
+pub const MAX_PHOTOS: u32 = 50;
+pub const MAX_TOP: u32 = 100;
+/// The longest question a `find_photos` step sends to the photo search.
+pub const MAX_PHOTO_QUERY: usize = 400;
 /// An id that would clash with a route (`/api/recipes/run`).
-const RESERVED_IDS: [&str; 4] = ["run", "new", "schedules", "import"];
+const RESERVED_IDS: [&str; 6] = ["run", "new", "schedules", "import", "check", "models"];
 
 /// Test hook: `BURITI_PLANT_A18_RECIPES=<n>` switches on planted bug number `n` (only in test builds).
 #[cfg(test)]
@@ -75,8 +93,34 @@ pub(crate) fn plant26(_n: u32) -> bool {
     false
 }
 
+/// Planted bugs of the third slice: `BURITI_PLANT_A63_RECIPES=<n>` (only in test builds; the list is at the top of `a63_tests.rs`).
+#[cfg(test)]
+pub(crate) fn plant63(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A63_RECIPES").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant63(_n: u32) -> bool {
+    false
+}
+
 fn default_temp() -> f32 {
     0.2
+}
+fn default_speed() -> f32 {
+    1.0
+}
+fn default_each() -> u32 {
+    DEFAULT_EACH
+}
+fn default_photos() -> u32 {
+    12
+}
+fn default_top() -> u32 {
+    5
+}
+fn yes() -> bool {
+    true
 }
 
 /// What the person may give to the first step when the recipe runs.
@@ -88,6 +132,12 @@ pub enum InputKind {
     Any,
     /// A spreadsheet (CSV or XLSX) picked with the file browser; the `sheet` steps ask about it.
     Table,
+    /// A picture (PNG or JPEG) picked with the file browser; the `describe` steps look at it.
+    Image,
+    /// A recording (WAV) picked with the file browser; the `transcribe` steps listen to it.
+    Audio,
+    /// A folder; the `for_each` step goes over the files that are directly in it.
+    Folder,
 }
 
 /// The test of an `if` step, on the text the step receives.
@@ -136,9 +186,16 @@ pub enum Step {
         map: bool,
         #[serde(default = "default_temp")]
         temperature: f32,
+        /// which chat model answers (`models.rs`)
+        #[serde(default = "models::loaded", skip_serializing_if = "models::is_loaded")]
+        model: String,
     },
     /// Translate the previous text into a language (the loaded chat model does it; part by part when the text is long).
-    Translate { language: String },
+    Translate {
+        language: String,
+        #[serde(default = "models::loaded", skip_serializing_if = "models::is_loaded")]
+        model: String,
+    },
     /// Run the NEXT step only when the test of the previous text is true; the text passes through unchanged either way.
     If {
         test: IfTest,
@@ -148,10 +205,73 @@ pub enum Step {
         chars: u32,
     },
     /// A question about the spreadsheet of the input (the model writes a query, the program runs it).
-    Sheet { question: String },
+    Sheet {
+        question: String,
+        #[serde(default = "models::loaded", skip_serializing_if = "models::is_loaded")]
+        model: String,
+    },
     /// The passages of a document index (chosen when the recipe runs) for a question that can use `{input}` and `{previous}`.
     Search { query: String },
-    /// Write the previous text to a file in the folder the user chooses when the recipe runs. Passes the text on.
+    /// Draw a picture from the text (an installed picture model; the chat model leaves the memory meanwhile).
+    Image {
+        prompt: String,
+        /// "" = the first installed picture model, else a catalog id
+        #[serde(default)]
+        model: String,
+    },
+    /// Read the text aloud into a WAV file (an installed voice model).
+    Speak {
+        language: String,
+        /// "" = the first voice of the model
+        #[serde(default)]
+        voice: String,
+        #[serde(default = "default_speed")]
+        speed: f32,
+    },
+    /// The text of a recording (the installed Whisper model).
+    Transcribe {
+        /// "" = found by the model, else a two-letter code
+        #[serde(default)]
+        language: String,
+    },
+    /// The answer of a chat model that sees pictures to an instruction about the picture.
+    Describe {
+        prompt: String,
+        #[serde(default = "models::vision")]
+        model: String,
+    },
+    /// Run the steps after this one, up to a `join` or to the end, once for every file.
+    ForEach {
+        what: types::FileKind,
+        #[serde(default = "default_each")]
+        limit: u32,
+    },
+    /// After a `for_each`: ends the repeated steps and puts the results of all files in one text. Elsewhere: the texts of the steps above in one text.
+    Join {
+        /// write the name of the file above each result
+        #[serde(default = "yes")]
+        titles: bool,
+    },
+    /// Stop, show the text and a question, and go on with the answer of the person.
+    AskPerson {
+        question: String,
+        /// put the answer under the text (true) or let it take the place of the text
+        #[serde(default)]
+        keep: bool,
+    },
+    /// The pictures of the photo search that match a description.
+    FindPhotos {
+        query: String,
+        #[serde(default = "default_photos")]
+        limit: u32,
+    },
+    /// The lines of the text that answer a question best, the best first (an installed ranking model).
+    Rank {
+        query: String,
+        #[serde(default = "default_top")]
+        top: u32,
+    },
+    /// Write the previous text, picture or recording to a file in the folder the user chooses when the recipe runs. Passes it on.
     Save { name: String },
 }
 
@@ -165,6 +285,15 @@ impl Step {
             Step::Sheet { .. } => "sheet",
             Step::Search { .. } => "search",
             Step::Save { .. } => "save",
+            Step::Image { .. } => "image",
+            Step::Speak { .. } => "speak",
+            Step::Transcribe { .. } => "transcribe",
+            Step::Describe { .. } => "describe",
+            Step::ForEach { .. } => "for_each",
+            Step::Join { .. } => "join",
+            Step::AskPerson { .. } => "ask_person",
+            Step::FindPhotos { .. } => "find_photos",
+            Step::Rank { .. } => "rank",
         }
     }
 }
@@ -205,7 +334,7 @@ pub fn valid_language(s: &str) -> bool {
 }
 
 /// The name of a file a `save` step writes: one plain name, no folder part, no `..`, no drive or stream marker, no device name,
-/// no hidden file, and only the text extensions of `SAVE_EXTENSIONS`.
+/// no hidden file, and only the extensions of `SAVE_EXTENSIONS`.
 pub fn valid_filename(name: &str) -> bool {
     let n = name.chars().count();
     if n == 0 || n > MAX_FILENAME_CHARS || name == "." || name == ".." {
@@ -270,7 +399,7 @@ pub fn validate(r: &Recipe) -> Result<(), String> {
                     return Err(bad("the input label is too long"));
                 }
             }
-            Step::Ask { prompt, map, temperature } => {
+            Step::Ask { prompt, map, temperature, .. } => {
                 if prompt.trim().is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS || !no_control(prompt, true) {
                     return Err(bad("the prompt of a model step is empty, too long or has control characters"));
                 }
@@ -285,7 +414,7 @@ pub fn validate(r: &Recipe) -> Result<(), String> {
                     return Err(bad("the temperature must be between 0 and 1.5"));
                 }
             }
-            Step::Translate { language } => {
+            Step::Translate { language, .. } => {
                 if !valid_language(language) {
                     return Err(bad("the language of the translate step is not valid"));
                 }
@@ -307,7 +436,7 @@ pub fn validate(r: &Recipe) -> Result<(), String> {
                     }
                 }
             }
-            Step::Sheet { question } => {
+            Step::Sheet { question, .. } => {
                 if question.trim().is_empty() || question.chars().count() > crate::sheets::ask::MAX_QUESTION_CHARS || !no_control(question, true) {
                     return Err(bad("the question of a spreadsheet step is empty, too long or has control characters"));
                 }
@@ -322,12 +451,72 @@ pub fn validate(r: &Recipe) -> Result<(), String> {
             }
             Step::Save { name } => {
                 if !valid_filename(name) {
-                    return Err(coded("err_recipe_filename", &[name], format!("'{name}' is not a usable file name (a plain name ending in .txt, .md, .csv, .json or .html).")));
+                    return Err(bad_name(name));
+                }
+            }
+            Step::Image { prompt, model } => {
+                if prompt.trim().is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS || !no_control(prompt, true) {
+                    return Err(bad("the description of a picture step is empty, too long or has control characters"));
+                }
+                if !valid_code(model, 60) {
+                    return Err(bad("the picture model of a step is not valid"));
+                }
+            }
+            Step::Speak { language, voice, speed } => {
+                if language.is_empty() || !valid_code(language, 20) || !valid_code(voice, 60) {
+                    return Err(bad("the language or the voice of a speech step is not valid"));
+                }
+                if !speed.is_finite() || !(0.5..=2.0).contains(speed) {
+                    return Err(bad("the speed of a speech step must be between 0.5 and 2"));
+                }
+            }
+            Step::Transcribe { language } => {
+                if !language.is_empty() && !(language.len() == 2 && language.bytes().all(|b| b.is_ascii_lowercase())) {
+                    return Err(bad("the language of a transcription step is not valid"));
+                }
+            }
+            Step::Describe { prompt, .. } => {
+                if prompt.trim().is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS || !no_control(prompt, true) {
+                    return Err(bad("the instruction of a picture description step is empty, too long or has control characters"));
+                }
+            }
+            Step::ForEach { limit, .. } => {
+                if (*limit == 0 || *limit > MAX_EACH) && !plant63(21) {
+                    return Err(bad(&format!("a recipe goes over 1 to {MAX_EACH} files")));
+                }
+            }
+            Step::Join { .. } => {}
+            Step::AskPerson { question, .. } => {
+                if question.trim().is_empty() || question.chars().count() > MAX_DESC_CHARS || !no_control(question, true) {
+                    return Err(bad("the question to the person is empty, too long or has control characters"));
+                }
+            }
+            Step::FindPhotos { query, limit } => {
+                if query.trim().is_empty() || query.chars().count() > MAX_PHOTO_QUERY || !no_control(query, true) || *limit == 0 || *limit > MAX_PHOTOS {
+                    return Err(bad("the description or the number of photos of a photo search step is not valid"));
+                }
+            }
+            Step::Rank { query, top } => {
+                if query.trim().is_empty() || query.chars().count() > MAX_PROMPT_CHARS || !no_control(query, true) || *top == 0 || *top > MAX_TOP {
+                    return Err(bad("the question or the number of results of a ranking step is not valid"));
                 }
             }
         }
+        if models::choice_of(s).is_some_and(|m| models::parse(m).is_none()) {
+            return Err(bad("the model of a step is not valid"));
+        }
     }
+    types::flow(&r.steps).map_err(|why| bad(&why))?;
     Ok(())
+}
+
+/// A catalog id, a voice or a language code: letters, digits, `-`, `_` and `.`, never two dots in a row; empty is allowed.
+fn valid_code(s: &str, max: usize) -> bool {
+    s.len() <= max && !s.contains("..") && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn bad_name(name: &str) -> String {
+    coded("err_recipe_filename", &[name], format!("'{name}' is not a usable file name (a plain name ending in .txt, .md, .csv, .json, .html, .png, .webp or .wav)."))
 }
 
 // ------------------------------------------------------------------------------------------------ the store
@@ -420,7 +609,7 @@ impl Store {
         if !self.file(&r.id).exists() && self.list().iter().filter(|(_, b)| !*b).count() >= MAX_RECIPES {
             return Err(coded("err_recipe_limit", &[&MAX_RECIPES.to_string()], format!("There are already {MAX_RECIPES} recipes: delete one first.")));
         }
-        crate::fsafe::write_atomic(&self.file(&r.id), json.as_bytes()).map_err(|e| coded("err_recipe_write", &[&e.to_string()], format!("Could not write the file: {e}")))
+        crate::fsafe::write_atomic_with(&self.file(&r.id), json.as_bytes(), true).map_err(|e| coded("err_recipe_write", &[&e.to_string()], format!("Could not write the file: {e}")))
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
@@ -601,7 +790,7 @@ pub fn reveal(file: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        Command::new("open").arg("-R").arg(file).spawn().map(|_| ()).map_err(|e| e.to_string())
+        Command::new(crate::hardening::system_exe("open")).arg("-R").arg(file).spawn().map(|_| ()).map_err(|e| e.to_string())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -625,7 +814,7 @@ pub fn reveal(file: &str) -> Result<(), String> {
 /// inside one of `deny` (Buriti's own data). A symbolic link in the place of the file is refused.
 pub fn save_target(dir: &Path, name: &str, deny: &[PathBuf]) -> Result<PathBuf, String> {
     if !valid_filename(name) {
-        return Err(coded("err_recipe_filename", &[name], format!("'{name}' is not a usable file name (a plain name ending in .txt, .md, .csv, .json or .html).")));
+        return Err(bad_name(name));
     }
     let bad_folder = || coded("err_recipe_folder", &[], "Choose an existing folder for the result.");
     crate::fsafe::local_abs_path(dir)?; // NET-07
@@ -641,11 +830,11 @@ pub fn save_target(dir: &Path, name: &str, deny: &[PathBuf]) -> Result<PathBuf, 
     }
     let target = real.join(name);
     if target.parent() != Some(real.as_path()) {
-        return Err(coded("err_recipe_filename", &[name], format!("'{name}' is not a usable file name (a plain name ending in .txt, .md, .csv, .json or .html).")));
+        return Err(bad_name(name));
     }
     if let Ok(m) = std::fs::symlink_metadata(&target) {
         if m.file_type().is_symlink() || m.is_dir() {
-            return Err(coded("err_recipe_filename", &[name], format!("'{name}' is not a usable file name (a plain name ending in .txt, .md, .csv, .json or .html).")));
+            return Err(bad_name(name));
         }
     }
     Ok(target)

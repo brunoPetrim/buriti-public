@@ -76,6 +76,7 @@ pub const EXIT_CODES: &[(i32, &str)] = &[
 pub const ENV: &[(&str, &str)] = &[
     ("BURITI_HOME", "Data folder (models, settings, history, engine package). Default: buriti-data next to the executable. The CLI must use the same value as the instance it talks to."),
     ("BURITI_PORT", "Forces the web/API port of `serve`; the CLI also uses it to find the instance."),
+    ("BURITI_PRIVATE_DATA", "Set to 0: a data folder created by this start keeps the permissions of the folder above it, for accounts that share it. By default a new data folder is for your account only (an existing one is never changed)."),
     ("BURITI_NO_BROWSER", "Set to anything: `serve` does not open the browser."),
     ("BURITI_NO_TRAY", "Set to anything: `serve --background` does not show the tray icon (Windows)."),
     ("BURITI_KEY_FILE", "Where the history key lives; the API key and the CLI session file are kept in the same folder (your user profile, never next to the executable)."),
@@ -448,7 +449,7 @@ pub const COMMANDS: &[Command] = &[
         name: "history",
         summary: "Show or manage the history of the prompt.",
         usage: "buriti history [--clear | --on | --off]",
-        description: "The prompt (`buriti` in a terminal and `buriti --cli`) remembers the commands you type; Up and Down bring them back. They are kept in `cli-history.txt` in the data folder (at most 500, written with private permissions). Never stored: a line that contains the API key, the `key` command, a `config set` of anything that looks like a secret, a bearer token, and a line that starts with a space. What you type to the model in `chat` is kept in memory for that session only. Without options the command lists the stored lines. --off stops remembering (BURITI_CLI_HISTORY=off does the same for one run), --on starts again, --clear deletes the file.",
+        description: "The prompt (`buriti` in a terminal and `buriti --cli`) remembers the commands you type; Up and Down bring them back. They are kept in `cli-history.bin` in the data folder (at most 500, encrypted with the key of your conversations). Never stored: a line that contains the API key, the `key` command, a `config set` of anything that looks like a secret, a bearer token, and a line that starts with a space. What you type to the model in `chat` is kept in memory for that session only. Without options the command lists the stored lines. --off stops remembering (BURITI_CLI_HISTORY=off does the same for one run), --on starts again, --clear deletes the file.",
         flags: &[
             Flag { name: "clear", arg: "", summary: "Delete the stored history." },
             Flag { name: "on", arg: "", summary: "Remember commands again." },

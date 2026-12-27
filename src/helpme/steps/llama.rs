@@ -19,7 +19,7 @@ use crate::{
 const NO_CACHE: &str = "cache_prompt";
 
 /// Downloads the llama.cpp package when it is missing (only called when the user ticked the comparison). `Ok(false)` = stopped.
-async fn ensure_package(ctx: &Ctx) -> Result<bool, String> {
+pub(super) async fn ensure_package(ctx: &Ctx) -> Result<bool, String> {
     let j = &ctx.job;
     if ctx.st.paths.engine_binary().is_file() {
         return Ok(true);
@@ -56,6 +56,8 @@ async fn ensure_package(ctx: &Ctx) -> Result<bool, String> {
 pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
     let j = &ctx.job;
     j.step("llama", "Comparison with llama.cpp");
+    // it runs again for each of the bigger models: the method is said once
+    let again = !j.is_empty("llama");
     j.touch("llama");
     ctx.stop_engine().await;
     match ensure_package(ctx).await {
@@ -66,16 +68,20 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
             return;
         }
     }
-    j.line("llama", "Method: both engines run plain greedy (repeat penalty 1, top_k 1) with the same prompts; the speed is measured one engine after the other (one model in memory at a time), NOT interleaved: the computer may have warmed up in between.");
+    if !again {
+        j.line("llama", "Method: both engines run plain greedy (repeat penalty 1, top_k 1) with the same prompts; the speed is measured one engine after the other (one model in memory at a time), NOT interleaved: the computer may have warmed up in between.");
+    }
     let threads = same_threads(saved.threads);
-    j.line("llama", &format!("Speed, both engines: {threads} threads; 3 prompts of the same text, each starting with its own number, so that only the first tokens of the chat template can come from a cache (llama.cpp is also asked for none); prefill = prompt tokens / time to the first piece of text (template and tokenizing included); generation = from the first to the last piece of text. The own engine keeps its default speculative decoding (prompt lookup), which can change its generation speed."));
+    if !again {
+        j.line("llama", &format!("Speed, both engines: {threads} threads; 3 prompts of the same text, each starting with its own number, so that only the first tokens of the chat template can come from a cache (llama.cpp is also asked for none); prefill = prompt tokens / time to the first piece of text (template and tokenizing included); generation = from the first to the last piece of text. The own engine keeps its default speculative decoding (prompt lookup), which can change its generation speed."));
+    }
     if !done.iter().any(|(_, o)| o.loaded && !o.neutral.is_empty()) {
         // found in the first report of a Mac with only an MLX folder: the section showed the method and nothing else
         j.item("llama", Status::Skipped, "comparison with llama.cpp", "no GGUF model was tested in this battery, and the comparison runs only on GGUF models (an MLX folder is not compared with llama.cpp): tick a GGUF model as well", None);
         return;
     }
     let fixed = golden::fixed();
-    let mut first = true;
+    let mut first = !again;
     for (m, own) in done.iter().filter(|(_, o)| o.loaded && !o.neutral.is_empty()) {
         if j.stopped() {
             return;
@@ -165,7 +171,7 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
                             "llama",
                             Status::Finding,
                             &format!("greedy continuation, '{}'", p.id),
-                            &format!("differs at token {n} of {}{}", cmp.golden_tokens.min(cmp.run_tokens), if cmp.near_tie { " (a near-tie: float summation order can flip it)" } else { "" }),
+                            &format!("differs at token {n} of {}{}; first token {}; log-probability gap between the two choices {}, largest difference before it {:.4}", cmp.golden_tokens.min(cmp.run_tokens), if cmp.near_tie { " (a near-tie: float summation order can flip it)" } else { "" }, if n == 0 { "DIFFERENT" } else { "the same" }, cmp.gap.map_or("unknown (not among the first choices)".to_string(), |g| format!("{g:.4}")), cmp.max_abs_dlogprob_before),
                             g,
                         ),
                     }

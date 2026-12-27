@@ -84,6 +84,7 @@ pub async fn build(headless: bool) -> Result<(Built, Paths), String> {
 pub async fn shutdown(state: &Shared) {
     crate::lan::disable_now();
     crate::helpme::job::stop_all();
+    crate::mcp::shutdown(state).await;
     crate::resident::unload_all(state).await;
     state.engines.llama.stop().await;
     state.engines.native.stop().await;
@@ -112,11 +113,12 @@ pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
         l.set_port(port);
     }
     let token = state.token.clone();
-    let url = format!("http://127.0.0.1:{port}/#token={token}");
+    // what the terminal shows: it keeps the token, so that it can be copied, opened later and opened again; the browser gets a one-time code
+    let url = crate::instance::page_url(port, &token);
 
     let stop = Arc::new(tokio::sync::Notify::new());
     // the tray (Windows, only with --background and a desktop; `tray.rs`): its Quit stops the server like Ctrl+C
-    let tray = crate::tray::start(opts.background, opts.no_web, crate::tray::StartArgs { url: url.clone(), paths: paths.clone(), quit: stop.clone() });
+    let tray = crate::tray::start(opts.background, opts.no_web, crate::tray::StartArgs { port, paths: paths.clone(), quit: stop.clone() });
     // a start by the system: no console window, but only now that the tray runs, so that every failure above was printed on it
     // (Windows; a normal start and the CLI keep theirs; without a tray the console stays)
     crate::tray::detach_console(tray.is_some(), opts.background, opts.no_web);
@@ -149,7 +151,7 @@ pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
     }
     println!("Buriti Code - OpenAI-compatible API: http://127.0.0.1:{port}/v1  (key in {})\n", paths.api_key_file().display());
     if !opts.no_browser && !opts.background && !opts.no_web && std::env::var_os("BURITI_NO_BROWSER").is_none() {
-        open_browser(&url);
+        open_page(port);
     }
 
     use std::io::IsTerminal;
@@ -172,19 +174,33 @@ pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
     }
     client::remove_session(&paths, port);
     shutdown(&state).await;
+    // the last answers may still be waiting to be written (`convstate.rs`)
+    let _ = tokio::task::spawn_blocking(|| crate::convstate::write_now(crate::convstate::FINISH_WAIT)).await;
     drop(lock);
     res.map_err(|e| CliError::fail(format!("server error: {e}")))
 }
 
+/// Opens the page of this instance in the default browser, with a new one-time code (`one_time.rs`).
+pub fn open_page(port: u16) {
+    open_code(port, &crate::one_time::mint(port));
+}
+
+/// The same with a code that another instance gave (a second start).
+pub fn open_code(port: u16, code: &str) {
+    if crate::one_time::looks_like_a_code(code) {
+        open_browser(&crate::one_time::address(port, code));
+    }
+}
+
 /// Opens the URL in the default browser (the URL only has hex in the fragment, no shell special characters).
-pub fn open_browser(url: &str) {
+fn open_browser(url: &str) {
     #[cfg(windows)]
     let r = {
         use std::os::windows::process::CommandExt;
         std::process::Command::new(crate::hardening::system_exe("cmd.exe")).args(["/C", "start", "", url]).creation_flags(0x0800_0000).spawn()
     };
     #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(url).spawn();
+    let r = std::process::Command::new(crate::hardening::system_exe("open")).arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open").arg(url).spawn();
     if let Err(e) = r {

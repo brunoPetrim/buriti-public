@@ -143,7 +143,10 @@
       #dist-screen .dst-field { display:flex; flex-direction:column; gap:4px; margin-top:10px; }
       #dist-screen .dst-field select, #dist-screen .dst-field input[type=text], #dist-screen .dst-field input[type=number] { width:100%; box-sizing:border-box; }
       #dist-screen .dst-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
-      #dist-screen .dst-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:12px; }
+      #dist-screen .dst-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:0 12px; }
+      /* label, input and note sit on lines shared by the whole row, so a label that wraps never pushes one input down */
+      #dist-screen .dst-grid > .dst-field { display:grid; grid-template-rows:subgrid; grid-row:span 3; row-gap:4px; margin-top:12px; min-width:0; }
+      #dist-screen .dst-grid > .dst-field > label { align-self:end; margin:0; }
       #dist-screen fieldset { border:1px solid var(--line); border-radius:8px; margin:10px 0 0; padding:6px 12px 10px; }
       #dist-screen .dst-radio { display:flex; gap:8px; align-items:center; margin-top:6px; }
       #dist-screen .dst-state { font-weight:600; margin:10px 0 0; }

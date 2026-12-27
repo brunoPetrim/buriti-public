@@ -294,10 +294,23 @@ fn native_on_gpu(proc_: Processor, gpu: &GpuPick, need_mb: f64) -> bool {
     }
 }
 
-/// Models the own GPU path refuses (`Model::gpu_view`): mixture-of-experts, Qwen3-VL (and GLM-OCR, which has the same 3D rotary
+/// Would the own engine put the first layers of this model on the GPU and the others on the CPU (a68)? The rule is the one of `gpu::choose::choose_split` in
+/// automatic mode; the size of a layer is an average here, because the catalog does not know the tensors, so near the limit the engine may decide otherwise.
+fn own_gpu_divides(a: &Arch, weights_bytes: u64, ctx: u32, vram_mb: u64) -> bool {
+    use crate::gpu::choose::{min_split_layers, LayerCosts, AUTO_MEMORY_FRACTION};
+    let n = a.layers as usize;
+    if n < 2 || a.name == "starcoder2" || !crate::native::model::gpu_split::automatic() {
+        return false;
+    }
+    let average = weights_bytes / (n as u64 + 1); // the embedding counts as one more layer
+    let costs = LayerCosts { layers: vec![average; n], embedding: average, kv_per_layer: (a.kv_full + a.kv_local) / n as u64 * ctx as u64 * 2, scratch: 100 * 1024 * 1024 };
+    costs.layers_that_fit((vram_mb as f64 * AUTO_MEMORY_FRACTION * MIB) as u64) >= min_split_layers(n)
+}
+
+/// Models the own GPU path refuses (`Model::gpu_view`): mixture-of-experts, Granite without experts, Qwen3-VL (and GLM-OCR, which has the same 3D rotary
 /// positions), Gemma 2, the recurrent Qwen3.5 family, and the encoders (they have no GPU path at all).
 fn own_gpu_refuses(a: &Arch) -> bool {
-    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "gemma4" | "qwen3vl" | "glm4" | "deepseek41" | "qwen35" | "qwen35moe" | "qwen3next" | "lfm2" | "lfm2moe" | "lfm3")
+    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "gemma4" | "granite" | "qwen3vl" | "glm4" | "deepseek41" | "qwen35" | "qwen35moe" | "qwen3next" | "lfm2" | "lfm2moe" | "lfm3")
 }
 
 fn classify(needed: f64, available: f64) -> Verdict {
@@ -432,7 +445,11 @@ fn evaluate(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_:
                     gpu_vram_need = Some((need, gpu.vram_mb.map_or(0.0, |v| v as f64) * crate::gpu::choose::AUTO_MEMORY_FRACTION, 1.0));
                 } else if gpu.vram_mb.is_some() {
                     let n = fmt_mb(gpu.vram_mb.unwrap_or(0) as f64);
-                    gpu_note = Some(c("err_fit_hint_gpu_small", std::slice::from_ref(&n), format!("It does not fit in the video memory ({n}), so it computes on the processor.")));
+                    gpu_note = Some(if own_gpu_divides(arch, model.weights_bytes, ctx_eff, gpu.vram_mb.unwrap_or(0)) {
+                        c("err_fit_hint_gpu_split", std::slice::from_ref(&n), format!("It does not fit whole in the video memory ({n}): its first layers compute on the GPU and the others on the processor. These figures are for the processor."))
+                    } else {
+                        c("err_fit_hint_gpu_small", std::slice::from_ref(&n), format!("It does not fit in the video memory ({n}), so it computes on the processor."))
+                    });
                 }
             }
             EngineKind::Llama { gpu_layers } if gpu_layers > 0 => {
@@ -675,6 +692,8 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         } else {
             0
         };
+        // Mistral 5 Nano: a layer without KV heads is a delta product (counted below); an attention layer also keeps one f32 key of the indexer per position
+        let qsa = if name == "nemochonk" && kv_heads[i] > 0 { 2 * get("attention.indexer.key_length")?.as_u64()? } else { qsa };
         let el = kv_heads[i] * (k + v) + qsa;
         if slides(i) || g4_local || lfm_local(i) {
             arch.kv_local += el;
@@ -697,6 +716,12 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         let mamba = (0..layers).filter(|&i| kv_heads[i] == 0 && ff[i] == 0).count() as u64;
         let (di, ds, ng, k) = (get("ssm.inner_size")?.as_u64()?, get("ssm.state_size")?.as_u64()?, get("ssm.group_count")?.as_u64()?, get("ssm.conv_kernel")?.as_u64()?);
         arch.state_bytes = mamba * (di * ds + (di + 2 * ng * ds) * k.saturating_sub(1)) * 4;
+    }
+    // Mistral 5 Nano (own engine, `native/nemochonk`): per delta-product layer a state of `state_size x inner_size` and `conv_kernel - 1` rows of q, 3 k and 3 v, f32
+    if name == "nemochonk" {
+        let gdp = kv_heads.iter().filter(|&&k| k == 0).count() as u64;
+        let (h, s, inner, k) = (get("ssm.group_count")?.as_u64()?, get("ssm.state_size")?.as_u64()?, get("ssm.inner_size")?.as_u64()?, get("ssm.conv_kernel")?.as_u64()?);
+        arch.state_bytes = gdp.saturating_mul(inner * s + (4 * h * s + 3 * inner) * k.saturating_sub(1)) * 4;
     }
     // LFM2: one conv state of `n_embd * (l_cache - 1)` f32 per convolution layer (the engine's `Rec::conv`; 3 taps of 2048 channels in LFM2.5-1.2B)
     if conv_layers > 0 && plant_lfmfit() != 2 {

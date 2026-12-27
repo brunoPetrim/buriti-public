@@ -722,6 +722,10 @@ impl<'a> Interp<'a> {
             }
             Expr::Field(b, f) => {
                 let x = self.eval(b)?;
+                if matches!(x, V::List(_)) && !plant(24) {
+                    // a field of a list of rows is the list of that field
+                    return self.builtin("pluck", vec![x, V::Str(Rc::from(f.as_str()))]);
+                }
                 self.field(&x, f)
             }
             Expr::Call(name, args) => self.call(name, args),
@@ -773,6 +777,16 @@ impl<'a> Interp<'a> {
                 }
             }
             (V::Map(_), V::Str(key)) | (V::Row(..), V::Str(key)) => self.field(&x, key),
+            // a small model reads the cells of a row by position, as in a CSV file
+            (V::Row(t, _), V::Int(n)) => {
+                let len = t.cols.len() as i64;
+                let k = if *n < 0 { *n + len } else { *n };
+                if k < 0 || k >= len {
+                    return Err(self.rt(&format!("the index {n} is outside the row (it has {len} cells)")));
+                }
+                let name = t.cols[k as usize].name.clone();
+                self.field(&x, &name)
+            }
             _ => Err(self.rt(&format!("cannot index a {} with a {}", type_name(&x), type_name(&i)))),
         }
     }
@@ -1007,7 +1021,20 @@ impl<'a> Interp<'a> {
     fn l_of(&self, v: &V, what: &str) -> R<Rc<Vec<V>>> {
         match v {
             V::List(l) => Ok(l.clone()),
+            V::Map(_) => Err(self.rt(&format!("{what} must be a list, not a map: keys(m) and values(m) give lists"))),
             o => Err(self.rt(&format!("{what} must be a list, not a {}", type_name(o)))),
+        }
+    }
+
+    /// The items of a list, or the values of a map (sum and mean of a map of totals can only mean its values).
+    fn nums_of(&mut self, v: &V, what: &str) -> R<Rc<Vec<V>>> {
+        match v {
+            V::Map(m) => {
+                self.cap_value(m.len().saturating_mul(24))?;
+                self.tick(m.len() as u64)?;
+                Ok(Rc::new(m.iter().map(|(_, x)| x.clone()).collect()))
+            }
+            o => self.l_of(o, what),
         }
     }
 
@@ -1293,6 +1320,13 @@ impl<'a> Interp<'a> {
                 }
                 o => Err(self.rt(&format!("keys needs a map or a row, not a {}", type_name(o)))),
             },
+            "values" => match &a[0] {
+                V::Map(_) => {
+                    let l = self.nums_of(&a[0], "values")?;
+                    self.mk_list(l.to_vec())
+                }
+                o => Err(self.rt(&format!("values needs a map, not a {}", type_name(o)))),
+            },
             "has" => {
                 let k = self.s_of(&a[1], "the key of has")?;
                 match &a[0] {
@@ -1333,7 +1367,7 @@ impl<'a> Interp<'a> {
                 self.mk_list(v)
             }
             "sum" => {
-                let l = self.l_of(&a[0], "the argument of sum")?;
+                let l = self.nums_of(&a[0], "the argument of sum")?;
                 self.tick(l.len() as u64)?;
                 let mut isum: i64 = 0;
                 let mut fsum: f64 = 0.0;
@@ -1367,7 +1401,7 @@ impl<'a> Interp<'a> {
                 Ok(if any_f { V::Float(fsum) } else { V::Int(isum) })
             }
             "mean" => {
-                let l = self.l_of(&a[0], "the argument of mean")?;
+                let l = self.nums_of(&a[0], "the argument of mean")?;
                 self.tick(l.len() as u64)?;
                 let mut total = 0.0f64;
                 let mut n = 0usize;
@@ -1397,6 +1431,8 @@ impl<'a> Interp<'a> {
                 self.tick(l.len() as u64)?;
                 Ok(V::Int(l.iter().filter(|x| !matches!(x, V::Null)).count() as i64))
             }
+            "sort" if a.len() == 2 => self.builtin("sort_by", a),
+            "sort_desc" if a.len() == 2 => self.builtin(if plant(25) { "sort_by" } else { "sort_by_desc" }, a),
             "sort" | "sort_desc" => {
                 let l = self.l_of(&a[0], &format!("the argument of {name}"))?;
                 let perm = self.sort_perm(&l, name == "sort_desc")?;
@@ -1450,12 +1486,17 @@ impl<'a> Interp<'a> {
             "filter" => {
                 let l = self.l_of(&a[0], "the first argument of filter")?;
                 let nm = self.s_of(&a[1], "the column name")?;
-                let op = self.s_of(&a[2], "the comparison of filter")?;
-                if !["==", "!=", "<", "<=", ">", ">=", "contains"].contains(&&*op) {
+                // without a comparison it is "=="; a comparison without a value is an error, not a search for the text ">="
+                let ops = ["==", "!=", "<", "<=", ">", ">=", "contains"];
+                let op = if a.len() == 3 { Rc::from("==") } else { self.s_of(&a[2], "the comparison of filter")? };
+                if a.len() == 3 && matches!(&a[2], V::Str(s) if ops.contains(&&**s)) {
+                    return Err(self.rt("filter needs a value after the comparison: filter(rows(), \"Column\", \"==\", value)"));
+                }
+                if !ops.contains(&&*op) {
                     return Err(self.rt("the comparison of filter must be one of == != < <= > >= contains"));
                 }
                 self.tick(l.len() as u64)?;
-                let want = &a[3];
+                let want = &a[a.len() - 1];
                 let mut kept: Vec<V> = Vec::new();
                 for item in l.iter() {
                     let fv = self.field(item, &nm)?;

@@ -137,7 +137,7 @@ pub fn change<T>(home: &Path, f: impl FnOnce(&mut Schedules) -> Result<T, String
         let werr = |e: String| coded("err_recipe_write", &[&e], format!("Could not write the file: {e}"));
         let text = serde_json::to_string_pretty(&s).map_err(|e| werr(e.to_string()))?;
         std::fs::create_dir_all(home).map_err(|e| werr(e.to_string()))?;
-        crate::fsafe::write_atomic(&file_of(home), text.as_bytes()).map_err(|e| werr(e.to_string()))?;
+        crate::fsafe::write_atomic_with(&file_of(home), text.as_bytes(), true).map_err(|e| werr(e.to_string()))?;
     }
     Ok(out)
 }
@@ -163,6 +163,15 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// A scheduled run cannot stop and wait for an answer.
+pub fn asks_person(r: &super::Recipe) -> bool {
+    !super::plant63(11) && r.steps.iter().any(|s| matches!(s, Step::AskPerson { .. }))
+}
+
+pub(super) fn no_one_to_ask() -> String {
+    bad("the recipe asks the person a question, and nobody is there to answer")
+}
+
 /// Something else is using the model: the due run waits for the next tick.
 fn model_busy(st: &Shared) -> bool {
     api::any_running()
@@ -173,6 +182,7 @@ fn model_busy(st: &Shared) -> bool {
         || crate::lora_job::is_busy(st.port)
         || crate::imagegen::api::is_busy(st.port)
         || crate::videogen::api::is_busy(st.port)
+        || crate::audiogen_api::is_busy(st.port)
 }
 
 async fn tick(st: &Shared) {
@@ -201,6 +211,8 @@ async fn tick(st: &Shared) {
 
 /// The loop of the scheduler; it lives as long as the program.
 pub fn spawn(st: Shared) {
+    // pictures and recordings that the last closing of the program left behind
+    super::each::clean_work(&st.paths.home);
     let _ = change(&st.paths.home, |s| {
         skip_missed(s, now(), local_seconds_of_day());
         // a run that the last closing of the program interrupted
@@ -273,6 +285,9 @@ async fn add(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<AddBody
         return Err(api::fail(bad("the typed text is too long; use a file")));
     }
     let (recipe, _) = Store::new(&st.paths.home).get(&b.recipe_id).map_err(api::fail)?;
+    if asks_person(&recipe) {
+        return Err(api::fail(no_one_to_ask()));
+    }
     api::pick_input(&recipe, &b.input_text, &b.input_file).map_err(api::fail)?;
     if let Some(name) = recipe.steps.iter().find_map(|s| match s {
         Step::Save { name } => Some(name),

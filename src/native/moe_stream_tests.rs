@@ -212,8 +212,13 @@ fn moe_stream_run() {
     let m = Model::load(std::path::Path::new(&path)).expect("load");
     let load_s = t0.elapsed().as_secs_f64();
     let text = "The river crosses the old town, and every morning the baker opens the shop before the sun. ".repeat(n_prompt / 8 + 1);
+    // BURITI_MOE_TEXT: a text file instead of the repeated sentence (a repeated sentence keeps asking for the same experts)
+    let text = std::env::var("BURITI_MOE_TEXT").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or(text);
     let mut ids = m.tok.encode_plain(&text);
     ids.truncate(n_prompt);
+    // the concentration: which share of the uses the most used experts take (the counter only reads the decisions of the router)
+    let _g = crate::native::expert_load::test_guard();
+    crate::native::expert_load::set_enabled(true);
     let mut s = m.new_session(ids.len() + n_gen + 8);
     let t = std::time::Instant::now();
     for (i, piece) in ids.chunks(batch).enumerate() {
@@ -240,6 +245,16 @@ fn moe_stream_run() {
         ids.len() as f64 / prefill_s,
         n_gen as f64 / gen_s,
         m.moe_stream().report()
+    );
+    let load = crate::native::expert_load::snapshot();
+    let mut used: Vec<u64> = load.layers.iter().flat_map(|l| l.experts.iter().copied()).collect();
+    used.sort_unstable_by(|a, b| b.cmp(a));
+    let all: u64 = used.iter().sum();
+    let share = |pct: usize| 100.0 * used.iter().take(used.len() * pct / 100).sum::<u64>() as f64 / all.max(1) as f64;
+    let idle = used.iter().filter(|&&n| n == 0).count();
+    println!(
+        "CONCENTRATION experts={} uses={all} never_used={idle} top5={:.1}% top10={:.1}% top25={:.1}% top50={:.1}% (an even load would give 5, 10, 25 and 50)",
+        used.len(), share(5), share(10), share(25), share(50)
     );
 }
 

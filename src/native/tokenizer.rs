@@ -46,6 +46,10 @@ pub struct Tokenizer {
     gpt2plain: bool,
     /// pré-tokenizador "tekken" (Mistral Nemo / Small 24B, D94): ver `tekken.rs`; um pré-token que já é um token não passa pelo BPE
     tekken: bool,
+    /// `tekken-num3` (Mistral 5): the same with the digits in groups of three from the right
+    num3: bool,
+    /// ids of `[THINK]` and `[/THINK]` (Mistral 5): their text is `<think>` / `</think>`, the tags the rest of the program reads
+    think_marks: Option<(u32, u32)>,
     /// Gemma 2: o template do arquivo recusa o sistema; ele entra na mensagem seguinte como o llama.cpp faz (D94)
     gemma2: bool,
     /// o que o template do arquivo permite com ferramentas (D79)
@@ -607,15 +611,15 @@ impl Tokenizer {
         };
 
         // tipos: 3 = control, 4 = user-defined → tratados como especiais
-        let types = g.meta.get("tokenizer.ggml.token_type").and_then(|v| v.as_arr());
-        let type_ids: Vec<u8> = match types {
-            Some(t) => t.iter().map(|x| x.as_u64().unwrap_or(1) as u8).collect(),
+        let types: Option<Vec<Option<u64>>> = g.meta.get("tokenizer.ggml.token_type").and_then(|v| v.map_arr(|x| x.as_u64()));
+        let type_ids: Vec<u8> = match &types {
+            Some(t) => t.iter().map(|x| x.unwrap_or(1) as u8).collect(),
             None => vec![1; vocab.len()],
         };
         let mut specials: Vec<(String, u32)> = Vec::new();
-        if let Some(types) = types {
+        if let Some(types) = &types {
             for (i, ty) in types.iter().enumerate() {
-                if matches!(ty.as_u64(), Some(3) | Some(4)) && i < vocab.len() && !vocab[i].is_empty() {
+                if matches!(ty, Some(3) | Some(4)) && i < vocab.len() && !vocab[i].is_empty() {
                     specials.push((vocab[i].clone(), i as u32));
                 }
             }
@@ -1012,7 +1016,7 @@ impl Tokenizer {
             // (it exists to test loading and the forward pass), and its "chat" is plain text in the Vicuna shape
             let eos_id = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
             (Chat::Vicuna { bos: meta_id("tokenizer.ggml.bos_token_id").unwrap_or(0), eos: eos_id }, 1, vec![eos_id])
-        } else if (arch == "nemotron_h" || arch == "nemotron_h_moe") && !generic {
+        } else if (arch == "nemotron_h" || arch == "nemotron_h_moe" || arch == "nemochonk") && !generic {
             // NVIDIA Nemotron-H (a34, experimental): no hand-written chat format. The template of the file (ChatML-shaped, with `<think>`, `enable_thinking` and
             // Qwen3-Coder style XML tool calls) is rendered by the generic Jinja path; refusing here sends the file there (the pre-tokenizer is `pixtral` = tekken)
             return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
@@ -1047,7 +1051,7 @@ impl Tokenizer {
         if generic {
             // generic mode: only pre-tokenizers the own engine implements; anything else keeps the original refusal
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
-            if model == "gpt2" && !matches!(pre, "qwen2" | "llama-bpe" | "dbrx" | "gpt-4o" | "tekken" | "pixtral" | "" | "default") {
+            if model == "gpt2" && !matches!(pre, "qwen2" | "llama-bpe" | "dbrx" | "gpt-4o" | "tekken" | "tekken-num3" | "pixtral" | "" | "default") {
                 return Err(format!("generic chat: the pre-tokenizer '{pre}' is not one the own engine implements"));
             }
         } else {
@@ -1118,8 +1122,7 @@ impl Tokenizer {
             let scores: Vec<f32> = g
                 .meta
                 .get("tokenizer.ggml.scores")
-                .and_then(|v| v.as_arr())
-                .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect())
+                .and_then(|v| v.map_arr(|x| x.as_f64().unwrap_or(0.0) as f32))
                 .ok_or("GGUF without tokenizer.ggml.scores")?;
             if scores.len() != vocab.len() {
                 return Err("tokenizer.ggml.scores has a different size than the vocabulary".into());
@@ -1203,12 +1206,24 @@ impl Tokenizer {
         } else {
             None
         };
-        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral")), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
+        let think_marks = if arch == "nemochonk" { to_id.get("[THINK]").copied().zip(to_id.get("[/THINK]").copied()) } else { None };
+        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
     pub(crate) fn thinking_switch(&self) -> bool {
         (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Dsv41 { .. } | Chat::Laguna { .. } | Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm3 { .. } | Chat::Nanbeige { .. } | Chat::Bailing3 { .. })
+    }
+
+    /// The id of the token with exactly this text.
+    pub(crate) fn token_named(&self, text: &str) -> Option<u32> {
+        self.to_id.get(text).copied()
+    }
+
+    /// A64-THINK: a model of this vocabulary may think before it answers, in a way that `think_limit` can end. A guess from the vocabulary: a model that has
+    /// the mark and never thinks only shows an option that does nothing.
+    pub(crate) fn can_think(&self) -> bool {
+        self.harmony_ids().is_some() || self.thinking_switch() || self.to_id.contains_key("</think>")
     }
 
     /// The Harmony control ids when this is a gpt-oss tokenizer (the output splitter needs them), else `None`.
@@ -1554,7 +1569,7 @@ impl Tokenizer {
             // `ignore_merges` do llama.cpp: o pré-token que já é um token do vocabulário sai direto (nunca um de controle)
             let mut i = 0;
             while i < chars.len() {
-                let k = super::tekken::next_pretoken(&chars, i);
+                let k = if self.num3 { super::tekken::next_pretoken_num3(&chars, i) } else { super::tekken::next_pretoken(&chars, i) };
                 let piece: String = chars[i..k].iter().collect();
                 let enc: String = piece.bytes().map(|b| self.byte_enc[b as usize]).collect();
                 match self.to_id.get(&enc) {
@@ -1864,9 +1879,9 @@ impl Tokenizer {
 
     /// The generic chat path (A33): the Jinja template of the file renders the conversation; special-token text is parsed ONLY in the pieces
     /// that the template itself wrote, never in the pieces that came from the messages (a user typing `<|im_end|>` gets plain text).
-    fn generic_prompt(&self, gc: &super::chat_generic::GenericChat, msgs: &[ChatMsg], thinking: bool) -> Vec<u32> {
+    fn generic_prompt(&self, gc: &super::chat_generic::GenericChat, msgs: &[ChatMsg], thinking: bool, effort: Option<&str>) -> Vec<u32> {
         let now = crate::jinja::Civil::from_unix(local_unix_now());
-        let rendered = match gc.render(msgs, thinking, Some(now)) {
+        let rendered = match gc.render(msgs, thinking, effort, Some(now)) {
             Ok(r) => r,
             Err(e) => {
                 // a template that refuses this conversation (raise_exception) or runs out of budget: log it and send the plain chat
@@ -2002,7 +2017,7 @@ impl Tokenizer {
     pub fn chat_prompt_full(&self, msgs: &[ChatMsg], expand: Option<&dyn Fn(usize) -> Vec<u32>>, thinking: bool, truncate_history: bool, effort: Option<&str>) -> Vec<u32> {
         let thinking = if crate::reasoning_effort::plant(8) && effort.is_some() { false } else { thinking }; // planted defect (tests only)
         if let Some(gc) = &self.generic {
-            return self.generic_prompt(gc, msgs, thinking);
+            return self.generic_prompt(gc, msgs, thinking, effort);
         }
         if let (Some(q4), Chat::ChatMl { im_start, im_end, .. }) = (self.q4_tpl, &self.chat) {
             return self.encode_segments(&qwen4_segs(msgs, thinking, q4, *im_start, *im_end));
@@ -3247,6 +3262,11 @@ impl Tokenizer {
         if let Some(j) = &self.json {
             return j.bytes.get(id as usize).cloned().unwrap_or_default();
         }
+        if let Some((open, close)) = self.think_marks {
+            if id == open || id == close {
+                return if id == open { b"<think>".to_vec() } else { b"</think>".to_vec() };
+            }
+        }
         let Some(s) = self.vocab.get(id as usize) else { return Vec::new() };
         if self.spm.is_some() || self.gemma4 {
             return match self.types.get(id as usize).copied().unwrap_or(1) {
@@ -4142,6 +4162,12 @@ fn next_pretoken(c: &[char], i: usize, digits: usize) -> usize {
     i + 1
 }
 
+/// A tiny gpt-oss vocabulary for the tests of other modules.
+#[cfg(test)]
+pub(crate) fn harmony_for_tests() -> Tokenizer {
+    tests::harmony_tokenizer("gpt-oss", "gpt-4o", None).expect("tokenizer")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4604,7 +4630,7 @@ Answer1{e}{u}Q2{a}"),
     /// A tiny byte-level GGUF tokenizer with the Harmony control tokens (ids 256..=263, in the order of `HARMONY_NAMES`).
     const HARMONY_NAMES: [&str; 8] = ["<|start|>", "<|end|>", "<|message|>", "<|channel|>", "<|return|>", "<|call|>", "<|constrain|>", "<|endoftext|>"];
 
-    fn harmony_tokenizer(arch: &str, pre: &str, drop_token: Option<&str>) -> Result<Tokenizer, String> {
+    pub(super) fn harmony_tokenizer(arch: &str, pre: &str, drop_token: Option<&str>) -> Result<Tokenizer, String> {
         use super::super::gguf::Value;
         let mut vocab: Vec<String> = Vec::new();
         let mut types: Vec<Value> = Vec::new();

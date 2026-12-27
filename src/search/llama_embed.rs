@@ -129,6 +129,7 @@ impl Server {
             cmd.current_dir(dir); // the libraries sit next to the binary
         }
         cmd.stdin(Stdio::null()).stdout(Stdio::from(log_file)).stderr(Stdio::from(log_err)).kill_on_drop(true);
+        crate::hardening::scrub_secrets_tokio(&mut cmd);
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         crate::child_guard::before_spawn(&mut cmd);

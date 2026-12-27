@@ -17,7 +17,7 @@
 //! locks change the PIN. Paired tokens live in memory only and are dropped at switch-off.
 
 use crate::server::Shared;
-use crate::hardening::plant_a54;
+use crate::hardening::{plant_a54, plant_a63};
 use axum::{
     body::Body,
     extract::{ConnectInfo, Request, State},
@@ -325,7 +325,7 @@ pub fn local_private_ips_with(cgnat: bool) -> Vec<Ipv4Addr> {
     v
 }
 
-fn random_hex(n: usize) -> String {
+pub(crate) fn random_hex(n: usize) -> String {
     let mut raw = vec![0u8; n];
     getrandom::fill(&mut raw).expect("randomness");
     raw.iter().map(|b| format!("{b:02x}")).collect()
@@ -356,6 +356,8 @@ enum Pair {
     Off,
     Locked,
     Wrong,
+    /// the PIN was right, but `MAX_SESSIONS` devices are connected
+    Full,
     Ok(String),
 }
 
@@ -387,6 +389,19 @@ impl Inner {
         self.fails = 0;
         self.locks = 0;
         self.ip_tries.retain(|t| t.ip != ip); // a right PIN clears the record of that address
+        // NET-15: nobody who is connected loses the place to a newcomer. Devices silent for a day leave first; then a device that pairs again
+        // (its page was closed and the token is gone) takes over its own oldest place, known by its address; anybody else is refused.
+        if self.sessions.len() >= MAX_SESSIONS {
+            self.forget_silent(now);
+        }
+        if self.sessions.len() >= MAX_SESSIONS && !plant_a63(6) {
+            match self.sessions.iter().position(|s| !ip.is_empty() && s.ip == ip) {
+                Some(i) => {
+                    self.sessions.remove(i);
+                }
+                None => return Pair::Full,
+            }
+        }
         let t = random_hex(24);
         self.sessions.push_back(Session { id: random_hex(6), token: t.clone(), label: label.to_string(), ip: ip.to_string(), at: now_unix(), seen: now });
         while self.sessions.len() > MAX_SESSIONS {
@@ -442,12 +457,17 @@ impl Inner {
         self.session_ok_at(token, Instant::now())
     }
 
-    /// Is this token a live paired session at `now`? A device that sent nothing for `SESSION_IDLE` is forgotten first (NET-15) and a valid
-    /// use renews it. The compare runs against every token (no early exit on the first match).
-    fn session_ok_at(&mut self, token: &str, now: Instant) -> bool {
+    /// Forgets the devices that sent nothing for `SESSION_IDLE` (NET-15).
+    fn forget_silent(&mut self, now: Instant) {
         if !plant_a54(13) {
             self.sessions.retain(|s| now.saturating_duration_since(s.seen) < SESSION_IDLE);
         }
+    }
+
+    /// Is this token a live paired session at `now`? A device that sent nothing for `SESSION_IDLE` is forgotten first (NET-15) and a valid
+    /// use renews it. The compare runs against every token (no early exit on the first match).
+    fn session_ok_at(&mut self, token: &str, now: Instant) -> bool {
+        self.forget_silent(now);
         let mut ok = false;
         for s in self.sessions.iter_mut() {
             if ct_eq(&s.token, token) {
@@ -549,6 +569,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/vision", READ),
     ("/api/audio", READ),
     ("/api/thinking", READ),
+    ("/api/answer-now", API), // the random name of the request is the permission (A64)
     ("/api/fit", READ),
     ("/api/fit/speed", OWNER), // reads a file of the disk (A44)
     ("/api/resources", READ),
@@ -620,16 +641,21 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/imgtools", OWNER), // reads a picture of this computer and writes the result into a folder the owner chose (a56)
     ("/api/audiogen", OWNER),
     ("/api/recipes", OWNER),
+    ("/api/agent", OWNER), // reads and writes files of this computer and calls tools (a64): the owner of this computer only
     ("/api/compare", OWNER),
     ("/api/jobs/batch", OWNER), // many prompts through the loaded model into a file of the chosen folder (a56): the owner of this computer only
     ("/api/memory", OWNER), // the cache of the loaded model and the expert counter (a POST switches the counter): the owner of this computer only
+    ("/api/remember", OWNER), // what the owner saved about themselves (a64): never read or used from the network
     ("/api/sheets", OWNER),
     ("/api/interp", OWNER), // runs a program on this computer over the table of an opened sheet (a55)
+    ("/api/mcp", OWNER), // starts programs of other people and holds their tokens (a64): the owner of this computer only
     ("/api/grpo", OWNER), // trains a small model from rule-based rewards on this computer (a56)
     ("/api/machines", OWNER),
     ("/api/autostart", OWNER),
     ("/api/ui-lang", OWNER),
     ("/api/instance", OWNER),
+    ("/api/instance/enter", OWNER), // the one-time code of the browser of this computer (a63): never from the network, which has the PIN
+    ("/api/instance/code", OWNER),
     ("/api/runlog", OWNER),
     ("/api/delete", OWNER),
     ("/api/pull", OWNER),
@@ -763,6 +789,7 @@ async fn pair_request(st: &Shared, peer: IpAddr, req: Request) -> Response {
         Pair::Off => plain(StatusCode::FORBIDDEN, "network access is off"),
         Pair::Locked => plain(StatusCode::TOO_MANY_REQUESTS, "too many wrong PINs: wait 30 seconds"),
         Pair::Wrong => plain(StatusCode::UNAUTHORIZED, "wrong PIN"),
+        Pair::Full => plain(StatusCode::SERVICE_UNAVAILABLE, "too many devices are connected: disconnect one in the network window"),
         Pair::Ok(token) => {
             // The answer carries the paired token and the port only. The `/v1` API key is NOT handed out: no page or CLI of the
             // network uses it (the web page and the CLI work with the token; editors get the key from the owner), and one shared key
@@ -1015,7 +1042,7 @@ mod tests {
     #[test]
     fn classify_paths() {
         assert_eq!(classify("/", &Method::GET), Kind::Page);
-        assert_eq!(classify("/i18n.js", &Method::GET), Kind::Page);
+        assert_eq!(classify("/lang/en.js", &Method::GET), Kind::Page);
         assert_eq!(classify("/api/lan/pair", &Method::POST), Kind::Pair);
         assert_eq!(classify("/api/lan/pair", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/lan/disable", &Method::POST), Kind::Manage);
@@ -1042,7 +1069,9 @@ mod tests {
         assert_eq!(classify("/api/autostartx", &Method::GET), Kind::Manage);
         // the tray language record and the "show your page" call of a second start: owner only too (A24-TRAY)
         assert_eq!(classify("/api/ui-lang", &Method::POST), Kind::Manage);
-        assert_eq!(classify("/api/instance/open", &Method::POST), Kind::Manage);
+        for p in ["/api/instance/open", "/api/instance/enter", "/api/instance/code"] {
+            assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
+        }
         assert_eq!(classify("/api/ui-langx", &Method::POST), Kind::Manage);
         // recipes read and write files of this computer: never from the network (A18-RECIPES)
         assert_eq!(classify("/api/chats/import", &Method::POST), Kind::Manage);
@@ -1241,7 +1270,7 @@ mod tests {
         let mut missing = Vec::new();
         for (file, lit) in &lits {
             // the page, its scripts and images are not API routes (`classify` serves them to the network on purpose)
-            if lit == "/" || lit.ends_with(".js") || lit.ends_with(".ico") || lit.starts_with("/images/") {
+            if lit == "/" || lit.ends_with(".js") || lit.ends_with(".ico") || lit.starts_with("/images/") || lit == "/lang/{file}" {
                 continue;
             }
             let spellings = [format!("/api{lit}"), format!("/v1{lit}"), lit.clone()];
@@ -1301,6 +1330,7 @@ mod tests {
                 Pair::Off => "off",
                 Pair::Locked => "locked",
                 Pair::Wrong => "wrong",
+                Pair::Full => "full",
             }
         }
     }
@@ -1321,21 +1351,30 @@ mod tests {
     }
 
     #[test]
-    fn off_refuses_and_sessions_are_capped() {
+    fn a63_off_refuses_and_a_full_house_refuses_newcomers() {
         let t0 = Instant::now();
         let mut l = on();
         l.on = false;
         assert_eq!(l.pair("123456", t0, "", ""), Pair::Off);
         l.on = true;
-        let first = match l.pair("123456", t0, "", "") {
+        let first = match l.pair("123456", t0, "", "10.0.0.200") {
             Pair::Ok(t) => t,
             _ => panic!(),
         };
-        for _ in 0..MAX_SESSIONS + 5 {
-            l.pair("123456", t0, "", "");
+        for i in 1..MAX_SESSIONS {
+            assert_eq!(l.pair("123456", t0, "", &format!("10.0.0.{i}")).clone_kind(), "ok");
         }
+        assert_eq!(l.pair("123456", t0, "", "10.0.0.201"), Pair::Full, "a newcomer is refused");
+        assert_eq!(l.pair("123456", t0, "", ""), Pair::Full);
         assert_eq!(l.sessions.len(), MAX_SESSIONS);
-        assert!(!l.session_ok(&first), "the oldest session is dropped");
+        assert!(l.session_ok_at(&first, t0), "the oldest device keeps its place");
+        // a device that pairs again takes over its own place
+        assert_eq!(l.pair("123456", t0, "", "10.0.0.7").clone_kind(), "ok");
+        assert_eq!(l.sessions.len(), MAX_SESSIONS);
+        assert!(l.session_ok_at(&first, t0));
+        // devices silent for a day make room
+        assert_eq!(l.pair("123456", t0 + SESSION_IDLE + Duration::from_secs(1), "", "10.0.0.201").clone_kind(), "ok");
+        assert_eq!(l.sessions.len(), 1);
     }
 
     #[test]

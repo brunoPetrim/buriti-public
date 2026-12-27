@@ -16,7 +16,7 @@
 //!   x = eh_proj . concat( enorm(embed(next)), hnorm(h) )     (embedding first, hidden second)
 //!   x = block(x)   at position `pos - 1`, with ITS OWN small MLA cache of the head's earlier positions
 //!   logits = head( shared_head_norm(x) )
-//! A second draft token chains: `(draft_1, x)` at the next position (the block output BEFORE the head's norm is the "previous hidden state" of the next depth).
+//! A second draft token chains: `(draft_1, shared_head_norm(x))` at the next position (llama.cpp b13683 `models/deepseek2.cpp`; before A68 the row before the norm was used).
 //!
 //! WHY THE OUTPUT IS IDENTICAL: the drafts are only proposals for the speculative loop of `run()` (`spec.rs`): the trunk verifies them with ONE batched pass
 //! (`Model::ds2_spec_rows`, rows bit-identical to the token-by-token path) and the sampler still draws one token per row. A bad head costs speed, never text.
@@ -51,19 +51,37 @@ thread_local! {
     static ORACLE_CALL: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Is the head used? `BURITI_MTP=0` (or `off`, `false`) turns it off (read once per process, environment only, never the web); with it off the file's head is not even loaded.
+/// Is the head used? OFF by default since 2026-12-27: on the one real file measured (Qwen3.5 0.8B, two cores) the text was identical but 9 of 10 cases came out 3 to 14% slower.
+/// `BURITI_MTP=1` (or `on`, `true`) turns it on; `BURITI_NO_MTP=1` always wins (read once per process, environment only, never the web); with it off the file's head is not even loaded.
 pub(crate) fn enabled() -> bool {
     #[cfg(test)]
     if let Some(v) = FORCE.with(|c| c.get()) {
         return v;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| !matches!(std::env::var("BURITI_MTP").ok().as_deref().map(str::trim), Some("0") | Some("off") | Some("false")))
+    *ON.get_or_init(|| {
+        let (on, never) = (std::env::var("BURITI_MTP").ok(), std::env::var("BURITI_NO_MTP").ok());
+        // the tests of the head itself need it loaded; the default of the program is checked by `the_head_is_off_unless_asked_for`
+        (cfg!(test) && on.is_none() && never.is_none()) || wanted(on.as_deref(), never.as_deref())
+    })
+}
+
+/// The rule behind `enabled`, without the environment.
+fn wanted(on: Option<&str>, never: Option<&str>) -> bool {
+    matches!(on.map(str::trim), Some("1") | Some("on") | Some("true")) && never.map(str::trim) != Some("1")
+}
+
+#[cfg(test)]
+#[test]
+fn the_head_is_off_unless_asked_for() {
+    assert!(!wanted(None, None) && !wanted(Some("0"), None) && !wanted(Some(""), None));
+    assert!(wanted(Some("1"), None) && wanted(Some(" on "), Some("0")));
+    assert!(!wanted(Some("1"), Some("1")), "BURITI_NO_MTP wins");
 }
 
 /// DIAGNOSTIC (environment only, read once per process): `BURITI_MTP_HIDDEN_FIRST=1` concatenates `(hnorm(h), enorm(embed))` instead of `(enorm(embed), hnorm(h))`. The DeepSeek-V3 paper
-/// writes the hidden state first, vLLM and SGLang concatenate the embedding first (the order the released weights were trained with, as far as remembered): to be settled with a
-/// real file by the acceptance rate of both orders (a wrong order costs speed, never text).
+/// writes the hidden state first, vLLM, SGLang and llama.cpp b13683 (read in A68) concatenate the embedding first; the acceptance rate on a real file was never measured
+/// (a wrong order costs speed, never text).
 fn hidden_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("BURITI_MTP_HIDDEN_FIRST").ok().as_deref().map(str::trim) == Some("1"))
@@ -108,7 +126,7 @@ pub(crate) struct MtpInfo {
     pub layers: usize,
     /// every one of them has `nextn.eh_proj`, `nextn.enorm` and `nextn.hnorm`
     pub complete: bool,
-    /// the own engine can use it as a draft source (`deepseek2` family and complete)
+    /// the own engine can use it as a draft source (`deepseek2` and the Qwen3.5 family, and complete)
     pub usable: bool,
 }
 
@@ -130,7 +148,7 @@ pub(crate) fn heads_in_gguf(g: &Gguf) -> Result<MtpInfo, String> {
     }
     let first = block_count - layers;
     let complete = (first..block_count).all(|l| ["eh_proj", "enorm", "hnorm"].iter().all(|n| g.tensors.contains_key(&format!("blk.{l}.nextn.{n}.weight"))));
-    let usable = complete && arch == "deepseek2";
+    let usable = complete && matches!(arch.as_str(), "deepseek2" | "qwen35" | "qwen35moe" | "qwen3next");
     Ok(MtpInfo { arch, block_count, layers, complete, usable })
 }
 
@@ -166,7 +184,7 @@ pub(crate) struct Head {
     state: Mutex<Cache>,
 }
 
-/// Reads the first nextn block of the file (`blk.<n_layer>`); `Ok(None)` when the file has none (or `BURITI_MTP` is off). Every shape is checked: a malformed
+/// Reads the first nextn block of the file (`blk.<n_layer>`); `Ok(None)` when the file has none (or the head is off, the default). Every shape is checked: a malformed
 /// file is an error, never a panic. `load_layer(i, dense)` is the loader's own block reader.
 pub(super) fn load_head(g: &Gguf, arch: &str, n_layer: usize, n_embd: usize, n_vocab: usize, moe_ok: bool, load_layer: &dyn Fn(usize, bool) -> Result<DsLayer, String>) -> Result<Option<Head>, String> {
     let n_next = g.u64(&format!("{arch}.nextn_predict_layers")).unwrap_or(0) as usize;
@@ -374,7 +392,7 @@ impl Model {
     }
 
     /// One head step: the token `tok` (the one AFTER the position the hidden state `h` belongs to) at position `pos`; appends the head's cache row and returns
-    /// `(logits, block output before the head's norm)`.
+    /// `(logits, hidden row after the head's norm)`.
     #[allow(clippy::too_many_arguments)]
     fn mtp_step(&self, d: &Ds2, hd: &Head, c: &mut Cache, sess: &Session, tok: u32, h: &[f32], pos: usize) -> (Vec<f32>, Vec<f32>) {
         let cfg = &self.cfg;
@@ -464,14 +482,14 @@ impl Model {
         }
 
         // the shared head
-        let block_out = x.clone();
         let shn = hd.sh_norm.as_ref().unwrap_or(&self.out_norm);
         let mut xo = vec![0.0f32; ne];
         rmsnorm(&mut xo, &x, shn, eps);
         let head_t = if plant(8) { &self.output } else { hd.head.as_ref().unwrap_or(&self.output) };
         let mut logits = vec![0.0f32; cfg.n_vocab];
         self.matvec(head_t, &xo, &mut logits, &mut ActCache::default());
-        (logits, block_out)
+        // the next chained step reads the row AFTER the norm (llama.cpp b13683, `h_nextn`); A68 changed it from the row before
+        (logits, xo)
     }
 }
 

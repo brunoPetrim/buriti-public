@@ -171,7 +171,7 @@ fn scalar_type(v: &Value) -> Result<u32, String> {
         Value::F(_) => 6,
         Value::B(_) => 7,
         Value::S(_) => 8,
-        Value::A(_) => return Err(coded("err_convert_meta", &["nested array"], "metadata not representable in GGUF: nested array")),
+        Value::A(_) | Value::N(_) => return Err(coded("err_convert_meta", &["nested array"], "metadata not representable in GGUF: nested array")),
     })
 }
 
@@ -192,6 +192,9 @@ fn put_scalar(out: &mut Vec<u8>, v: &Value, ty: u32) -> Result<(), String> {
 
 /// One metadata entry (key, type, value) as stored in a GGUF header.
 pub(super) fn kv_bytes(key: &str, v: &Value) -> Result<Vec<u8>, String> {
+    if let Value::N(n) = v {
+        return kv_bytes(key, &Value::A(n.iter().collect()));
+    }
     let mut e = Vec::new();
     put_str(&mut e, key);
     match v {

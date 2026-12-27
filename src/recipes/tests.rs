@@ -105,7 +105,7 @@ fn input() -> Step {
     Step::Input { source: InputKind::Any, label: String::new() }
 }
 fn ask(prompt: &str, map: bool) -> Step {
-    Step::Ask { prompt: prompt.to_string(), map, temperature: 0.2 }
+    Step::Ask { prompt: prompt.to_string(), map, temperature: 0.2, model: models::loaded() }
 }
 fn save(name: &str) -> Step {
     Step::Save { name: name.to_string() }
@@ -114,7 +114,7 @@ fn rec(steps: Vec<Step>) -> Recipe {
     Recipe { version: VERSION, id: "t".into(), title: "T".into(), description: String::new(), steps }
 }
 fn env(text: &str, dir: Option<PathBuf>) -> Env {
-    Env { input: RunInput::Text(text.to_string()), out_dir: dir, overwrite: false, deny: vec![], index: None, stamp: false, read_file: Arc::new(|_p: &std::path::Path| Err("no files in this test".to_string())) }
+    Env { input: RunInput::Text(text.to_string()), out_dir: dir, overwrite: false, deny: vec![], index: None, stamp: false, more: Extra::default(), read_file: Arc::new(|_p: &std::path::Path| Err("no files in this test".to_string())) }
 }
 fn budget(piece_chars: usize) -> Budget {
     Budget { piece_chars, max_tokens: 100, call_timeout: Duration::from_secs(30) }
@@ -324,7 +324,7 @@ async fn the_input_step_and_the_previous_text_feed_the_prompts() {
 
 #[tokio::test]
 async fn translate_names_the_language_and_splits_long_text() {
-    let r = rec(vec![input(), Step::Translate { language: "Portuguese (Brazil)".into() }]);
+    let r = rec(vec![input(), Step::Translate { language: "Portuguese (Brazil)".into(), model: models::loaded() }]);
     let (mut run, _) = runner(r, 250, env(&paras(3), None));
     let gen = Fake::default();
     run.run(&gen, 0).await;
@@ -573,14 +573,14 @@ fn the_ready_made_recipes_are_valid_data() {
         ids,
         vec![
             "summarize-document", "translate-document", "extract-dates-names", "answer-questions", "plain-language", "proofread", "meeting-notes", "summarize-translate", "study-questions",
-            "explain-hard-document", "notes-to-email"
+            "explain-hard-document", "notes-to-email", "describe-picture-aloud", "summarize-recording", "picture-from-description"
         ]
     );
     for r in all {
         validate(r).unwrap_or_else(|e| panic!("{}: {e}", r.id));
-        // data, not code: only the four kinds of step exist, and the first one takes the input
+        // data, not code: only known kinds of step exist, and the first one takes the input
         assert!(matches!(r.steps[0], Step::Input { .. }));
-        assert!(r.steps.iter().all(|s| matches!(s.kind_name(), "input" | "ask" | "translate" | "save")));
+        assert!(r.steps.iter().all(|s| matches!(s.kind_name(), "input" | "ask" | "translate" | "save" | "describe" | "speak" | "transcribe" | "join" | "image")));
         // round trip through JSON is the same recipe
         let back: Recipe = serde_json::from_str(&serde_json::to_string(r).unwrap()).unwrap();
         assert_eq!(&back, r);
@@ -617,9 +617,9 @@ fn validation_refuses_what_would_not_run() {
     cases.push(("map without previous", rec(vec![input(), ask("{input}", true)])));
     cases.push(("empty prompt", rec(vec![input(), ask("   ", false)])));
     cases.push(("long prompt", rec(vec![input(), ask(&format!("{{previous}}{}", "p".repeat(MAX_PROMPT_CHARS)), false)])));
-    cases.push(("temperature", rec(vec![input(), Step::Ask { prompt: "{previous}".into(), map: false, temperature: 3.0 }])));
-    cases.push(("nan", rec(vec![input(), Step::Ask { prompt: "{previous}".into(), map: false, temperature: f32::NAN }])));
-    cases.push(("language", rec(vec![input(), Step::Translate { language: "x{previous}".into() }])));
+    cases.push(("temperature", rec(vec![input(), Step::Ask { prompt: "{previous}".into(), map: false, temperature: 3.0, model: models::loaded() }])));
+    cases.push(("nan", rec(vec![input(), Step::Ask { prompt: "{previous}".into(), map: false, temperature: f32::NAN, model: models::loaded() }])));
+    cases.push(("language", rec(vec![input(), Step::Translate { language: "x{previous}".into(), model: models::loaded() }])));
     cases.push(("file name", rec(vec![input(), ask("{previous}", false), save("../a.txt")])));
     for (what, r) in cases {
         assert!(validate(&r).is_err(), "{what} must be refused");

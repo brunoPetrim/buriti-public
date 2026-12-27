@@ -31,6 +31,18 @@ pub(crate) fn plant_a54(_n: u32) -> bool {
     false
 }
 
+/// Test-only planted defects of round a63 (`BURITI_PLANT_A63_SEC=<n>`). Always false outside tests. The list of the numbers is in
+/// `tools/plants.js` (family `A63_SEC`) and in the module of each fix; every test that catches one has `a63` in its name.
+#[cfg(test)]
+pub(crate) fn plant_a63(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A63_SEC").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant_a63(_n: u32) -> bool {
+    false
+}
+
 // ------------------------------------------------------------------------------------------------ memory cap of the reader children
 
 /// Default cap of a reader child (PDF, DOCX, spreadsheet, image decoder, document search): 2 GiB of resident memory.
@@ -128,6 +140,60 @@ pub fn scrub_secrets_tokio(cmd: &mut tokio::process::Command) {
     }
 }
 
+/// The same for a child started from a plain thread: the trainers, the importance matrix, the GPU checks (SUP-12). They run our own program,
+/// which needs no credential of the user.
+pub fn scrub_secrets_std(cmd: &mut std::process::Command) {
+    if plant_a63(13) {
+        return; // planted: the child inherits everything
+    }
+    for (k, _) in std::env::vars_os() {
+        if k.to_str().map(is_secret_name).unwrap_or(false) {
+            cmd.env_remove(k);
+        }
+    }
+}
+
+/// Windows: libraries are never searched in the current folder. A Buriti started from a folder of downloads would otherwise load a file
+/// placed there with the name of a graphics library that this computer does not have. The children inherit the setting; each engine still
+/// finds its own libraries, which sit beside its program. Returns whether the system accepted it (always `true` elsewhere).
+pub fn no_library_from_the_current_folder() -> bool {
+    if plant_a63(14) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn SetDllDirectoryW(path: *const u16) -> i32;
+        }
+        let empty = [0u16];
+        // SAFETY: a NUL-terminated empty string, which is the documented way to take the current folder out of the search.
+        unsafe { SetDllDirectoryW(empty.as_ptr()) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ names of files
+
+/// Is this one plain file name on every system (PARSE-06)? No drive or stream marker (`:`), no character that Windows refuses, no control
+/// character, no space at an end, nothing hidden, and not the name of a Windows device (`NUL.gguf` is the null device there).
+pub fn plain_file_name(name: &str) -> bool {
+    if plant_a63(12) {
+        return true; // planted: only the folder marks are looked at, as before
+    }
+    if name.is_empty() || name.starts_with(['.', ' ']) || name.ends_with(['.', ' ']) {
+        return false;
+    }
+    if name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+        return false;
+    }
+    let first = name.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
+    let numbered = first.strip_prefix("com").or_else(|| first.strip_prefix("lpt")).is_some_and(|d| d.len() == 1 && matches!(d.as_bytes()[0], b'1'..=b'9'));
+    !(numbered || matches!(first.as_str(), "con" | "prn" | "aux" | "nul"))
+}
+
 // ------------------------------------------------------------------------------------------------ helper programs by absolute path
 
 /// Where a Windows helper program lives: `<root>\System32\<name>`, `<root>\<name>`, and for the NVIDIA tool its own folder.
@@ -154,9 +220,12 @@ pub fn system_exe(name: &str) -> PathBuf {
     c.iter().find(|p| p.is_file()).cloned().unwrap_or_else(|| c[0].clone())
 }
 
-/// Other systems: the name, looked up in `PATH` as before.
+/// Other systems: `open` of macOS has a fixed place; the rest is looked up in `PATH` (its folder differs between distributions).
 #[cfg(not(windows))]
 pub fn system_exe(name: &str) -> PathBuf {
+    if cfg!(target_os = "macos") && name == "open" {
+        return PathBuf::from("/usr/bin/open");
+    }
     PathBuf::from(name)
 }
 
@@ -275,6 +344,41 @@ mod tests {
         assert!(!envs.iter().any(|(k, _)| k == "A54_FAKE_PASSWORD_X"), "a foreign secret must be dropped");
         std::env::remove_var("BURITI_A54_FAKE_TOKEN_X");
         std::env::remove_var("A54_FAKE_PASSWORD_X");
+    }
+
+    #[test]
+    fn a63_no_child_gets_a_credential_of_the_environment() {
+        std::env::set_var("A63_FAKE_SECRET_X", "must-not-leak");
+        let mut cmd = std::process::Command::new("x");
+        scrub_secrets_std(&mut cmd);
+        let removed = cmd.get_envs().any(|(k, v)| k == "A63_FAKE_SECRET_X" && v.is_none());
+        std::env::remove_var("A63_FAKE_SECRET_X");
+        assert!(removed, "a credential must be taken out of the child's environment");
+        // and every place that starts a program uses one of the helpers
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for f in [
+            "gpu/bench.rs", "gpu/mod.rs", "grpo/child.rs", "imatrix/child.rs", "lora_child.rs", "search/llama_embed.rs", "gpu/fast.rs", "helpme/steps/child.rs", "helpme/steps/variants.rs", "whisper/mod.rs",
+            "engine/llama_server.rs", "pdf.rs",
+        ] {
+            let text = std::fs::read_to_string(src.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+            let starts = text.matches("Command::new(exe)").count() + text.matches("Command::new(&t.exe)").count() + text.matches("Command::new(bin)").count() + text.matches("Command::new(&bin)").count();
+            let cleaned = text.matches("hardening::scrub_secrets_").count() + text.matches("hardening::minimal_env_std").count();
+            assert!(starts > 0 && cleaned >= starts, "{f}: {starts} programs started, {cleaned} environments cleaned");
+        }
+        // the servers that the battery starts hold a model in memory: they must end together with a program that was killed
+        for f in ["helpme/steps/child.rs", "helpme/steps/variants.rs"] {
+            let text = std::fs::read_to_string(src.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+            for call in ["child_guard::PARENT_ENV", "child_guard::before_spawn(", "child_guard::after_spawn("] {
+                assert!(text.contains(call), "{f}: {call} is missing");
+            }
+        }
+    }
+
+    #[test]
+    fn a63_the_current_folder_is_not_searched_for_libraries() {
+        assert!(no_library_from_the_current_folder());
+        #[cfg(target_os = "macos")]
+        assert_eq!(system_exe("open"), PathBuf::from("/usr/bin/open"));
     }
 
     #[test]

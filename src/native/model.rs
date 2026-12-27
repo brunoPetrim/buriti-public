@@ -12,6 +12,12 @@ mod prefix_kv; // on-disk prefix cache access (D272)
 // Pipeline stages (a22, item 76): run only the layers [lo, hi) of a dense model; own file, same child-module pattern.
 #[path = "stage.rs"]
 pub(crate) mod stage;
+// A model divided between GPU and CPU (a68): the CPU half, [G, n) of a whole model; own file, same child-module pattern.
+#[path = "gpu_split.rs"]
+pub(crate) mod gpu_split;
+#[cfg(test)]
+#[path = "gpu_split_tests.rs"]
+mod gpu_split_tests;
 #[cfg(test)]
 #[path = "stage_tests.rs"]
 pub(crate) mod stage_tests;
@@ -39,6 +45,10 @@ mod mistral3_tests;
 // Encoder-only models (XLM-RoBERTa bge-m3 and its reranker, EmbeddingGemma): bidirectional attention, own file tree.
 #[path = "encoder/mod.rs"]
 pub(crate) mod encoder;
+
+// Dedicated translation models (T5 encoder-decoder, MADLAD-400; ROADMAP 94): own file tree.
+#[path = "seq2seq/mod.rs"]
+pub(crate) mod seq2seq;
 
 // gpt-oss (D171): forward pass, loader pieces and tests in their own file, same pattern as StarCoder2 and Qwen3.5.
 #[path = "gptoss/oss.rs"]
@@ -73,6 +83,10 @@ pub(crate) mod lag;
 // NVIDIA Nemotron-H (`nemotron_h`, `nemotron_h_moe`, experimental): Mamba-2 + attention + MoE hybrid; loader, forward and session state in their own file.
 #[path = "nemotron_h/nh.rs"]
 pub(crate) mod nh;
+
+// Mistral 5 Nano (`nemochonk`, experimental, a66): gated delta products + attention with an indexer + latent MoE over three residual streams.
+#[path = "nemochonk/nc.rs"]
+pub(crate) mod nc;
 
 // Gemma 4 text (`gemma4`: E2B, E4B, 12B; D243 draft): per-layer geometry, K==V, KV sharing, per-layer embeddings; own file, same pattern.
 #[path = "gemma4.rs"]
@@ -119,6 +133,9 @@ pub(crate) mod lora_tests;
 #[cfg(test)]
 #[path = "spec_tests.rs"]
 mod spec_tests;
+#[cfg(test)]
+#[path = "think_limit_tests.rs"]
+mod think_limit_tests; // A64: the limit of the thinking
 // Continuous batching, model side (`forward_multi`: one decode token for each of several sessions in one pass); see `batch.rs`.
 #[path = "multi.rs"]
 pub(crate) mod multi;
@@ -168,6 +185,9 @@ pub(crate) mod mmblock;
 #[cfg(test)]
 #[path = "mmblock_tests.rs"]
 mod mmblock_tests;
+/// Prompt reading through Apple's Accelerate library, off by default (`BURITI_ACCELERATE=1`, macOS only, a65).
+#[path = "blas.rs"]
+pub(crate) mod blas;
 
 use super::{
     gguf::{Dtype, Gguf, Value},
@@ -250,6 +270,11 @@ struct Expert {
 /// O reempacotamento copia os pesos para a memória própria do processo; um arquivo que ocupa mais da metade da RAM fica
 /// no mmap (o sistema descarta e relê as páginas conforme precisa), mais lento mas sem estourar a memória (D90).
 fn too_big_to_copy(file_bytes: usize) -> bool {
+    // measurements only (test builds): run a small file the way a file larger than half of the RAM runs
+    #[cfg(test)]
+    if std::env::var_os("BURITI_TEST_AS_TOO_BIG").is_some() {
+        return true;
+    }
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     let total = sys.total_memory();
@@ -585,6 +610,8 @@ pub struct Model {
     ds41: Option<super::dsv41::Dsv41>,
     /// Nemotron-H (experimental): weights and layer kinds; `Some` switches `forward*` to `nemotron_h/nh.rs` (then `layers` is empty)
     nh: Option<nh::Nh>,
+    /// Mistral 5 Nano (experimental): `Some` switches `forward*` to `nemochonk/nc.rs` (then `layers` is empty)
+    nc: Option<nc::Nc>,
     /// `kv_type = "q8_0"` was asked for (set once after loading, read by `new_session`): see `kvq8.rs` and `set_kv_type`
     kv_q8: std::sync::atomic::AtomicBool,
 }
@@ -695,6 +722,8 @@ pub struct Session {
     pub(crate) tap: Option<super::hidden_tap::HiddenTap>,
     /// (A40, Clef) when `Some`, the Qwen3.5 batch loop appends the final normed hidden row of EVERY position it computes (`Model::q35_hidden_all`, the decision head reads them); `None` for everything else
     pub(crate) all_hidden: Option<Vec<f32>>,
+    /// (A68) the multi-token-prediction block of a Qwen3.5 file: its own cache and the hidden rows it still has to read (`qwen35_mtp.rs`); `None` until a request drafts with it
+    pub(crate) mtp: Option<Box<qwen35::mtp::State>>,
     x: Vec<f32>,
     xn: Vec<f32>,
     tmp: Vec<f32>,
@@ -777,6 +806,12 @@ impl Model {
     /// touched), the embedding is loaded only by the first stage and the output head and its norm only by the last.
     /// `None` = the whole model, exactly as before.
     pub(crate) fn from_gguf_stage(g: Gguf, repack: bool, range: Option<(usize, usize)>) -> Result<Model, String> {
+        Self::from_gguf_parts(g, repack, range, 0)
+    }
+
+    /// `from_gguf_stage` that repacks only the layers from `repack_from` on (0 = all): the layers before it compute on the GPU
+    /// (`gpu_split.rs`), so a second copy of their weights would only take memory. Every layer stays loaded and usable.
+    fn from_gguf_parts(g: Gguf, repack: bool, range: Option<(usize, usize)>, repack_from: usize) -> Result<Model, String> {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
@@ -824,6 +859,9 @@ impl Model {
         }
         if arch == "nemotron_h" || arch == "nemotron_h_moe" {
             return nh::load(g, repack, &arch);
+        }
+        if arch == "nemochonk" {
+            return nc::load(g, repack);
         }
         if arch == "qwen4exp" {
             return q4x::load(g, repack);
@@ -1189,12 +1227,15 @@ impl Model {
         let mut freed = 0usize;
         // The IQ formats are repacked only when the free RAM holds the model, the growth of the copy and a margin (`repack_iq::rule_allows`); the
         // log says how much memory that costs, the fit plan counts it too (`fit::iq_extra_mb`). `BURITI_NO_REPACK_IQ=1` keeps them plain.
-        let iq_ok = repack && iq_repack_decision(&layers, &g);
+        let iq_ok = repack && iq_repack_decision(&layers[repack_from.min(layers.len())..], &g);
         // layer streaming (P12, off by default): the streamed layers are read from the mapping with the plain kernels, so they are not repacked
         let ls_flags = layer_stream::prepare(&layers, &g, repack);
         if repack {
             let t0 = std::time::Instant::now();
             for (li, l) in layers.iter_mut().enumerate() {
+                if li < repack_from {
+                    continue; // computed on the GPU
+                }
                 if ls_flags.as_ref().is_some_and(|f| f.get(li).copied().unwrap_or(false)) {
                     continue;
                 }
@@ -1313,6 +1354,7 @@ impl Model {
             ink: None,
             ds41: None,
             nh: None,
+            nc: None,
             kv_q8: std::sync::atomic::AtomicBool::new(false),
         })
     }
@@ -1421,13 +1463,13 @@ impl Model {
         if self.ds41.is_some() || !stage::kv_owned(&self.layers, i) {
             return false;
         }
-        self.q35.as_ref().is_none_or(|q| q.has_kv(i)) && self.q4x.as_ref().is_none_or(|q| q.has_kv(i)) && self.glm.as_ref().is_none_or(|d| d.has_kv(i)) && self.bl3.as_ref().is_none_or(|b| b.has_kv(i)) && self.nh.as_ref().is_none_or(|n| n.has_kv(i))
+        self.q35.as_ref().is_none_or(|q| q.has_kv(i)) && self.q4x.as_ref().is_none_or(|q| q.has_kv(i)) && self.glm.as_ref().is_none_or(|d| d.has_kv(i)) && self.bl3.as_ref().is_none_or(|b| b.has_kv(i)) && self.nh.as_ref().is_none_or(|n| n.has_kv(i)) && self.nc.as_ref().is_none_or(|n| n.has_kv(i))
     }
 
     /// Can this model keep its KV cache as 8-bit blocks? Needs `head_dim` a multiple of 32 and the plain attention of
     /// `forward*` here or in StarCoder2 (Qwen3.5 and gpt-oss keep the f16 cache).
     pub fn supports_kv_q8(&self) -> bool {
-        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.ink.is_some() || self.g4.is_some() || self.ds41.is_some() || self.nh.is_some())
+        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.ink.is_some() || self.g4.is_some() || self.ds41.is_some() || self.nh.is_some() || self.nc.is_some())
     }
 
     /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, anything else = f16 (default).
@@ -1458,7 +1500,7 @@ impl Model {
             cache_owner: 0,
             lora_key: self.lora_key(),
             spans: Vec::new(),
-            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))).or_else(|| self.ink.as_ref().map(|k| inkling2::new_rec(k, ctx))).or_else(|| self.nh.as_ref().map(|n| nh::new_rec(n, ctx))),
+            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))).or_else(|| self.ink.as_ref().map(|k| inkling2::new_rec(k, ctx))).or_else(|| self.nh.as_ref().map(|n| nh::new_rec(n, ctx))).or_else(|| self.nc.as_ref().map(|n| nc::new_rec(n, ctx))),
             ix: (0..c.n_layer).map(|i| vec![0u16; self.q4x.as_ref().map_or(0, |q| q.ix_len(i, ctx))]).collect(),
             g4_base: 0,
             g4_window: self.g4.as_ref().map_or_else(|| self.q35.as_ref().map_or(0, |q| q.ring_window(ctx)), |g| g.ring_window(ctx)),
@@ -1470,8 +1512,9 @@ impl Model {
             stage_io: None,
             tap: None,
             all_hidden: None,
+            mtp: None,
             ds41: self.ds41.as_ref().map(|d| Box::new(d.session())),
-            gidx: (0..c.n_layer).map(|i| vec![0f32; self.glm.as_ref().map_or(0, |d| match &d.next { Some(nx) => glm_next::gidx_len(nx, d, i, ctx), None if d.layers[i].idx.is_some() => ctx * d.idx_dim, None => 0 })]).collect(),
+            gidx: (0..c.n_layer).map(|i| vec![0f32; self.nc.as_ref().map_or(0, |n| n.gidx_len(i, ctx)) + self.glm.as_ref().map_or(0, |d| match &d.next { Some(nx) => glm_next::gidx_len(nx, d, i, ctx), None if d.layers[i].idx.is_some() => ctx * d.idx_dim, None => 0 })]).collect(),
             kq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
             vq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
             q8,
@@ -1616,6 +1659,9 @@ impl Model {
         if self.nh.is_some() {
             return Err("embeddings are not supported for Nemotron-H in the own engine".into());
         }
+        if self.nc.is_some() {
+            return Err("embeddings are not supported for Mistral 5 Nano in the own engine".into());
+        }
         if self.lag.is_some() {
             return Err("embeddings are not supported for Laguna in the own engine".into());
         }
@@ -1663,6 +1709,9 @@ impl Model {
         }
         if self.nh.is_some() {
             return Err("Nemotron-H");
+        }
+        if self.nc.is_some() {
+            return Err("Mistral 5 Nano");
         }
         if self.lag.is_some() {
             return Err("Laguna");
@@ -1725,6 +1774,10 @@ impl Model {
         if let Some(n) = &self.nh {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Nemotron-H");
             return self.forward_batch_nh(n, s, tokens, start, want_logits);
+        }
+        if let Some(n) = &self.nc {
+            assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Mistral 5 Nano");
+            return self.forward_batch_nc(n, s, tokens, start, want_logits);
         }
         if let Some(d) = &self.ds2 {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for DeepSeek-V2");
@@ -1830,7 +1883,7 @@ impl Model {
                 LAST_SKIPPED.with(|c| c.set(out_from));
             }
             // pipeline stage: a layer this stage does not own is an empty placeholder; nothing of it is read
-            if !stage::owns_layer(&self.layers, li) {
+            if !stage::owns_layer(&self.layers, li) || stage_io.as_ref().is_some_and(|st| st.skips(li)) {
                 continue;
             }
             self.ls_begin(li % n_phys); // layer streaming (P12): read the next layers ahead, give the finished ones back
@@ -1907,7 +1960,7 @@ impl Model {
             // (`vmath::attend_block`). Every other case keeps one task per (token, KV head) below.
             let block = match &kvv {
                 KvView::F16 { k, v } if super::vmath::block_supported(hd) => {
-                    let per = super::vmath::attn_block_tokens(att[out_from * q_dim..].len() / q_dim, n_kv, rayon::current_num_threads());
+                    let per = super::vmath::attn_block_tokens(att[out_from * q_dim..].len() / q_dim, n_kv, rayon::current_num_threads(), start + n);
                     (per > 1).then_some((per, *k, *v))
                 }
                 _ => None,
@@ -2227,6 +2280,9 @@ impl Model {
         if let Some(n) = &self.nh {
             return self.forward_nh(n, s, token, pos, want_logits);
         }
+        if let Some(n) = &self.nc {
+            return self.forward_batch_nc(n, s, &[token], pos, want_logits);
+        }
         if let Some(d) = &self.ds41 {
             return self.forward_ds41(d, s, token, pos, want_logits);
         }
@@ -2248,12 +2304,18 @@ impl Model {
         let ctx_cfg = s.ctx; // contexto configurado: escolhe os fatores do longrope
         let mut ac = ActCache::default();
 
-        dequant_row(self.embd.dtype, self.embd.row(mm, token as usize), &mut s.x);
-        if c.embed_scale != 1.0 {
-            s.x.iter_mut().for_each(|v| *v *= c.embed_scale); // Gemma: embedding · sqrt(n_embd)
-        }
-        if self.is_muse() {
-            unit_rms(&mut s.x, c.eps);
+        // model divided between GPU and CPU (`gpu_split.rs`): the hidden vector of the layers before `lo` instead of the embedding
+        let stage_io = s.stage_io.take();
+        if let Some(st) = stage_io.as_ref().filter(|st| !st.first) {
+            s.x.copy_from_slice(&st.input);
+        } else {
+            dequant_row(self.embd.dtype, self.embd.row(mm, token as usize), &mut s.x);
+            if c.embed_scale != 1.0 {
+                s.x.iter_mut().for_each(|v| *v *= c.embed_scale); // Gemma: embedding · sqrt(n_embd)
+            }
+            if self.is_muse() {
+                unit_rms(&mut s.x, c.eps);
+            }
         }
         // Qwen3-VL: 3D positions (after an image the position is behind the sequence index)
         let mrope = self.mrope.as_ref().map(|mr| {
@@ -2264,6 +2326,9 @@ impl Model {
 
         let (n_phys, loops, loop_norm) = self.loop_plan();
         for li in 0..n_phys * loops {
+            if stage_io.as_ref().is_some_and(|st| st.skips(li)) {
+                continue;
+            }
             let l = &self.layers[li % n_phys];
             super::vmath::set_attn_layer(li); // diagnosis only (BURITI_DIAG_NEON_LAYERS): which layer the attention calls belong to
             self.ls_begin(li % n_phys); // layer streaming (P12)
@@ -3511,6 +3576,13 @@ pub(crate) fn matmat_mm_tiled(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_
     debug_assert_eq!(out.len(), n * rows_out);
     debug_assert!(rows_out <= t.rows);
     let t0 = std::time::Instant::now();
+    if force.is_none() && blas::use_for(rows_out, cols, n) {
+        blas::matmat(t.dtype, &|r| t.row(mm, r), rows_out, cols, xs, n, out);
+        let di = t.dtype as usize;
+        MV_NS[di].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        MV_BYTES[di].fetch_add((rows_out * t.row_bytes) as u64, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
     let acts: Vec<Option<Act>> = (0..n).into_par_iter().map(|i| Act::new(t.dtype, &xs[i * cols..(i + 1) * cols])).collect();
     PH_NS[4].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     let quantized = acts.iter().all(Option::is_some);
@@ -3819,6 +3891,9 @@ impl Model {
         if self.nh.is_some() {
             return Err("Nemotron-H (Mamba-2 state) models run on the CPU only".into());
         }
+        if self.nc.is_some() {
+            return Err("Mistral 5 Nano (gated delta products) runs on the CPU only".into());
+        }
         if self.g4.is_some() {
             return Err("Gemma 4 models run on the CPU only".into());
         }
@@ -3829,6 +3904,11 @@ impl Model {
         // Gemma 3 27B (attention scale 1/sqrt(n_embd / n_head)): the dense GPU shaders always use 1/sqrt(head_dim)
         if self.cfg.gelu && self.cfg.att_scale > 0.0 && self.g4.is_none() {
             return Err("Gemma 3 models with their own attention scale (27B) run on the CPU only".into());
+        }
+        // dense Granite (attention and residual scales): the shaders apply them only through the MoE runtime (`gpu::moe`), which a dense model does not
+        // have, so the GPU would compute something else without saying so (found by reading in a68; `a68_gpu_view_refuses_dense_granite`)
+        if self.cfg.n_expert == 0 && (self.cfg.att_scale > 0.0 || self.cfg.residual_scale != 1.0) && !gpu_split::plant(11) {
+            return Err("Granite models without experts run on the CPU only".into());
         }
         // Gemma 2 (soft capping) não existe nos shaders: recusa em vez de calcular errado
         if self.cfg.att_softcap != 0.0 || self.cfg.final_softcap != 0.0 {
@@ -4005,11 +4085,20 @@ mod owned_backing_tests {
 // ---------------------------------------------------------------- speculative decoding support (D-draft: prompt lookup)
 
 impl Model {
-    /// Can the generation loop verify a draft of several tokens in ONE batched pass and roll the rest back by cutting `s.tokens`?
-    /// Only the plain transformer path (`forward_batch_core`): StarCoder2, Qwen3.5 (recurrent state that cannot be cut) and
-    /// gpt-oss have their own batch passes (or a state that cannot be restored) and stay on the token-by-token path.
+    /// Can the generation loop verify a draft of several tokens in ONE batched pass and take the rest back? By cutting `s.tokens` (the plain
+    /// transformer path, gpt-oss, DeepSeek-V2 with its own head) or by `spec_rewind` too (the Qwen3.5 family and Liquid LFM, A68). StarCoder2 stays out:
+    /// its batch pass gave other tokens than the token-by-token one on a real file in CI (D200) and nobody found out why.
     pub(crate) fn spec_supported(&self) -> bool {
-        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && (self.ds2.is_none() || self.ds_mtp_on()) && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.ink.is_none() && self.g4.is_none() && self.ds41.is_none() && self.nh.is_none()
+        if self.q35.is_some() {
+            return qwen35::mtp::state_spec_enabled();
+        }
+        self.oss.is_some() || self.cut_supported()
+    }
+
+    /// Can the state of a session go back to ANY earlier position by cutting `s.tokens`? What a draft MODEL needs (`draft.rs`: it follows the chat model
+    /// over many passes, `spec_rewind` only goes back over the last one).
+    pub(crate) fn cut_supported(&self) -> bool {
+        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && (self.ds2.is_none() || self.ds_mtp_on()) && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.ink.is_none() && self.g4.is_none() && self.ds41.is_none() && self.nh.is_none() && self.nc.is_none()
     }
 
     /// The logits that follow one row of the normalized hidden states `forward_hidden` returns (the `result_norm` row of a

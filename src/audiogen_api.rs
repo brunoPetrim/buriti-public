@@ -483,7 +483,7 @@ async fn begin(st: &Shared, p: &Parsed, store: Store) -> Result<(Arc<Job>, tokio
         return Err(err_busy());
     }
     // a picture, a video or a LoRA training uses the same machine
-    if crate::imagegen::api::is_busy(st.port) || crate::videogen::api::is_busy(st.port) || crate::lora_job::is_busy(st.port) {
+    if crate::imagegen::api::is_busy(st.port) || crate::videogen::api::is_busy(st.port) || crate::lora_job::is_busy(st.port) || crate::recipes::api::blocks_media(st.port) {
         return Err(err_busy());
     }
     if !plant(17) {

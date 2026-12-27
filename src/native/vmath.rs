@@ -22,6 +22,31 @@ pub(crate) fn set_attn_layer(_l: usize) {}
 #[path = "neon_attn_q8.rs"]
 mod neon_attn_q8;
 
+// x86-64: the inner loops of the attention with 512-bit registers (round a68); the choice is made in `x512.rs`.
+#[cfg(target_arch = "x86_64")]
+#[path = "vmath_avx512.rs"]
+mod attn512;
+
+/// The self-test of the 512-bit attention against the AVX2 one (asked once per process by `x512.rs`).
+#[cfg(target_arch = "x86_64")]
+pub(super) fn selftest512(v: super::x512::Wide) -> bool {
+    attn512::selftest(v)
+}
+
+/// The attention lines of the ignored test `bench_kernels_avx512`.
+#[cfg(all(test, target_arch = "x86_64"))]
+pub(super) fn bench512() {
+    attn512::tests::bench()
+}
+
+/// The 512-bit loops of this process, if any. A planted defect of the block kernel (tests) lives in the AVX2 copy.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn wide() -> Option<super::x512::Wide> {
+    let w = super::x512::level()?;
+    (a30_plant() == 0).then_some(w)
+}
+
 /// Maior `head_dim` suportado pela atenção agrupada (buffers na pilha).
 pub const MAX_HEAD_DIM: usize = 512;
 
@@ -293,6 +318,13 @@ pub fn attend_group_capped(
     assert!(kc.len() >= pos * kv_dim + (g + 1) * hd && vc.len() >= pos * kv_dim + (g + 1) * hd);
     #[cfg(target_arch = "x86_64")]
     {
+        if has_avx2() && hd != 0 && hd % 8 == 0 {
+            if let Some(w) = wide() {
+                // One token is a block of one token: the same bits as the function below (test `attn_block_equals_the_per_token_kernel_bit_for_bit`).
+                // SAFETY: `wide` answers only on a processor with AVX2 and AVX-512; the bounds were checked above.
+                return unsafe { attend_block_avx2(q, group * hd, &mut [&mut *out], &[(0, pos)], kc, vc, g, group, hd, kv_dim, scale, cap, pos + 1, scores, Some(w)) };
+            }
+        }
         if has_avx2() && hd % 8 == 0 {
             // SAFETY: só chamamos depois de confirmar AVX2, FMA e F16C; os limites foram conferidos acima.
             return unsafe { attend_group_avx2(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out) };
@@ -515,8 +547,13 @@ unsafe fn pv_pass<const J: usize, const W: usize>(vc: &[u16], base: usize, kv_di
 // Diagnostic switch (A/B in one binary): `BURITI_ATTN_BLOCK=<n>`, environment only, read once per process; query tokens per block,
 // 1 or 0 = the old one-call-per-token route, at most 32. Only the x86-64 AVX2 route blocks; ARM64 and the generic route are as before.
 
-/// Default number of query tokens per block.
-pub const ATTN_BLOCK: usize = 4;
+/// Default number of query tokens per block. Measured on an i7-7500U (D524), attention time of the prefill, block 1 against 16: Qwen3 0.6B 1024 tokens
+/// 7.0 and 5.3 s against 4.0 and 3.2 s, Llama 3.2 1B 2048 tokens 8.4 and 8.1 s against 6.4 s; at 256 tokens the two are equal. The value before
+/// D524 was 4, never measured on a real model, and it was slower than block 1 in short prompts.
+pub const ATTN_BLOCK: usize = 16;
+/// With few KV heads the block gets small (see below), and a small block only pays when the conversation no longer fits in the cache of the CPU.
+const SMALL_BLOCK: usize = 8;
+const SMALL_BLOCK_FROM: usize = 1024;
 /// Largest block the environment switch accepts.
 pub const ATTN_BLOCK_MAX: usize = 32;
 
@@ -556,8 +593,9 @@ pub fn block_supported(hd: usize) -> bool {
 }
 
 /// Query tokens per block for a layer with `rows` query tokens and `n_kv` KV heads on a pool of `threads` threads; below 2 = the
-/// one-token route. The default shrinks the block for short batches so that there are still about two tasks per thread.
-pub fn attn_block_tokens(rows: usize, n_kv: usize, threads: usize) -> usize {
+/// one-token route. The default shrinks the block for short batches so that there are still about two tasks per thread. `past` = positions of the cache
+/// that the last token sees.
+pub fn attn_block_tokens(rows: usize, n_kv: usize, threads: usize, past: usize) -> usize {
     #[cfg(test)]
     {
         if let Some(b) = ATTN_BLOCK_TEST.with(|c| c.get()) {
@@ -568,7 +606,12 @@ pub fn attn_block_tokens(rows: usize, n_kv: usize, threads: usize) -> usize {
     if let Some(b) = *ENV.get_or_init(|| std::env::var("BURITI_ATTN_BLOCK").ok().and_then(|v| v.trim().parse().ok())) {
         return b.clamp(1, ATTN_BLOCK_MAX);
     }
-    ATTN_BLOCK.min(rows * n_kv / (2 * threads.max(1))).max(1)
+    let b = ATTN_BLOCK.min(rows * n_kv / (2 * threads.max(1))).max(1);
+    if b < SMALL_BLOCK && past < SMALL_BLOCK_FROM {
+        1
+    } else {
+        b
+    }
 }
 
 /// `attend_group_capped` for several query tokens that share the KV head `g`. Token `i` has its `group·hd` query values at
@@ -598,7 +641,7 @@ pub fn attend_block(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], spans: &
     {
         if block_supported(hd) {
             // SAFETY: AVX2, FMA and F16C were confirmed, `hd` is a multiple of 8, the bounds were checked above.
-            return unsafe { attend_block_avx2(q, q_stride, out, spans, kc, vc, g, group, hd, kv_dim, scale, cap, stride, scores) };
+            return unsafe { attend_block_avx2(q, q_stride, out, spans, kc, vc, g, group, hd, kv_dim, scale, cap, stride, scores, wide()) };
         }
     }
     for (i, (o, &(lo, hi))) in out.iter_mut().zip(spans).enumerate() {
@@ -720,7 +763,7 @@ unsafe fn pv_tile<const J: usize, const W: usize>(v_rows: *const f32, n: usize, 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma,f16c")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], spans: &[(usize, usize)], kc: &[u16], vc: &[u16], g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, stride: usize, scores: &mut [f32]) {
+unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], spans: &[(usize, usize)], kc: &[u16], vc: &[u16], g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, stride: usize, scores: &mut [f32], wide: Option<super::x512::Wide>) {
     let planted = a30_plant();
     let lo_min = spans.iter().map(|s| s.0).min().unwrap_or(0);
     let hi_max = spans.iter().map(|s| s.1).max().unwrap_or(0);
@@ -731,7 +774,10 @@ unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], 
     let mut t0 = lo_min;
     while t0 <= hi_max {
         let t1 = (t0 + tile).min(hi_max + 1);
-        convert_tile(kc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr());
+        match wide {
+            Some(w) => attn512::convert_tile(w, kc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr()),
+            None => convert_tile(kc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr()),
+        }
         for (i, &(lo, hi)) in spans.iter().enumerate() {
             let a = lo.max(t0);
             let b = if planted == 3 { hi.min(t1) } else { (hi + 1).min(t1) };
@@ -743,7 +789,11 @@ unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], 
             let qi = if planted == 4 { 0 } else { i };
             for j in 0..group {
                 let dst = scores[i * group * stride + j * np..][..np].as_mut_ptr();
-                score_tile(q.as_ptr().add(qi * q_stride + j * hd), buf.as_ptr().add((a - t0) * hd), hd, b - a, scale, dst.add(at));
+                let (qj, k) = (q.as_ptr().add(qi * q_stride + j * hd), buf.as_ptr().add((a - t0) * hd));
+                match wide {
+                    Some(w) => attn512::score_tile(w, qj, k, hd, b - a, scale, dst.add(at)),
+                    None => score_tile(qj, k, hd, b - a, scale, dst.add(at)),
+                }
             }
         }
         t0 = t1;
@@ -756,7 +806,10 @@ unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], 
             soft_cap(own, cap);
         }
         for row in own.chunks_mut(np) {
-            softmax_avx2(row);
+            match wide {
+                Some(w) => attn512::softmax(w, row),
+                None => softmax_avx2(row),
+            }
         }
     }
     // 3) weighted sum of V, tile by tile
@@ -766,7 +819,10 @@ unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], 
     let mut t0 = lo_min;
     while t0 <= hi_max {
         let t1 = (t0 + tile).min(hi_max + 1);
-        convert_tile(vc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr());
+        match wide {
+            Some(w) => attn512::convert_tile(w, vc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr()),
+            None => convert_tile(vc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr()),
+        }
         for (i, &(lo, hi)) in spans.iter().enumerate() {
             let a = lo.max(t0);
             let b = (hi + 1).min(t1);
@@ -775,6 +831,10 @@ unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], 
             }
             let np = hi - lo + 1;
             let n = b - a;
+            if let Some(w) = wide {
+                attn512::pv_tile(w, buf.as_ptr().add((a - t0) * hd), n, scores.as_ptr().add(i * group * stride + (a - lo)), np, out[i].as_mut_ptr(), hd, group);
+                continue;
+            }
             let mut j0 = 0;
             while j0 < group {
                 let jn = (group - j0).min(2);
@@ -1157,16 +1217,18 @@ mod tests {
             return;
         }
         ATTN_BLOCK_TEST.with(|c| c.set(None));
-        assert_eq!(attn_block_tokens(32, 2, 4), ATTN_BLOCK);
-        assert_eq!(attn_block_tokens(32, 1, 4), ATTN_BLOCK);
-        assert_eq!(attn_block_tokens(16, 1, 4), 2);
-        assert_eq!(attn_block_tokens(1, 2, 4), 1);
-        assert_eq!(attn_block_tokens(8, 1, 4), 1);
-        assert_eq!(attn_block_tokens(0, 2, 0), 1);
+        assert_eq!(attn_block_tokens(32, 8, 4, 10), ATTN_BLOCK);
+        assert_eq!(attn_block_tokens(32, 2, 4, 10), 8);
+        assert_eq!(attn_block_tokens(32, 1, 4, 2000), 4, "few KV heads: there must be work for every thread");
+        assert_eq!(attn_block_tokens(32, 1, 4, 500), 1, "a small block does not pay in a short conversation");
+        assert_eq!(attn_block_tokens(16, 1, 4, 2000), 2);
+        assert_eq!(attn_block_tokens(1, 2, 4, 2000), 1);
+        assert_eq!(attn_block_tokens(8, 1, 4, 2000), 1);
+        assert_eq!(attn_block_tokens(0, 2, 0, 2000), 1);
         ATTN_BLOCK_TEST.with(|c| c.set(Some(100)));
-        assert_eq!(attn_block_tokens(1, 1, 4), ATTN_BLOCK_MAX);
+        assert_eq!(attn_block_tokens(1, 1, 4, 10), ATTN_BLOCK_MAX);
         ATTN_BLOCK_TEST.with(|c| c.set(Some(0)));
-        assert_eq!(attn_block_tokens(32, 2, 4), 1);
+        assert_eq!(attn_block_tokens(32, 2, 4, 10), 1);
         ATTN_BLOCK_TEST.with(|c| c.set(None));
     }
 

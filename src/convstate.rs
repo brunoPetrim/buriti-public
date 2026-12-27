@@ -1,6 +1,6 @@
 //! Saved state of each conversation (ROADMAP 118, A28): the KV cache of the own engine after an answer is written to
 //! `<data>/conv-state/<chat id>.kvs`, so that a long chat that is reopened (after a restart, an idle unload, another chat) continues
-//! without computing its whole history again. Off by default (`conv_state` in the settings).
+//! without computing its whole history again. On by default since A64 (`conv_state` in the settings).
 //!
 //! Rules:
 //! - Only the web chat takes part: it sends the id of its conversation (`conv_id`). `/v1`, Ollama and autocomplete never do.
@@ -12,6 +12,10 @@
 //! - A device of the network uses `conv-state-remote` unless the owner shares the history (same rule as `lan::history_store`).
 //! - The folders together are kept under `conv_state_max_mb` (oldest used first), deleting a chat deletes its state, and
 //!   `DELETE /api/conv-state` removes all of them.
+//! - The disk decides too (A64): together the files take at most a tenth of the free space (and never more than the setting), and nothing is
+//!   written that would leave less than `DISK_RESERVE` free.
+//! - A file is written `WRITE_WAIT` after the answer, so that several quick answers write once. It is written at once when the program closes
+//!   (`write_now`) or when a conversation is about to be read back.
 //! - Only plain KV sessions (f16 or the 8-bit `kv_type`) on the CPU without images or audio (the ones `prefix_kv_rows` supports).
 //!   Qwen3.5, LFM, Gemma 4, DeepSeek-V4.1 and GPU sessions are simply computed as before. An 8-bit cache is written as its blocks,
 //!   never converted, and a file of one type is not used by a session of the other (`Model::prefix_arch` names the type).
@@ -27,6 +31,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 
 use axum::{extract::State, http::HeaderMap, Json};
@@ -51,6 +56,12 @@ const MAX_HEADER_BYTES: usize = 8 << 20;
 const MIN_TOKENS: usize = 256;
 /// A file is read only when it saves at least this many tokens over what is already in memory.
 const MIN_GAIN: usize = 64;
+/// Free disk space that a saved state never takes.
+const DISK_RESERVE: u64 = 1 << 30;
+/// How long a state waits in memory for a newer one of the same conversation before it is written.
+const WRITE_WAIT: Duration = Duration::from_secs(20);
+/// The longest wait for writes under way when the program closes or a conversation is read back.
+pub(crate) const FINISH_WAIT: Duration = Duration::from_secs(20);
 
 /// Planted bugs for the tests with teeth: `BURITI_PLANT_A28_CONVSTATE=<n>`.
 fn plant(n: u8) -> bool {
@@ -80,6 +91,7 @@ pub struct Ticket {
     epoch: u64,
     min_tokens: usize,
     min_gain: usize,
+    wait: Duration,
 }
 
 impl Ticket {
@@ -89,14 +101,22 @@ impl Ticket {
         }
         let dir = dirs[usize::from(remote)].clone();
         let epoch = book().epochs.get(&dir).copied().unwrap_or(0);
-        Some(Ticket { dir, all: dirs, id: id.to_string(), cipher, max_bytes, epoch, min_tokens: MIN_TOKENS, min_gain: MIN_GAIN })
+        Some(Ticket { dir, all: dirs, id: id.to_string(), cipher, max_bytes, epoch, min_tokens: MIN_TOKENS, min_gain: MIN_GAIN, wait: WRITE_WAIT })
     }
 
-    /// Small thresholds for the tests with synthetic models.
+    /// Small thresholds and no wait, for the tests with synthetic models.
     #[cfg(test)]
     pub(crate) fn thresholds(mut self, min_tokens: usize, min_gain: usize) -> Ticket {
         self.min_tokens = min_tokens;
         self.min_gain = min_gain;
+        self.wait = Duration::ZERO;
+        self
+    }
+
+    /// A long wait before the write, for the tests of the wait itself.
+    #[cfg(test)]
+    pub(crate) fn waiting(mut self, wait: Duration) -> Ticket {
+        self.wait = wait;
         self
     }
 
@@ -230,9 +250,11 @@ struct Book {
     dead: BTreeSet<PathBuf>,
     /// saves not finished per folder
     pending: BTreeMap<PathBuf, usize>,
+    /// saves up to this number do not wait any longer
+    hurry: u64,
 }
 
-static BOOK: Mutex<Book> = Mutex::new(Book { seq: 0, latest: BTreeMap::new(), epochs: BTreeMap::new(), dead: BTreeSet::new(), pending: BTreeMap::new() });
+static BOOK: Mutex<Book> = Mutex::new(Book { seq: 0, latest: BTreeMap::new(), epochs: BTreeMap::new(), dead: BTreeSet::new(), pending: BTreeMap::new(), hurry: 0 });
 static DONE: Condvar = Condvar::new();
 /// Held while a file is written or while a whole folder is cleared.
 static DISK: Mutex<()> = Mutex::new(());
@@ -253,6 +275,7 @@ pub(crate) fn forget(home: &Path, remote: bool, id: &str) {
     }
     let file = dirs(home)[usize::from(remote)].join(format!("{id}.{EXT}"));
     book().dead.insert(file.clone());
+    DONE.notify_all();
     if !plant(4) {
         let _ = std::fs::remove_file(file);
     }
@@ -318,6 +341,16 @@ fn prune(all: &[PathBuf], keep: &Path, limit: u64) {
             total -= len;
         }
     }
+}
+
+/// What the files may take together: the setting, or a tenth of the space that would be free without them when that is less.
+fn allowed(setting: u64, used: u64, free: Option<u64>) -> u64 {
+    free.map_or(setting, |f| setting.min(f.saturating_add(used) / 10))
+}
+
+/// Whether a new file fits: the old one of the same conversation is still there while it is written.
+fn room_for(size: u64, free: Option<u64>) -> bool {
+    plant(9) || free.is_none_or(|f| f >= size.saturating_add(DISK_RESERVE))
 }
 
 // ---------------------------------------------------------------- save
@@ -415,7 +448,57 @@ fn write_file(t: &Ticket, s: Snapshot) -> Result<u64, String> {
     Ok(size)
 }
 
-/// Writes the snapshot on a thread of its own: the answer is not held back and the session lock is free.
+/// Writes a snapshot when the disk has room for it, and removes the oldest files over the limit.
+fn store(t: &Ticket, file: &Path, s: Snapshot) -> Result<(), String> {
+    std::fs::create_dir_all(&t.dir).map_err(|e| e.to_string())?;
+    let free = crate::download::quantize_job::free_disk_space(&t.dir);
+    let limit = allowed(t.max_bytes, t.all.iter().map(|d| stats(d).1).sum(), free);
+    let size = (s.data.len() + header_len(s.rows.len(), s.tokens.len()) + 100) as u64;
+    if size > limit || !room_for(size, free) {
+        return Err(format!("{} MiB do not fit in the free disk space", size.div_ceil(1 << 20)));
+    }
+    write_file(t, s)?;
+    // the chat may have been deleted while the file was being written
+    let gone = book().dead.contains(file);
+    if gone {
+        let _ = std::fs::remove_file(file);
+    } else {
+        prune(&t.all, file, limit);
+    }
+    Ok(())
+}
+
+/// Waits until this save is due: its time is over, somebody is in a hurry, or a newer state (or a deletion) made it useless.
+fn wait_turn(t: &Ticket, file: &Path, seq: u64) {
+    let until = Instant::now() + t.wait;
+    let mut b = book();
+    while b.hurry < seq && b.latest.get(file) == Some(&seq) && !b.dead.contains(file) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        b = DONE.wait_timeout(b, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// Writes at once every state that is waiting and returns when they are on disk, or after `max`.
+pub(crate) fn write_now(max: Duration) {
+    let until = Instant::now() + max;
+    let mut b = book();
+    if !plant(10) {
+        b.hurry = b.seq;
+    }
+    DONE.notify_all();
+    while b.pending.values().any(|n| *n > 0) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        b = DONE.wait_timeout(b, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// Writes the snapshot on a thread of its own, after `WRITE_WAIT`: the answer is not held back and the session lock is free.
 pub(crate) fn save_later(a: &Active, s: Snapshot) {
     let t = a.t.clone();
     let file = t.file();
@@ -427,8 +510,10 @@ pub(crate) fn save_later(a: &Active, s: Snapshot) {
         *b.pending.entry(t.dir.clone()).or_insert(0) += 1;
         seq
     };
+    DONE.notify_all(); // an older state of this conversation that is still waiting gives up now
     let dir = t.dir.clone();
     let spawned = std::thread::Builder::new().name("buriti-convstate".into()).spawn(move || {
+        wait_turn(&t, &file, seq);
         {
             let _d = disk();
             let wanted = {
@@ -437,17 +522,8 @@ pub(crate) fn save_later(a: &Active, s: Snapshot) {
                 w
             };
             if wanted {
-                match write_file(&t, s) {
-                    Ok(_) => {
-                        // the chat may have been deleted while the file was being written
-                        let gone = book().dead.contains(&file);
-                        if gone {
-                            let _ = std::fs::remove_file(&file);
-                        } else {
-                            prune(&t.all, &file, t.max_bytes);
-                        }
-                    }
-                    Err(e) => eprintln!("[native] conversation state not saved: {e}"),
+                if let Err(e) = store(&t, &file, s) {
+                    eprintln!("[native] conversation state not saved: {e}");
                 }
             }
         }
@@ -498,6 +574,14 @@ fn try_restore(a: &Active, sess: &mut Session, prompt: &[u32], lora_key: u64, ar
     let have = if sess.cache_owner == 1 && sess.lora_key == lora_key { common(&sess.tokens, prompt) } else { 0 };
     if prompt.len() < t.min_tokens || have + t.min_gain >= prompt.len() {
         return Ok(0);
+    }
+    // this conversation may still be waiting to be written
+    let waiting = {
+        let b = book();
+        b.pending.get(&t.dir).copied().unwrap_or(0) > 0 && b.latest.contains_key(&t.file())
+    };
+    if waiting && !plant(11) {
+        write_now(FINISH_WAIT);
     }
     let Ok(mut f) = std::fs::File::open(t.file()) else { return Ok(0) };
     let len = f.metadata().map_err(|_| "cannot read the file")?.len();
@@ -632,6 +716,56 @@ mod tests {
         assert!(own.join("notes.txt").exists(), "other files are never touched");
         prune(&[own.clone(), remote.clone()], &own.join("c.kvs"), 10);
         assert!(own.join("c.kvs").exists() && !remote.join("b.kvs").exists(), "the file just written stays");
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_full_disk_gets_fewer_files_or_none() {
+        const G: u64 = 1 << 30;
+        assert_eq!(allowed(2 * G, 0, Some(200 * G)), 2 * G, "plenty of space: the setting decides");
+        assert_eq!(allowed(2 * G, 0, Some(10 * G)), G, "a tenth of what is free");
+        assert_eq!(allowed(2 * G, G, Some(9 * G)), G, "the files that are there count as free space, or the limit would shrink at every save");
+        assert_eq!(allowed(2 * G, 0, Some(0)), 0);
+        assert_eq!(allowed(2 * G, 0, None), 2 * G, "an unknown disk: only the setting");
+        assert!(room_for(100, Some(G + 100)));
+        assert!(!room_for(100, Some(G + 99)), "the last gigabyte is never taken");
+        assert!(room_for(100, None));
+    }
+
+    fn waiting(h: &Path, id: &str) -> Active {
+        let c = <ChaCha20Poly1305 as chacha20poly1305::aead::KeyInit>::new_from_slice(&[7u8; 32]).unwrap();
+        let t = Ticket::new(dirs(h), false, id, c, 1 << 30).unwrap().waiting(Duration::from_secs(600));
+        Active::new(Arc::new(t), "m".into())
+    }
+
+    fn small(bytes: usize) -> Snapshot {
+        Snapshot { key: [0; 32], tokens: vec![1, 2, 3], rows: vec![2], data: vec![5u8; bytes] }
+    }
+
+    #[test]
+    fn several_quick_answers_write_only_the_newest_state_and_closing_writes_it_at_once() {
+        let h = home("wait");
+        let a = waiting(&h, "00000000000000a1");
+        save_later(&a, small(1000));
+        save_later(&a, small(5000));
+        let start = Instant::now();
+        write_now(Duration::from_secs(30));
+        assert!(start.elapsed() < Duration::from_secs(25), "closing does not wait for the turn");
+        let (files, bytes) = stats(&dirs(&h)[0]);
+        assert_eq!(files, 1);
+        assert!(bytes > 5000 && bytes < 5400, "the newest state is the one on disk: {bytes}");
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_deleted_conversation_that_was_waiting_is_never_written() {
+        let h = home("waitdel");
+        let id = "00000000000000a2";
+        let a = waiting(&h, id);
+        save_later(&a, small(1000));
+        forget(&h, false, id);
+        write_now(Duration::from_secs(30));
+        assert_eq!(stats(&dirs(&h)[0]).0, 0);
         let _ = std::fs::remove_dir_all(&h);
     }
 

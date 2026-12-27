@@ -329,6 +329,24 @@ struct Cached {
     vision: Option<crate::image::VisionCaps>,
     audio: Option<crate::audio::AudioCaps>,
     tools: crate::tools::ToolSupport,
+    /// the thinking switch, the thinking limit and the typed translation of the loaded model
+    thinks: (bool, bool, bool),
+}
+
+impl Cached {
+    /// What the page and the API ask about the model, kept while it is unloaded.
+    fn of(e: &dyn Engine) -> Cached {
+        Cached { vision: e.vision(), audio: e.audio(), tools: e.tool_support(), thinks: if plant_a67() == 2 { Default::default() } else { thinks(e) } }
+    }
+}
+
+fn thinks(e: &dyn Engine) -> (bool, bool, bool) {
+    (e.thinking_switch(), e.thinking_limit(), e.typed_translation())
+}
+
+/// Test-only: `BURITI_PLANT_A67_IDLE`: 1 = the thinking options of the model are not passed on, 2 = they are lost while it is unloaded.
+fn plant_a67() -> u32 {
+    if cfg!(test) { std::env::var("BURITI_PLANT_A67_IDLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0) } else { 0 }
 }
 
 struct St {
@@ -388,7 +406,7 @@ impl Core {
             self.st().last = self.clock.now(); // the clock starts when the model is ready, not when it starts loading
             return;
         }
-        let cached = Cached { vision: self.inner.vision(), audio: self.inner.audio(), tools: self.inner.tool_support() };
+        let cached = Cached::of(&*self.inner);
         {
             let mut s = self.st();
             if s.busy > 0 || s.generation != generation || self.clock.now().saturating_duration_since(s.last) < limit {
@@ -709,6 +727,18 @@ impl Drop for Held {
     }
 }
 
+impl IdleEngine {
+    fn thinks(&self) -> (bool, bool, bool) {
+        if plant_a67() == 1 {
+            return Default::default();
+        }
+        if let Some(c) = &self.core.st().sleeping {
+            return c.thinks;
+        }
+        thinks(&*self.core.inner)
+    }
+}
+
 #[async_trait]
 impl Engine for IdleEngine {
     fn name(&self) -> &'static str {
@@ -754,7 +784,7 @@ impl Engine for IdleEngine {
         if self.core.inner.status().await.state != "ready" {
             return false;
         }
-        let cached = Cached { vision: self.core.inner.vision(), audio: self.core.inner.audio(), tools: self.core.inner.tool_support() };
+        let cached = Cached::of(&*self.core.inner);
         {
             let mut s = self.core.st();
             if !free(&s) || s.generation != generation {
@@ -898,6 +928,20 @@ impl Engine for IdleEngine {
         self.core.inner.tool_support()
     }
 
+    // Without these three the default of the trait (`false`) hid the thinking options of the page from every model (found with a real one, 2026-12-27);
+    // `a67_every_question_of_the_trait_is_passed_on` keeps the next one from being forgotten.
+    fn thinking_switch(&self) -> bool {
+        self.thinks().0
+    }
+
+    fn thinking_limit(&self) -> bool {
+        self.thinks().1
+    }
+
+    fn typed_translation(&self) -> bool {
+        self.thinks().2
+    }
+
     fn supports_constraint(&self) -> bool {
         self.core.inner.supports_constraint()
     }
@@ -945,6 +989,15 @@ mod tests {
         async fn complete(&self, _: CompletionRequest) -> Result<ByteStream, String> {
             Err("unused".into())
         }
+        fn thinking_switch(&self) -> bool {
+            self.loaded.load(SeqCst)
+        }
+        fn thinking_limit(&self) -> bool {
+            self.loaded.load(SeqCst)
+        }
+        fn typed_translation(&self) -> bool {
+            self.loaded.load(SeqCst)
+        }
     }
 
     const LIMIT: Duration = Duration::from_millis(150);
@@ -965,6 +1018,34 @@ mod tests {
 
     async fn pass_the_limit() {
         tokio::time::sleep(LIMIT * 3).await;
+    }
+
+    /// The page asks the wrapper, never the engine: what the wrapper forgets does not exist for the person.
+    #[tokio::test]
+    async fn a67_the_thinking_options_reach_the_page_also_while_the_model_sleeps() {
+        let (fake, engine) = setup();
+        assert_eq!((engine.thinking_switch(), engine.thinking_limit(), engine.typed_translation()), (false, false, false));
+        engine.start(&Settings::default()).await.unwrap();
+        assert_eq!((engine.thinking_switch(), engine.thinking_limit(), engine.typed_translation()), (true, true, true));
+        pass_the_limit().await;
+        assert!(!fake.loaded.load(SeqCst), "should have been unloaded");
+        assert_eq!((engine.thinking_switch(), engine.thinking_limit(), engine.typed_translation()), (true, true, true), "lost while unloaded");
+    }
+
+    #[test]
+    fn a67_every_question_of_the_trait_is_passed_on() {
+        let names = |text: &str, from: &str| -> std::collections::BTreeSet<String> {
+            let text = text.replace("\r\n", "\n");
+            let at = text.find(from).unwrap_or_else(|| panic!("{from} not found"));
+            let body = &text[at..];
+            let body = &body[..body.find("\n}\n").expect("the end of the block")];
+            body.lines().filter_map(|l| l.strip_prefix("    ")).filter_map(|l| l.strip_prefix("async ").unwrap_or(l).strip_prefix("fn ")).map(|l| l.split(['(', '<']).next().unwrap().to_string()).collect()
+        };
+        let asked = names(include_str!("engine/mod.rs"), "pub trait Engine");
+        let passed = names(include_str!("idle.rs"), "impl Engine for IdleEngine {");
+        assert!(asked.len() > 10 && asked.contains("thinking_limit"), "the trait was not read: {asked:?}");
+        let forgotten: Vec<_> = asked.difference(&passed).collect();
+        assert!(forgotten.is_empty(), "IdleEngine does not pass on {forgotten:?}: the page would get the default of the trait");
     }
 
     #[tokio::test]

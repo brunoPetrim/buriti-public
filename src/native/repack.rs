@@ -33,9 +33,9 @@ use rayon::prelude::*;
 
 /// bytes de um bloco de 8 linhas reempacotado
 pub const BB: usize = 1184;
-const OFF_SC: usize = 32;
-const OFF_MN: usize = 96;
-const OFF_QS: usize = 160;
+pub(super) const OFF_SC: usize = 32;
+pub(super) const OFF_MN: usize = 96;
+pub(super) const OFF_QS: usize = 160;
 const PERM: [usize; 8] = [0, 1, 4, 5, 2, 3, 6, 7];
 const QK: usize = 256;
 const ROW_BLOCK: usize = 144;
@@ -153,8 +153,8 @@ pub enum ArmFlavor {
 
 /// bytes de um bloco de 8 linhas Q6_K reempacotado
 pub const BB6: usize = 1696;
-const OFF6_SC: usize = 32;
-const OFF6_Q: usize = 160;
+pub(super) const OFF6_SC: usize = 32;
+pub(super) const OFF6_Q: usize = 160;
 const ROW_BLOCK6: usize = 210;
 
 // ---------------------------------------------------------------------------------------------
@@ -181,7 +181,7 @@ const ROW_BLOCK6: usize = 210;
 
 /// bytes de um bloco de 8 linhas Q5_K reempacotado
 pub const BB5: usize = 1440;
-const OFF5_QH: usize = 1184;
+pub(super) const OFF5_QH: usize = 1184;
 const ROW_BLOCK5: usize = 176;
 
 /// O reempacotamento do Q5_K esta ligado? `BURITI_NO_REPACK_Q5K=1` o desliga (chave de DIAGNOSTICO para comparar
@@ -300,7 +300,7 @@ impl Kind32 {
             Kind32::Q5_0 => 160,
         }
     }
-    fn dsec(nb: usize) -> usize {
+    pub(super) fn dsec(nb: usize) -> usize {
         (nb * 16).next_multiple_of(32)
     }
     /// bytes de um grupo de 8 linhas com `nb` blocos
@@ -876,6 +876,24 @@ impl Repacked {
                     super::repack_ik::IkKind::Q2K => super::repack_ik::x86::gemm_ik::<N, false>(w.as_ptr(), self.nb, &a, out),
                     super::repack_ik::IkKind::Q3K => super::repack_ik::x86::gemm_ik::<N, true>(w.as_ptr(), self.nb, &a, out),
                 }
+            } else if let Some(v) = super::x512::level() {
+                use super::repack_avx512 as wide;
+                if self.q6 {
+                    wide::gemm6::<N>(v, w.as_ptr(), self.nb, &a, out)
+                } else if self.q5 {
+                    wide::gemm::<N, true>(v, w.as_ptr(), self.nb, &a, out)
+                } else {
+                    wide::gemm::<N, false>(v, w.as_ptr(), self.nb, &a, out)
+                }
+            } else if let Some(v) = super::repack_vnni::level() {
+                use super::repack_vnni as vn;
+                if self.q6 {
+                    vn::gemm6::<N>(v, w.as_ptr(), self.nb, &a, out)
+                } else if self.q5 {
+                    vn::gemm::<N, true>(v, w.as_ptr(), self.nb, &a, out)
+                } else {
+                    vn::gemm::<N, false>(v, w.as_ptr(), self.nb, &a, out)
+                }
             } else if self.q6 {
                 x86::gemm6::<N>(w.as_ptr(), self.nb, &a, out)
             } else if self.q5 {
@@ -908,6 +926,34 @@ impl Repacked {
         // SAFETY: um `Repacked` só existe se a CPU tem AVX2/FMA/F16C (`new32`); `w` é um grupo inteiro de `nb` blocos e as
         // ativações têm, no mínimo, `nb` blocos de q e d (e `2·nb` bsums nos formatos sem sinal) (conferido acima).
         unsafe {
+            // test only: the planted defect of the IQ4_NL kernel lives in the AVX2 copy
+            #[cfg(test)]
+            let l512 = if PLANT_IQ4NL_KERNEL.with(|p| p.get()) { None } else { super::x512::level() };
+            #[cfg(not(test))]
+            let l512 = super::x512::level();
+            // the 512-bit kernels take the offset of the weights off with the sums of 16, in every format
+            if let Some(v) = l512.filter(|_| a.iter().all(|x| x.bsums.len() >= self.nb * 2)) {
+                use super::repack_avx512 as wide;
+                return match kind {
+                    Kind32::Q8_0 => wide::gemm32::<N, 0>(v, w.as_ptr(), self.nb, &a, out),
+                    Kind32::Q4_0 => wide::gemm32::<N, 1>(v, w.as_ptr(), self.nb, &a, out),
+                    Kind32::Q5_0 => wide::gemm32::<N, 2>(v, w.as_ptr(), self.nb, &a, out),
+                    Kind32::Iq4Nl => wide::gemm32::<N, 3>(v, w.as_ptr(), self.nb, &a, out),
+                };
+            }
+            #[cfg(test)]
+            let level = if PLANT_IQ4NL_KERNEL.with(|p| p.get()) { None } else { super::repack_vnni::level() };
+            #[cfg(not(test))]
+            let level = super::repack_vnni::level();
+            if let Some(v) = level {
+                use super::repack_vnni as vn;
+                return match kind {
+                    Kind32::Q8_0 => vn::gemm32::<N, 0>(v, w.as_ptr(), self.nb, &a, out),
+                    Kind32::Q4_0 => vn::gemm32::<N, 1>(v, w.as_ptr(), self.nb, &a, out),
+                    Kind32::Q5_0 => vn::gemm32::<N, 2>(v, w.as_ptr(), self.nb, &a, out),
+                    Kind32::Iq4Nl => vn::gemm32::<N, 3>(v, w.as_ptr(), self.nb, &a, out),
+                };
+            }
             match kind {
                 Kind32::Q8_0 => x86::gemm32::<N, 0>(w.as_ptr(), self.nb, &a, out),
                 Kind32::Q4_0 => x86::gemm32::<N, 1>(w.as_ptr(), self.nb, &a, out),
@@ -924,7 +970,7 @@ impl Repacked {
 }
 
 #[cfg(target_arch = "x86_64")]
-mod x86 {
+pub(super) mod x86 {
     use super::{Act, Kind32, BB, BB5, BB6, OFF5_QH, OFF6_Q, OFF6_SC, OFF_MN, OFF_QS, OFF_SC};
     use std::arch::x86_64::*;
 
@@ -934,7 +980,7 @@ mod x86 {
     /// (j' + s = 4 + 8m com m >= 1 exigiria j' + s >= 12 > 7 + 4); à direita (s = j - 4 <= 3) idem (j' - s = 4 - 8m
     /// com m >= 1 exigiria j' - s <= -4 < -3).
     #[inline(always)]
-    unsafe fn hibit(h: __m256i, j: usize) -> __m256i {
+    pub(in crate::native) unsafe fn hibit(h: __m256i, j: usize) -> __m256i {
         let v = if j <= 4 { _mm256_sll_epi32(h, _mm_cvtsi32_si128(4 - j as i32)) } else { _mm256_srl_epi32(h, _mm_cvtsi32_si128(j as i32 - 4)) };
         _mm256_and_si256(v, _mm256_set1_epi8(0x10))
     }
@@ -1031,7 +1077,7 @@ mod x86 {
     /// Leva o bit `b` de cada byte de `qh` para a posicao 4 (0x10). Mesma analise de contaminacao do
     /// `hibit`: com deslocamentos de 16 bits o que vaza para o byte vizinho cai fora da mascara 0x10.
     #[inline(always)]
-    unsafe fn qbit4(qh: __m256i, b: usize) -> __m256i {
+    pub(in crate::native) unsafe fn qbit4(qh: __m256i, b: usize) -> __m256i {
         let v = if b <= 4 { _mm256_sll_epi16(qh, _mm_cvtsi32_si128(4 - b as i32)) } else { _mm256_srl_epi16(qh, _mm_cvtsi32_si128(b as i32 - 4)) };
         _mm256_and_si256(v, _mm256_set1_epi8(0x10))
     }

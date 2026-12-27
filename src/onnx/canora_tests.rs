@@ -36,6 +36,7 @@
 //! 31 SequenceInsert accepts a tensor of another type: sequence_operators_refuse_bad_inputs
 //! 32 every scatter reduction acts as none: scatter_elements_reductions, scatter_nd_negative_index_and_reductions
 //! 33 ScatterElements always uses axis 0: scatter_elements_documented_examples, scatter_elements_axis_one_on_a_matrix
+//! 36 the wide mode is ignored, 37 a Cast to float16 still rounds in the wide mode: a68_the_wide_mode_survives_a_phase_beyond_float16
 //! 34 the float16 output rule looks at the last input: f16_matches_f32_for_resize_pad_and_the_reductions (Resize with float32 scales)
 
 use std::sync::atomic::AtomicBool;
@@ -1644,4 +1645,32 @@ fn a41_float32_graphs_are_not_touched_by_the_float16_path() {
     let r = run1("Add", 17, &[], &[fo(&[1], &[1.0]), fo(&[1], &[0.0004])]).unwrap();
     assert_eq!(fv(&r), vec![1.0f32 + 0.0004f32]);
     assert!(!is_f16(&r));
+}
+
+/// The wide mode (2026-12-27): a phase that passes 65504 in float16 gives infinity and then sin = NaN, the defect of every long sentence of
+/// Canora; with the values kept in float32 the sine is the right one, also when Constant, Cast, Where and Concat mix the two types.
+#[test]
+fn a68_the_wide_mode_survives_a_phase_beyond_float16() {
+    let bytes = Mb::new(17)
+        .input("x", 1, &[1, 3])
+        .init("k", &f16t(&[], &[300.0]))
+        .init("tail", &f16t(&[1, 1], &[0.5]))
+        .init("c", &Tensor::new(vec![1, 3], TensorData::Bool(vec![true, true, false])).unwrap())
+        .node("Cast", &["x"], &["h"], &[A::I("to", 10)])
+        .node("Mul", &["h", "k"], &["p"], &[])
+        .node("Cast", &["p"], &["q"], &[A::I("to", 10)])
+        .node("Where", &["c", "q", "k"], &["w"], &[])
+        .node("Concat", &["w", "tail"], &["j"], &[A::I("axis", 1)])
+        .node("Sin", &["j"], &["s"], &[])
+        .node("Cast", &["s"], &["y"], &[A::I("to", 1)])
+        .output("y")
+        .build();
+    let feed = [("x", Tensor::new(vec![1, 3], TensorData::F32(vec![1.0, 450.25, 2.0])).unwrap())];
+    let run = |s: Session| fv(&s.run(&feed, 1, &AtomicBool::new(false)).unwrap()[0].1);
+    let narrow = run(Session::from_bytes(&bytes).unwrap());
+    assert!(narrow[1].is_nan(), "450.25 * 300 does not fit float16");
+    let wide = run(Session::from_bytes(&bytes).unwrap().compute_in_f32());
+    for (g, w) in wide.iter().zip([300f32, 135075.0, 300.0, 0.5]) {
+        assert!((g - w.sin()).abs() < 1e-5, "sin({w}) = {} but the graph gave {g}", w.sin());
+    }
 }

@@ -35,7 +35,7 @@ on:
         type: boolean
         default: true
       candidates:
-        description: "Candidates, comma separated, or all: prefetch1, prefetch2, spin50, spin200, rows64, ilp, m1tile, kvq8, combo (see docs/CI.md). Diagnostics, only when named: ilp_tile, no_ilp, pf_ilp_tile, spin_ilp_tile, pf_spin, combo_twice (bisect the combo). Engine switches, only when named: repack_all, no_repack, no_neon_attn, neon_attn_on (may change bits: informational), no_q41_blocked, no_iq_wide, no_repack_iq4nl (x86 AVX2 paths: control rows on ARM), prefill_batch1. To judge m1tile alone: candidates=m1tile and rounds=20"
+        description: "Candidates, comma separated, or all: prefetch1, prefetch2, spin50, spin200, rows64, ilp, m1tile, kvq8, combo (see docs/CI.md). Diagnostics, only when named: ilp_tile, no_ilp, pf_ilp_tile, spin_ilp_tile, pf_spin, combo_twice (bisect the combo). Engine switches, only when named: repack_all, no_repack, no_neon_attn, neon_attn_on (may change bits: informational), no_q41_blocked, no_iq_wide, no_repack_iq4nl (x86 AVX2 paths: control rows on ARM), prefill_batch1, accelerate, accelerate_b128, accelerate_b512 (macOS: the prompt through Apple Accelerate), threads_minus1, threads_half (fewer threads than logical CPUs). To judge m1tile alone: candidates=m1tile and rounds=20"
         type: string
         default: "all"
       model:
@@ -194,7 +194,7 @@ jobs:
           set -euo pipefail
           case "$ROUNDS" in ''|*[!0-9]*) echo "ROUNDS must be a whole number"; exit 1 ;; esac
           case "$COOL" in ''|*[!0-9]*) echo "COOL must be a whole number"; exit 1 ;; esac
-          case "$CANDIDATES" in *[!a-z0-9,]*) echo "CANDIDATES may hold only lower-case names, digits and commas"; exit 1 ;; esac
+          case "$CANDIDATES" in *[!a-z0-9_,]*) echo "CANDIDATES may hold only lower-case names, digits, underscores and commas"; exit 1 ;; esac
           MODEL="${MODEL:-qwen2.5-0.5b:Q4_K_M}"
           case "$MODEL" in *[!A-Za-z0-9._:-]*) echo "MODEL may hold only letters, digits, dot, underscore, dash and one colon"; exit 1 ;; esac
           data="$RUNNER_TEMP/perf-arm-data"

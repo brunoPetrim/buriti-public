@@ -112,12 +112,18 @@ async fn one(ctx: &Ctx, m: &ModelRef, gd: &golden::Golden, label: &str, envs: &[
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::from(log))
         .kill_on_drop(true);
+    crate::hardening::scrub_secrets_tokio(&mut cmd);
     for (k, v) in envs {
         cmd.env(k, v);
     }
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    *slot = Some(cmd.spawn().map_err(|e| format!("could not start the child instance: {e}"))?);
+    // the battery can be killed in the middle: its child must not stay behind with a model in memory
+    cmd.env(crate::child_guard::PARENT_ENV, "1");
+    crate::child_guard::before_spawn(&mut cmd);
+    let child = cmd.spawn().map_err(|e| format!("could not start the child instance: {e}"))?;
+    crate::child_guard::after_spawn(&child);
+    *slot = Some(child);
     j.log(&format!("Variant '{label}': child instance started"));
 
     let t0 = std::time::Instant::now();

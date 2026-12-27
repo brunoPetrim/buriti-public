@@ -19,7 +19,7 @@
       return ((answer && answer.suggestions) || []).map((s) => ({ e: catalog.find((c) => c.id === s.id), reasons: s.reasons || [] })).filter((x) => x.e);
     },
     action(e, download) {
-      if (e.installed) return e.embedding ? "api" : "use";
+      if (e.installed) return e.translation && e.embedding ? "translate" : e.embedding ? "api" : "use"; // a64: a model that only translates opens its window
       return download && download.state === "running" ? "running" : "download";
     },
   };
@@ -53,6 +53,7 @@
   function actionNode(e, about) {
     const what = Logic.action(e, DL[e.id]);
     if (what === "api") return h("code", {}, e.decision ? "/v1/systemone" : e.rerank ? "/v1/rerank" : "/v1/embeddings");
+    if (what === "translate") return h("button", { type: "button", class: "btn sm", "aria-describedby": about, onclick: () => { dlg.close(); openTranslate(e.id); } }, t("tr_btn"));
     if (what === "running") return h("span", { class: "hint" }, t("adv_downloading"));
     if (what === "use") {
       return h("button", { type: "button", class: "btn sm", "aria-describedby": about, onclick: async (ev) => {

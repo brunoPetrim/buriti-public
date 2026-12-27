@@ -224,10 +224,32 @@ fn lines_are_stored_once_in_order_and_never_a_secret() {
     ] {
         assert!(!lineedit::remember(&dir, &bad, Some(key)), "must not be stored: {bad:?}");
     }
-    let file = std::fs::read_to_string(lineedit::history_path(&dir)).unwrap();
+    let file = lineedit::load(&dir).join("\n");
     assert!(!file.contains(key) && !file.contains("hunter2") && !file.contains("Bearer"), "{file}");
     // a harmless config line is fine
     assert!(lineedit::remember(&dir, "config set threads 4", Some(key)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Plants `BURITI_PLANT_A63_SEC`: 9 the lines are written as plain text, 10 the plain-text file of an earlier version stays on the disk.
+#[test]
+fn a63_the_history_of_the_prompt_is_encrypted_and_the_old_text_file_goes_away() {
+    let dir = temp_dir("sealed");
+    std::fs::write(lineedit::legacy_path(&dir), "old one\nold two\n").unwrap();
+    assert_eq!(lineedit::load(&dir), s(&["old one", "old two"]), "the lines of the old file are kept");
+    assert!(!lineedit::legacy_path(&dir).exists(), "and the readable file is gone");
+    assert!(lineedit::remember(&dir, "run a-very-private-prompt", None));
+    assert_eq!(lineedit::load(&dir), s(&["old one", "old two", "run a-very-private-prompt"]));
+    let raw = std::fs::read(lineedit::history_path(&dir)).unwrap();
+    let text = String::from_utf8_lossy(&raw);
+    assert!(!text.contains("private") && !text.contains("old one"), "nothing can be read in the file");
+    // another key reads nothing (and does not fail)
+    std::fs::write(dir.join("cli-test-key.bin"), [7u8; 32]).unwrap();
+    assert!(lineedit::load(&dir).is_empty());
+    // clearing removes both files
+    std::fs::write(lineedit::legacy_path(&dir), "x\n").unwrap();
+    lineedit::clear(&dir).unwrap();
+    assert!(!lineedit::legacy_path(&dir).exists() && !lineedit::history_path(&dir).exists());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -262,8 +284,8 @@ fn the_history_is_bounded_and_can_be_turned_off_and_cleared() {
     lineedit::clear(&dir).unwrap();
     assert!(lineedit::load(&dir).is_empty());
     lineedit::clear(&dir).unwrap(); // clearing nothing is fine
-    // a hand-edited file with too many lines is read bounded
-    std::fs::write(lineedit::history_path(&dir), (0..900).map(|i| format!("l{i}\n")).collect::<String>()).unwrap();
+    // a plain-text file of an earlier version, with too many lines, is read bounded
+    std::fs::write(lineedit::legacy_path(&dir), (0..900).map(|i| format!("l{i}\n")).collect::<String>()).unwrap();
     assert_eq!(lineedit::load(&dir).len(), lineedit::MAX_ENTRIES);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -337,7 +359,6 @@ async fn the_reader_thread_reads_plain_lines_when_the_input_is_not_a_terminal_an
     assert_eq!(got[6], None, "then the input is closed");
     // only the safe command lines of the Disk prompts were written (the key, the key command and the leading-space line were not)
     assert_eq!(lineedit::load(&dir), s(&["list"]));
-    assert!(!std::fs::read_to_string(lineedit::history_path(&dir)).unwrap().contains(key));
     let _ = std::fs::remove_dir_all(dir);
 }
 

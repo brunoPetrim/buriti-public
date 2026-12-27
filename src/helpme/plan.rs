@@ -48,7 +48,8 @@ pub fn size_cap_bytes(ram_mb: u64) -> u64 {
 /// May the battery offer (and accept the download of) this catalog model on a computer with `ram_mb` of memory? The memory CHECK
 /// ("does not fit") is a separate filter applied by the callers.
 pub fn offerable(e: &CatalogEntry, ram_mb: u64) -> bool {
-    !e.embedding && !e.rerank && e.size <= DOWNLOAD_HARD_MAX_BYTES && (e.size <= size_cap_bytes(ram_mb) || is_recent(e))
+    // a model that only translates has its own step (`steps/translate.rs`); embedding models are recorded only when they are installed
+    (!e.embedding || super::steps::translate::is_one(e)) && !e.rerank && e.size <= DOWNLOAD_HARD_MAX_BYTES && (e.size <= size_cap_bytes(ram_mb) || is_recent(e))
 }
 /// About how big the llama.cpp package is (MB), for the plan and the disk check.
 pub const LLAMA_DOWNLOAD_MB: u64 = 60;
@@ -218,7 +219,42 @@ pub async fn mlx_downloadable(st: &Shared) -> Vec<&'static crate::catalog_mlx::M
     v
 }
 
-pub async fn build(st: &Shared) -> Value {
+/// Most that "everything" downloads, in MB (the bigger models are never part of it).
+const EVERYTHING_MB: u64 = 12_000;
+
+/// A model that could be downloaded, as the choice "everything" looks at it.
+struct Pick {
+    id: String,
+    family: String,
+    golden: bool,
+    mb: u64,
+}
+
+/// What "everything" downloads: first the smallest model of each family the computer does not have yet (one with a recorded answer when there is
+/// one), then other models with a recorded answer, while the budget lasts. `c` comes in the order of the page (recorded answer first, then size).
+fn everything(c: &[Pick], have: &[String], budget_mb: u64, max: usize) -> Vec<String> {
+    let mut seen: Vec<&str> = have.iter().map(String::as_str).collect();
+    let mut out: Vec<String> = vec![];
+    let mut left = budget_mb;
+    for one_each in [true, false] {
+        for p in c {
+            let wanted = if one_each { !seen.contains(&p.family.as_str()) } else { p.golden && !out.contains(&p.id) };
+            if wanted && p.mb <= left && out.len() < max {
+                left -= p.mb;
+                seen.push(&p.family);
+                out.push(p.id.clone());
+            }
+        }
+    }
+    out
+}
+
+fn family_of(arch: Option<crate::fit::Arch>, id: &str) -> String {
+    arch.map_or(id.to_string(), |a| a.name)
+}
+
+/// `lang` = the language of the page (for the voice "everything" adds).
+pub async fn build(st: &Shared, lang: &str) -> Value {
     let b = machine::basic(st);
     let gpus = machine::gpus_json().await;
     let gpu_available = gpus.iter().any(|g| g["software"] != true);
@@ -232,6 +268,16 @@ pub async fn build(st: &Shared) -> Value {
         let name = crate::openai::model_id(&s);
         (matches!(status.state, "ready" | "starting" | "sleeping") && !name.is_empty()).then_some(name)
     };
+    let bigger = super::steps::bigger::json_of(&super::steps::bigger::offered(st).await);
+    let whispers = super::steps::speech::whispers(&st.paths.whisper_models_dir()).len();
+    let voices = super::steps::speech::voices(&st.paths.models).len();
+    // "everything": the downloads it ticks, the small models of the kinds that are not installed, and the kinds it cannot add
+    let budget = EVERYTHING_MB.min(b.free_disk_mb.map_or(EVERYTHING_MB, |f| f / 2));
+    let have: Vec<String> = inst.iter().filter(|i| i.fits != "nofit").filter_map(|i| catalog::CATALOG.iter().find(|e| e.file == i.model.name)).map(|e| family_of(crate::fit_data::row_for(e.id), e.id)).collect();
+    let gguf: Vec<Pick> = dl.iter().map(|(e, g)| Pick { id: e.id.to_string(), family: family_of(crate::fit_data::row_for(e.id), e.id), golden: *g, mb: e.size / 1_048_576 }).collect();
+    let mlx_have: Vec<String> = mlx_inst.iter().filter_map(|i| crate::catalog_mlx::find(i.id.strip_prefix("mlx/")?)).map(|e| e.arch.to_string()).collect();
+    let mlx: Vec<Pick> = mlx_dl.iter().map(|e| Pick { id: e.id.to_string(), family: e.arch.to_string(), golden: false, mb: e.total_size() / 1_048_576 }).collect();
+    let (add, missing) = super::steps::bigger::to_add(st, lang);
     let running = job::current(st.port).is_some_and(|j| j.is_active());
     let (videos, videos_nofit) = super::steps::video::plan_rows(st.port, &st.paths.models);
     json!({
@@ -275,8 +321,31 @@ pub async fn build(st: &Shared) -> Value {
         "videos_nofit": videos_nofit,
         "llama": { "installed": st.paths.engine_binary().is_file(), "download_mb": LLAMA_DOWNLOAD_MB, "build": Value::Null },
         "gpu_available": gpu_available,
+        // the step "fastest settings": without a ticked model it takes the smallest installed one that fits
+        "speed": super::steps::speed::plan_json(gpu_available, inst.iter().any(|i| i.fits != "nofit" && i.model.size / 1_048_576 <= super::steps::speed::MAX_MB)),
+        // memory, load time, permissions, connections, speech: about 2 minutes, 2 more per memory round (two rounds on macOS) and 1 per speech model
+        "checks": { "est_minutes": 7 + 3 * if b.os == "macos" { 2 } else { 1 } + whispers + voices, "whisper": whispers, "voices": voices },
+        // offered, never ticked: what no machine of the project could run and the memory of this one allows
+        "bigger": bigger,
+        "everything": { "download": everything(&gguf, &have, budget * 2 / 3, 8), "mlx_download": everything(&mlx, &mlx_have, budget / 3, 3), "add": super::steps::bigger::json_of(&add), "missing": missing },
         "current_model": current,
-        "est_minutes": { "base": 2, "per_model": 4, "llama": 8, "gpu": 5 },
+        "est_minutes": { "base": 2, "per_model": 4, "llama": 8, "gpu": 25 },
         "running": running,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_takes_one_of_each_family_first_and_keeps_the_budget() {
+        let p = |id: &str, family: &str, golden: bool, mb: u64| Pick { id: id.into(), family: family.into(), golden, mb };
+        let c = [p("a1", "a", true, 400), p("a2", "a", true, 900), p("b1", "b", true, 1000), p("c0", "c", false, 300), p("d9", "d", false, 9000)];
+        assert_eq!(everything(&c, &[], 3000, 8), ["a1", "b1", "c0", "a2"]);
+        assert_eq!(everything(&c, &[], 1800, 8), ["a1", "b1", "c0"], "a second model of a family only with what is left");
+        assert_eq!(everything(&c, &["a".into()], 1500, 8), ["b1", "c0"], "a family the computer has already is not downloaded first");
+        assert_eq!(everything(&c, &[], 99_000, 2), ["a1", "b1"]);
+        assert!(everything(&c, &[], 0, 8).is_empty());
+    }
 }

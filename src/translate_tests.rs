@@ -284,7 +284,7 @@ async fn planted_bugs_are_caught() {
     assert!(e.is_err(), "a translation that cancels the running chat went unnoticed");
 }
 
-/// D129: the catalog JSON the page loads carries `translation`, true for TranslateGemma only (the Translate button of the
+/// D129: the catalog JSON the page loads carries `translation`, true for TranslateGemma and MADLAD-400 (a64) only (the Translate button of the
 /// chat is enabled from this flag). `drop_flag` plants the bug "the server forgets to send the field".
 async fn check_catalog_flag(drop_flag: bool) -> Result<(), String> {
     let r = rig(Bug::None).await;
@@ -303,20 +303,20 @@ async fn check_catalog_flag(drop_flag: bool) -> Result<(), String> {
             other => return Err(format!("{}: `translation` is {other}, not a bool", e["id"])),
         }
     }
-    if yes != ["translategemma-4b"] {
+    if yes != ["translategemma-4b", "madlad400-3b-mt"] {
         return Err(format!("translation models: {yes:?}"));
     }
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn catalog_exposes_the_translation_flag_only_for_translategemma() {
+async fn catalog_exposes_the_translation_flag_only_for_the_translation_models() {
     tokio::time::timeout(Duration::from_secs(30), check_catalog_flag(false)).await.expect("timed out").unwrap();
     // with teeth: a missing field, and a second entry flagged, are both caught
     let e = tokio::time::timeout(Duration::from_secs(30), check_catalog_flag(true)).await.expect("timed out");
     assert!(e.is_err(), "a catalog without the flag went unnoticed");
     let n = crate::catalog::CATALOG.iter().filter(|e| e.translation).count();
-    assert_eq!(n, 1, "only one entry is a translation model");
+    assert_eq!(n, 2, "only two entries are translation models");
     assert!(crate::catalog::find("translategemma-4b").unwrap().translation);
 }
 
@@ -548,7 +548,11 @@ async fn translate_models_route_lists_models_with_state_and_tiers() {
     };
     let j = get("/api/translate/models").await;
     let m = &j["models"].as_array().unwrap();
-    assert_eq!(m.len(), 1, "{j}");
+    assert_eq!(m.len(), 2, "{j}");
+    // a64: the encoder-decoder model says which languages it has and has no accuracy table
+    assert_eq!((m[1]["id"].as_str(), m[1]["installed"].as_bool(), m[1]["seq2seq"].as_bool()), (Some("madlad400-3b-mt"), Some(false), Some(true)));
+    assert!(m[1]["langs"].as_array().unwrap().iter().any(|l| l == "pt-BR") && m[1]["weak_langs"].as_array().unwrap().iter().any(|l| l == "pap") && m[1]["tiers"].is_null());
+    assert!(m[0]["seq2seq"] == false && m[0]["langs"].is_null() && m[0]["weak_langs"].is_null());
     assert_eq!((m[0]["id"].as_str(), m[0]["installed"].as_bool()), (Some("translategemma-4b"), Some(false)));
     assert!(m[0]["size"].as_u64().unwrap() > 1_000_000_000);
     assert_eq!(m[0]["tiers"]["pt-BR"]["tier"], "well");
@@ -560,10 +564,34 @@ async fn translate_models_route_lists_models_with_state_and_tiers() {
     install_model(&r, "llama-3.2-1b.gguf");
     let j = get("/api/translate/models").await;
     let m = j["models"].as_array().unwrap();
-    assert_eq!(m.len(), 2, "{j}");
+    assert_eq!(m.len(), 3, "{j}");
     assert_eq!(m[0]["installed"], true);
-    assert_eq!(m[1]["id"], "other-TranslateGemma-12b.gguf");
-    assert_eq!(m[1]["installed"], true);
+    assert_eq!((m[1]["id"].as_str(), m[1]["installed"].as_bool()), (Some("madlad400-3b-mt"), Some(false)));
+    assert_eq!(m[2]["id"], "other-TranslateGemma-12b.gguf");
+    assert_eq!((m[2]["installed"].as_bool(), m[2]["seq2seq"].as_bool()), (Some(true), Some(false)));
+}
+
+/// a64: an encoder-decoder model gets the plain text and the target in the role, never the written instruction of TranslateGemma.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a64_mt_the_route_sends_the_plain_text_to_the_dedicated_model() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let _ram = RamGuard::roomy();
+        let r = rig(Bug::None).await;
+        let tf = translator_fake(&r, false);
+        install_model(&r, crate::catalog::find("madlad400-3b-mt").unwrap().file);
+        let ask = |target: &str, beams: Option<u64>| json!({ "model": "madlad400-3b-mt", "source": "auto", "target": target, "text": " How are you? ", "beams": beams });
+        let (code, body) = translate(r.port, Some("t"), None, &ask("klingon", None)).await.unwrap();
+        assert!(code == 400 && body.contains("err_tr_lang_model"), "{code} {body}");
+        assert!(tf.asked.lock().unwrap().is_empty(), "a refused request reached the engine");
+        for (beams, role) in [(None, "translate:pap:1"), (Some(3), "translate:pap:3"), (Some(99), "translate:pap:4")] {
+            let (code, body) = translate(r.port, Some("t"), None, &ask("pap", beams)).await.unwrap();
+            assert_eq!(code, 200, "{body}");
+            assert_eq!(tf.asked.lock().unwrap().last().unwrap().0, vec![(role.to_string(), "How are you?".to_string())]);
+        }
+        assert!(r.fake.asked.lock().unwrap().is_empty(), "the CHAT engine was used by a translation");
+    })
+    .await
+    .expect("timed out");
 }
 
 /// The route accepts every catalog entry flagged `translation`, whatever its `native` flag says: the check goes through

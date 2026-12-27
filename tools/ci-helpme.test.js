@@ -74,7 +74,10 @@ test("catalogIds reads the ids of src/catalog.rs and qwen3-0.6b is among them", 
 
 test("buildStartBody has exactly the fields of StartBody and puts the models in download", () => {
   const b = H.buildStartBody({ models: ["qwen3-0.6b"], llama: true, gpu: false, clip: true, mlxDownload: ["x-mlx"] });
-  assert.deepStrictEqual(Object.keys(b).sort(), ["clip", "download", "gpu", "images", "llama", "mlx", "mlx_download", "models", "videos"]);
+  assert.deepStrictEqual(Object.keys(b).sort(), ["checks", "clip", "download", "gpu", "images", "llama", "mlx", "mlx_download", "models", "speed", "videos"]);
+  assert.strictEqual(b.speed, false, "off unless asked");
+  assert.strictEqual(H.buildStartBody({ models: [], speed: true }).speed, true);
+  assert.deepStrictEqual([b.checks, H.buildStartBody({ models: [], checks: true }).checks], [false, true]);
   assert.deepStrictEqual(b.download, ["qwen3-0.6b"]);
   assert.deepStrictEqual(b.models, []);
   assert.strictEqual(b.llama, true); assert.strictEqual(b.gpu, false); assert.strictEqual(b.clip, true);
@@ -98,6 +101,12 @@ test("summarizeReport keeps the machine lines and ALL items of Models, with one 
   assert.strictEqual(m2.variants_summary, null);
   assert.deepStrictEqual(s.counts, SAMPLE.counts);
   assert.ok(s.other_sections.some((x) => x.id === "gpu"));
+});
+
+test("the section of the fastest settings is kept uncut, lines and items", () => {
+  const lines = Array.from({ length: 60 }, (_, i) => "line " + i);
+  const s = H.summarizeReport({ sections: [{ id: "speed", title: "5b. Fastest settings of this computer", status: "FINDING", lines, items: [{ status: "PASS", name: "default (nothing changed)", detail: "the reference" }] }] });
+  assert.deepStrictEqual(s.other_sections.map((x) => [x.id, x.lines.length, x.items.length]), [["speed", 60, 1]]);
 });
 
 test("summarizeReport survives an empty or odd report", () => {

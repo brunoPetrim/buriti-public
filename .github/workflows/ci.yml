@@ -189,6 +189,18 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: node tools/ci-report.js run bench_repack -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
+      - name: VNNI kernels against the AVX2 ones (x86-64 only, says so when the processor has no VNNI; one run, NOT a speed claim)
+        if: always() && runner.arch == 'X64'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run bench_kernels_vnni -- cargo test --locked native::repack_vnni::tests::bench_kernels_vnni -- --ignored --exact --nocapture
+      - name: AVX-512 kernels against the VNNI and AVX2 ones (x86-64 only, says so when the processor has no AVX-512 VNNI; one run, NOT a speed claim)
+        if: always() && runner.arch == 'X64'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run bench_kernels_avx512 -- cargo test --locked native::repack_avx512::tests::bench_kernels_avx512 -- --ignored --exact --nocapture
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash

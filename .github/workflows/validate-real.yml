@@ -87,10 +87,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "macOS Apple Silicon ARM64 (Mac 1/4: tests)", os: macos-15, part: tests, required: "build,test", limit: 240 }
-          - { name: "macOS Apple Silicon ARM64 (Mac 2/4: release build and smoke test)", os: macos-15, part: release, required: "build_release", limit: 120 }
-          - { name: "macOS Apple Silicon ARM64 (Mac 3/4: real MLX and Gemma models)", os: macos-15, part: mlx, required: "build", limit: 240 }
-          - { name: "macOS Apple Silicon ARM64 (Mac 4/4: system certificate store)", os: macos-15, part: certs, required: "syscerts_build,syscerts_netcfg", limit: 120 }
+          - { name: "macOS Apple Silicon ARM64 (Mac 1/3: tests)", os: macos-15, part: tests, required: "build,test", limit: 240 }
+          # release and the certificate store share one Mac: free Macs are few, and a job that waits too long for one is cancelled by GitHub. Their step limits add up to 220 minutes
+          - { name: "macOS Apple Silicon ARM64 (Mac 2/3: release build, smoke test and system certificate store)", os: macos-15, part: release, required: "build_release,syscerts_build,syscerts_netcfg", limit: 260 }
+          - { name: "macOS Apple Silicon ARM64 (Mac 3/3: real MLX and Gemma models)", os: macos-15, part: mlx, required: "build", limit: 240 }
           - { name: "Linux ARM64 (real NEON, real models)", os: ubuntu-24.04-arm, part: all, required: "", limit: 280 }
           - { name: "Linux x86-64 (AVX2, real models)", os: ubuntu-latest, part: all, required: "", limit: 280 }
     steps:
@@ -884,7 +884,7 @@ jobs:
           note_data "disk after the downloads" info "$(free_gb) GB free"
       # ================= the operating-system certificate store feature (D138): LAST, because it recompiles and needs disk
       - name: cargo build --features system-certs (the operating-system certificate store; type-checked only on Windows so far)
-        if: always() && (matrix.part == 'all' || contains('|certs|', format('|{0}|', matrix.part)))
+        if: always() && (matrix.part == 'all' || contains('|release|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 45
         shell: bash
@@ -893,7 +893,7 @@ jobs:
           need_disk 3 "system-certs build" || exit 0
           node tools/ci-report.js run syscerts_build -- cargo build --locked --features system-certs
       - name: cargo test --features system-certs netcfg
-        if: always() && (matrix.part == 'all' || contains('|certs|', format('|{0}|', matrix.part)))
+        if: always() && (matrix.part == 'all' || contains('|release|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 45
         shell: bash

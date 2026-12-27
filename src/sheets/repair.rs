@@ -6,13 +6,14 @@
 //! - A repair only runs AFTER the checker refused the query as it was written (a query that passes is never touched).
 //! - A repair only renames a REFERENCE to something that already exists in the table or in the query, and only when exactly ONE thing can be meant.
 //!   Two candidates = no repair (the person gets the refusal and the model gets a second try). Nothing is added, removed or computed: no aggregate is
-//!   guessed (a `sum` without `expr` is NOT given a column), no condition is changed, no literal is touched (text under `"lit"` is skipped).
+//!   guessed (a `sum` without `expr` is NOT given a column when the table has several number columns), no condition is changed, no literal is touched (text under `"lit"` is skipped).
 //! - The rewritten query goes through the SAME checker again, so a repair can never open a power the language does not have.
 //! - Every repair is returned as a sentence and the answer shows it (`Answer::repairs`): the person sees what was changed.
 //!
 //! What is repaired: (1) a `"col"` name that matches no column but equals exactly one column when case, spaces, `_` and `-` are ignored;
 //! (2) an `order_by` `"by"` that matches no select item but (a) equals exactly one `as` name when `_`, `-`, spaces and case are ignored, or
-//! (b) names a column that exactly one select item uses, and that item has an `as` name.
+//! (b) names a column that exactly one select item uses, and that item has an `as` name; (3) a `sum` or `avg` without `expr` when the table has exactly
+//! one number column (a small model leaves it out again after being told, D524).
 
 use serde_json::Value as J;
 
@@ -156,11 +157,52 @@ fn fix_order_by(j: &mut J, t: &Table, reps: &mut Vec<String>) {
     }
 }
 
+/// (3) A total or an average with no column, in a table where only one column holds numbers.
+fn fix_missing_expr(j: &mut J, t: &Table, reps: &mut Vec<String>) {
+    let nums: Vec<&str> = t.cols.iter().filter(|c| c.ty.is_num()).map(|c| c.name.as_str()).collect();
+    if nums.is_empty() || (nums.len() != 1 && !plant(37)) {
+        return; // several could be meant
+    }
+    let name = nums[0].to_string();
+    let Some(sel) = j.get_mut("select").and_then(J::as_array_mut) else { return };
+    for it in sel.iter_mut().filter_map(J::as_object_mut) {
+        let agg = it.get("agg").and_then(J::as_str).unwrap_or("").to_string();
+        if matches!(agg.as_str(), "sum" | "avg") && !it.contains_key("expr") {
+            it.insert("expr".to_string(), serde_json::json!({ "col": name }));
+            if !plant(38) {
+                reps.push(format!("\"{agg}\" was given the only number column, \"{name}\""));
+            }
+        }
+    }
+}
+
+/// A query that groups by something the answer does not show gives nameless results ("3 results: 360; 175; 40", seen with two real models, D524).
+/// The groups are put in front of the select items. No number changes: the rows are the same, each one only says which group it is. This is the one
+/// change made to a query the checker accepted; `None` = nothing to add.
+pub fn show_groups(j: &J) -> Option<(J, String)> {
+    if plant(39) {
+        return None;
+    }
+    let same = |a: &J, b: &J| a.to_string().to_lowercase() == b.to_string().to_lowercase();
+    let sel = j.get("select")?.as_array()?;
+    let hidden: Vec<&J> = j.get("group_by")?.as_array()?.iter().filter(|k| !sel.iter().any(|it| it.get("agg").is_none() && it.get("expr").is_some_and(|e| same(e, k)))).collect();
+    if hidden.is_empty() || hidden.len() + sel.len() > crate::sheetq::MAX_SELECT {
+        return None;
+    }
+    let names: Vec<String> = hidden.iter().map(|k| k.get("col").and_then(J::as_str).map(|c| format!("\"{c}\"")).unwrap_or_else(|| k.to_string())).collect();
+    let mut all: Vec<J> = hidden.iter().map(|k| serde_json::json!({ "expr": k })).collect();
+    all.extend(sel.iter().cloned());
+    let mut out = j.clone();
+    out["select"] = J::Array(all);
+    Some((out, format!("{} was added to the answer, so that each result says what it belongs to", names.join(", "))))
+}
+
 /// The repaired query and the sentences that say what was changed (empty = nothing could be repaired safely).
 pub fn repair(j: &J, t: &Table) -> (J, Vec<String>) {
     let mut out = j.clone();
     let mut reps = Vec::new();
     fix_cols(&mut out, t, &mut reps);
+    fix_missing_expr(&mut out, t, &mut reps);
     fix_order_by(&mut out, t, &mut reps);
     (out, reps)
 }

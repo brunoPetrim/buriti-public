@@ -223,6 +223,7 @@ fn drive(t: &ChildRunner, spec: &Spec, ctl: &Control, on: &mut dyn FnMut(&Update
 
     let mut cmd = Command::new(&t.exe);
     cmd.args(&t.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    crate::hardening::scrub_secrets_std(&mut cmd);
     for (k, v) in &t.env {
         cmd.env(k, v);
     }

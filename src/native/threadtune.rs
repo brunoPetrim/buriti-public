@@ -1,4 +1,13 @@
-//! Autotuned thread count of the own engine (roadmap P22, round a55). WRITTEN, NOT MEASURED, OFF BY DEFAULT.
+//! Thread count of the own engine when the setting is "auto".
+//!
+//! 1. Cores all alike: one thread per logical processor (measured: one per physical core is 13 to 15% slower on the development laptop).
+//! 2. Two kinds of cores (`settle`, A68): the work is split in equal parts, so the slow cores can hold the fast ones back, or help; it depends on
+//!    the processor. Nothing is guessed: right after the load the model computes a few tokens with every logical processor and with the
+//!    performance cores only, and the faster way stays. Only on such processors (well under a second for a small model); the result is kept for
+//!    the next load of the same model size. `BURITI_AUTOTUNE_THREADS=0` turns this off. NEVER RUN on a real processor of this kind.
+//! 3. `BURITI_AUTOTUNE_THREADS=1`: the older experiment below.
+//!
+//! The experiment (roadmap P22, round a55), OFF BY DEFAULT:
 //!
 //! Today `threads = 0` ("auto" in the settings) means one thread per logical processor (`available_parallelism`): 4 threads on the 2 core,
 //! 4 thread development laptop, and every core of a hybrid processor (efficiency cores included; the rayon splits are equal, so the slowest
@@ -92,9 +101,126 @@ fn detect_perf_logical() -> Option<usize> {
     String::from_utf8_lossy(&out.stdout).trim().parse::<usize>().ok().filter(|&n| n >= 1)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+/// Windows: every core has an efficiency class; a higher one is a faster core (`GetLogicalProcessorInformationEx`, cores only).
+#[cfg(windows)]
+fn detect_perf_logical() -> Option<usize> {
+    extern "system" {
+        fn GetLogicalProcessorInformationEx(relation: i32, buffer: *mut u8, length: *mut u32) -> i32;
+    }
+    let mut len = 0u32;
+    // SAFETY: with no buffer the call only writes the size it needs.
+    unsafe { GetLogicalProcessorInformationEx(0, std::ptr::null_mut(), &mut len) };
+    if len == 0 || len > 1 << 20 {
+        return None;
+    }
+    let mut buf = vec![0u8; len as usize];
+    // SAFETY: `buf` has the `len` bytes the call may write.
+    if unsafe { GetLogicalProcessorInformationEx(0, buf.as_mut_ptr(), &mut len) } == 0 {
+        return None;
+    }
+    perf_of_classes(&core_classes(&buf[..(len as usize).min(buf.len())], std::mem::size_of::<usize>()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn detect_perf_logical() -> Option<usize> {
     None
+}
+
+/// `(efficiency class, logical processors)` of each core in the records Windows returns: relationship u32, size u32, flags u8, class u8, 20
+/// reserved bytes, group count u16, then one mask of `word` bytes (and 8 more bytes) per group.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn core_classes(buf: &[u8], word: usize) -> Vec<(u8, usize)> {
+    let mut out = Vec::new();
+    let mut p = 0;
+    while let Some(h) = buf.get(p..p + 32) {
+        let size = u32::from_le_bytes([h[4], h[5], h[6], h[7]]) as usize;
+        let groups = u16::from_le_bytes([h[30], h[31]]) as usize;
+        let Some(rec) = buf.get(p..p + size).filter(|_| size >= 32) else { break };
+        let bits = (0..groups).filter_map(|g| rec.get(32 + g * (word + 8)..32 + g * (word + 8) + word)).flatten().map(|b| b.count_ones() as usize).sum();
+        if h[..4] == [0; 4] {
+            out.push((h[9], bits));
+        }
+        p += size;
+    }
+    out
+}
+
+/// The logical processors of the top class; `None` when all the cores are alike.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn perf_of_classes(cores: &[(u8, usize)]) -> Option<usize> {
+    let top = cores.iter().map(|c| c.0).max()?;
+    if cores.iter().all(|c| c.0 == top) {
+        return None;
+    }
+    let n = cores.iter().filter(|c| c.0 == top || plant68(1)).map(|c| c.1).sum();
+    (n > 0).then_some(n)
+}
+
+/// Seconds of a few decoded tokens and of one batch of a prompt.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Times {
+    pub decode: f64,
+    pub prefill: f64,
+}
+
+/// Are the performance cores alone the better choice? They must win where the person waits the longest, the writing of the answer, by more than
+/// the noise, without making the reading of the prompt much slower.
+pub(crate) fn perf_only_wins(all: Times, perf: Times) -> bool {
+    let faster = perf.decode * 1.05 < all.decode || plant68(2);
+    faster && perf.prefill < all.prefill * 1.25
+}
+
+/// On a processor with two kinds of cores: the pool and the number of threads to use, measured with the loaded model. Else what came in.
+pub(crate) fn settle(model: &super::model::Model, pool: rayon::ThreadPool, threads: usize) -> (rayon::ThreadPool, usize) {
+    if std::env::var_os("BURITI_AUTOTUNE_THREADS").is_some_and(|v| !v.is_empty()) {
+        return (pool, threads); // turned off, or the older experiment chose already
+    }
+    let Some(perf) = topology().perf_logical.filter(|&p| p >= 1 && p < threads) else { return (pool, threads) };
+    static KNOWN: std::sync::Mutex<Vec<((usize, usize, usize), usize)>> = std::sync::Mutex::new(Vec::new());
+    let key = (model.cfg.n_layer, model.cfg.n_embd, model.cfg.n_ff);
+    let known = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key).map(|(_, n)| *n);
+    let Ok(small) = rayon::ThreadPoolBuilder::new().num_threads(perf).build() else { return (pool, threads) };
+    let n = known.unwrap_or_else(|| {
+        let mut all = measure(model, &pool);
+        let mut few = measure(model, &small);
+        // the first run also paid for pages that were not in memory: once more, the best of two
+        let again = (measure(model, &pool), measure(model, &small));
+        all = Times { decode: all.decode.min(again.0.decode), prefill: all.prefill.min(again.0.prefill) };
+        few = Times { decode: few.decode.min(again.1.decode), prefill: few.prefill.min(again.1.prefill) };
+        let n = if perf_only_wins(all, few) { perf } else { threads };
+        eprintln!("[native] two kinds of cores: {threads} threads decode in {:.1} ms and read 32 tokens in {:.0} ms, {perf} threads in {:.1} ms and {:.0} ms; using {n}", all.decode * 1e3, all.prefill * 1e3, few.decode * 1e3, few.prefill * 1e3);
+        KNOWN.lock().unwrap_or_else(|e| e.into_inner()).push((key, n));
+        n
+    });
+    if n == perf { (small, perf) } else { (pool, threads) }
+}
+
+/// One batch of 32 tokens and 4 single ones in a cache of their own (nothing of a conversation is touched).
+fn measure(model: &super::model::Model, pool: &rayon::ThreadPool) -> Times {
+    let mut s = model.new_session(64);
+    let toks: Vec<u32> = (0..32u32).map(|i| (i * 37 + 11) % model.cfg.n_vocab.max(1) as u32).collect();
+    pool.install(|| {
+        let t = std::time::Instant::now();
+        model.forward_batch(&mut s, &toks, 0, true);
+        let prefill = t.elapsed().as_secs_f64();
+        let mut decode = f64::MAX;
+        for i in 0..4 {
+            let t = std::time::Instant::now();
+            model.forward(&mut s, toks[i], 32 + i, true);
+            decode = decode.min(t.elapsed().as_secs_f64());
+        }
+        Times { decode, prefill }
+    })
+}
+
+/// Test hook `BURITI_PLANT_A68_THREADS`: 1 = every class counts as the top one, 2 = the time of the decode is not looked at.
+#[cfg(test)]
+fn plant68(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A68_THREADS").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+fn plant68(_n: u32) -> bool {
+    false
 }
 
 /// The topology of this machine (read once).
@@ -189,6 +315,50 @@ mod tests {
         assert_eq!(perf_count(&[5000, 5000, 3800, 3800, 3800, 3800]), Some(2));
         assert_eq!(perf_count(&[1024, 1024, 512, 512, 1024, 512]), Some(3));
         assert_eq!(perf_count(&[4900, 4900, 4000, 4000]), Some(2), "an efficiency class at 82% of the best is still a class");
+    }
+
+    /// One core as Windows describes it.
+    fn core(class: u8, masks: &[u64]) -> Vec<u8> {
+        let mut r = vec![0u8; 32];
+        r[4..8].copy_from_slice(&((32 + 16 * masks.len()) as u32).to_le_bytes());
+        r[9] = class;
+        r[30..32].copy_from_slice(&(masks.len() as u16).to_le_bytes());
+        for m in masks {
+            r.extend_from_slice(&m.to_le_bytes());
+            r.extend_from_slice(&[0; 8]);
+        }
+        r
+    }
+
+    #[test]
+    fn threadtune_the_records_of_windows_give_the_threads_of_the_fast_cores() {
+        // 2 fast cores of two threads, 4 slow ones of one
+        let mut b = Vec::new();
+        for m in [0b11u64, 0b1100] {
+            b.extend(core(1, &[m]));
+        }
+        for i in 4..8 {
+            b.extend(core(0, &[1 << i]));
+        }
+        assert_eq!(core_classes(&b, 8), vec![(1, 2), (1, 2), (0, 1), (0, 1), (0, 1), (0, 1)]);
+        assert_eq!(perf_of_classes(&core_classes(&b, 8)), Some(4));
+        assert_eq!(perf_of_classes(&core_classes(&[core(0, &[3]), core(0, &[12])].concat(), 8)), None, "all alike");
+        assert_eq!(core_classes(&core(1, &[1, 3]), 8), vec![(1, 3)], "a core of two groups");
+        // cut or wrong records end the reading, without a crash
+        assert_eq!(core_classes(&b[..b.len() - 1], 8).len(), 5);
+        let mut zero = core(1, &[1]);
+        zero[4..8].fill(0);
+        assert!(core_classes(&zero, 8).is_empty() && core_classes(&[], 8).is_empty());
+        assert_eq!(perf_of_classes(&[]), None);
+    }
+
+    #[test]
+    fn threadtune_the_fast_cores_alone_must_really_win() {
+        let t = |decode, prefill| Times { decode, prefill };
+        assert!(perf_only_wins(t(0.10, 0.5), t(0.08, 0.55)));
+        assert!(!perf_only_wins(t(0.10, 0.5), t(0.098, 0.5)), "within the noise");
+        assert!(!perf_only_wins(t(0.10, 0.5), t(0.12, 0.4)), "slower writing");
+        assert!(!perf_only_wins(t(0.10, 0.5), t(0.08, 0.7)), "the prompt would take much longer");
     }
 
     #[test]

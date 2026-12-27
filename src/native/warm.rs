@@ -97,11 +97,8 @@ pub(super) fn warm_prefix(model: &Model, gpu: Option<&Gpu>, prefix: &[u32], mut 
             #[cfg(feature = "gpu")]
             if let Some(g) = gpu {
                 let end = (done + STEP_TOKENS.min(g.prefill_capacity())).min(prefix.len());
-                match g.prefill_part(&prefix[done..end], done, false) {
-                    Ok(_) => {
-                        sess.tokens.extend_from_slice(&prefix[done..end]);
-                        done = end;
-                    }
+                match gpu_run::prefill(model, g, sess, &prefix[..end], done, false, &|| false) {
+                    Ok(at) => done = at,
                     Err(_) => {
                         sess.tokens.clear(); // the GPU cache may be half written
                         result = Some(Warm::Interrupted(done));

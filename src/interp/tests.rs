@@ -20,6 +20,7 @@
 //!  18 mean divides by the whole length            -> aggregates_and_sorting
 //!  19 group_by loses the order of first appearance -> a_table_is_read_by_columns_rows_and_groups
 //!  20 the nesting limit of values is off          -> values_cannot_nest_without_limit
+//!  21 `-=` adds, 22 `not in` is read as `in`, 23 `x.sort();` is accepted and does nothing, 24 a field of a list is refused, 25 `sort_desc(l, "k")` sorts ascending -> a67_habits_of_other_languages_are_read_as_the_same_program
 
 use std::{path::Path, time::Duration};
 
@@ -418,6 +419,46 @@ fn values_cannot_nest_without_limit() {
 }
 
 // ------------------------------------------------------------------------------------------------ the check before running
+
+/// Forms that small models write out of habit (D524): each is read as the form of the language and gives the same result. Plants 21 to 23.
+#[test]
+fn a67_habits_of_other_languages_are_read_as_the_same_program() {
+    for (habit, plain) in [
+        ("let x = 5;\nx += 2;\nx -= 10;\nprint(x);", "let x = 5;\nx = x + 2;\nx = x - 10;\nprint(x);"),
+        ("let x = 9;\nx -= 2 - 1;\nprint(x);", "let x = 9;\nx = x - (2 - 1);\nprint(x);"),
+        ("let m = {a: 1};\nm[\"a\"] += 2;\nm.a += 3;\nprint(m);", "let m = {a: 6};\nprint(m);"),
+        ("let l = [];\nl.append(3);\nl.append(1);\nprint(l, l.len(), l.sort(), \" A b \".trim().lower());", "print([3, 1], 2, [1, 3], \"a b\");"),
+        ("let l = [1, 2];\nprint(1 in l, 3 in l, 3 not in l, 1 not in l, not 1 in l, \"b\" in \"abc\", \"k\" in {k: 0});", "print(true, false, true, false, false, true, true);"),
+        ("let m = {a: 1, b: 4};\nprint(sum(m), mean(m), max(values(m)), m.values(), m.get(\"z\", 7));", "print(5, 2.5, 4, [1, 4], 7);"),
+        ("for x in [1, 2, 3] { if x in [1, 3] { print(x); } }", "print(1);\nprint(3);"),
+    ] {
+        assert_eq!(out(habit), out(plain), "{habit}");
+    }
+    // a row by position, and `filter` without a comparison
+    assert_eq!(out_t("print(rows()[0][0] == rows()[0][columns()[0]], rows()[0][-1] == rows()[0][columns()[len(columns()) - 1]]);"), "true true\n");
+    assert_eq!(out_t("let c = columns()[0];\nlet v = rows()[0][c];\nprint(len(filter(rows(), c, v)) == len(filter(rows(), c, \"==\", v)), len(filter(rows(), c, v)) > 0);"), "true true\n");
+    assert_eq!(out_t("let c = columns()[0];\nprint(rows().city == pluck(rows(), \"city\"), len(filter(rows(), c, rows()[0][c]).city) > 0);"), "true true\n");
+    let l = "let l = [{k: 2}, {k: 3}, {k: 1}];\n";
+    assert_eq!(out(&format!("{l}print(l.k, sort(l, \"k\").k, sort_desc(l, \"k\").k);")), "[2, 3, 1] [1, 2, 3] [3, 2, 1]\n");
+    for bad in ["[1, 2].k;", "sort([1, 2], \"k\");"] {
+        assert!(run_with(bad, &lim()).is_err(), "{bad}");
+    }
+    for bad in ["rows()[0][99];", "filter(rows(), columns()[0], \">=\");"] {
+        assert!(super::run(bad, Some(table()), &lim()).is_err(), "{bad}");
+    }
+    // in other languages these change the list in place; here they would do nothing, so they are refused with the way to write it
+    for bad in ["let l = [2, 1];\nl.sort();\nprint(l);", "let l = [2, 1];\nl.reverse();\nprint(l);"] {
+        let e = verify_source(bad, &lim()).err().unwrap_or_else(|| panic!("not refused: {bad}"));
+        assert!(code(&e) == "err_interp_syntax" && english(&e).contains("x = "), "{}", english(&e));
+    }
+    assert_eq!(out("let l = [2, 1];\nl.append(0);\nprint(sort(l));"), "[0, 1, 2]\n");
+    // no new power: a method is a function of the language or nothing, and only a variable can be appended to
+    for bad in ["\"x\".open();", "rows().system();", "[1].append(2);", "let m = {a: []};\nm.a.append(1);", "let x = 1;\nx += ;", "3 += 1;", "let x = 1;\nlet y = x in;", "y += 1;"] {
+        assert!(verify_source(bad, &lim()).is_err(), "{bad}");
+    }
+    let (c, _) = fails("max({a: 1});", &lim());
+    assert_eq!(c, "err_interp_runtime", "the largest of a map is its key in one language and its value in another: refused");
+}
 
 #[test]
 fn the_verifier_refuses_what_is_outside_the_language() {

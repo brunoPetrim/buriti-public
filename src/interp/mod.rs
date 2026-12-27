@@ -23,11 +23,14 @@
 //! Test hook: `BURITI_PLANT_A55_INTERP=<n>` (test and dev builds only; read ONCE per process). The ids are listed in `tests.rs`.
 
 pub mod api;
+pub mod ask;
 pub mod child;
 pub mod eval;
 pub mod lex;
 pub mod parse;
 pub mod verify;
+#[cfg(test)]
+mod ask_tests;
 #[cfg(test)]
 mod tests;
 

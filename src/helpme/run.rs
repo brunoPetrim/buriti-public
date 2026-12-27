@@ -31,10 +31,17 @@ pub async fn run(st: Shared, job: Arc<Job>, private: crate::report::Private) {
     job.set_header(vec![
         format!("Buriti version: {}", env!("CARGO_PKG_VERSION")),
         format!("Date (UTC): {}", utc_iso(job.started_unix)),
-        format!("Options: installed models {:?}, to download {:?}, llama.cpp comparison {}, GPU tests {}", job.opts.models, job.opts.download, job.opts.llama, job.opts.gpu),
+        format!("Options: installed models {:?}, to download {:?}, llama.cpp comparison {}, GPU tests {}, fastest settings {}", job.opts.models, job.opts.download, job.opts.llama, job.opts.gpu, job.opts.speed),
         format!("MLX folders: installed {:?}, to download {:?}", job.opts.mlx, job.opts.mlx_download),
         format!("Photo search model: {}, image models: {:?}, video models: {:?}", job.opts.clip, job.opts.images, job.opts.videos),
+        format!("Extra checks: {}, bigger models: {:?}{}", job.opts.checks, job.opts.bigger, if job.opts.delete_after { "; what this battery downloads is deleted after the tests" } else { "" }),
+        format!("Added because no model of that kind was installed: {:?}", job.opts.add),
     ]);
+
+    // what is not there yet: only these may be deleted at the end
+    let fetched: Vec<String> = job.opts.download.iter().map(|i| format!("gguf:{i}")).chain(job.opts.mlx_download.iter().map(|i| format!("mlx:{i}"))).chain(job.opts.add.iter().cloned()).chain(job.opts.bigger.iter().cloned()).filter(|k| !steps::bigger::is_there(&st, k)).collect();
+
+    let clip_fetched = job.opts.clip && !crate::photos::installed(&st.paths.models);
 
     let c2 = ctx.clone();
     let s2 = saved.clone();
@@ -52,7 +59,22 @@ pub async fn run(st: Shared, job: Arc<Job>, private: crate::report::Private) {
     } else {
         job.note("Your settings are as they were before the battery.");
     }
-    if !job.opts.download.is_empty() || !job.opts.mlx_download.is_empty() {
+    if job.opts.delete_after {
+        ctx.st.whisper.stop().await; // it may hold its file open
+        let (mut gone, mut failed) = steps::bigger::remove_all(&st, &fetched);
+        if clip_fetched && crate::photos::installed(&st.paths.models) {
+            match std::fs::remove_dir_all(crate::photos::model_dir(&st.paths.models)) {
+                Ok(()) => gone.push(crate::photos::MODEL_NAME.to_string()),
+                Err(e) => failed.push(format!("{} ({})", crate::photos::MODEL_NAME, steps::clip(&e.to_string(), 120))),
+            }
+        }
+        if !gone.is_empty() {
+            job.note(&format!("Deleted again, as chosen: {}.", gone.join(", ")));
+        }
+        if !failed.is_empty() {
+            job.note(&format!("Could NOT be deleted: {}. Delete them in the Models tab.", failed.join(", ")));
+        }
+    } else if !fetched.is_empty() || clip_fetched {
         job.note("The models downloaded for the battery were kept in the models folder: delete them in the Models tab if you do not want them.");
     }
     match res {
@@ -74,14 +96,14 @@ pub async fn run(st: Shared, job: Arc<Job>, private: crate::report::Private) {
 
 /// Downloads the catalog models the user ticked, one at a time (each checked by the download code's SHA-256 test). Failures are reported
 /// and the others go on. A stop cancels the running download.
-async fn download_all(ctx: &Ctx, out: &mut Vec<ModelRef>) {
+pub async fn download_list(ctx: &Ctx, ids: &[String], out: &mut Vec<ModelRef>) {
     let j = &ctx.job;
-    if j.opts.download.is_empty() {
+    if ids.is_empty() {
         return;
     }
     j.set_state("downloading");
     j.step("models", "Downloading the models you chose");
-    for id in &j.opts.download {
+    for id in ids {
         if j.stopped() {
             return;
         }
@@ -141,14 +163,14 @@ async fn download_all(ctx: &Ctx, out: &mut Vec<ModelRef>) {
 
 /// The same for the MLX folders the user ticked (the existing folder download: every file SHA-256 checked, renamed into place only when
 /// all are verified). The ids that end installed are tested by `steps::mlx` (the battery looks the folders up again afterwards).
-async fn download_mlx(ctx: &Ctx) {
+pub async fn download_mlx_list(ctx: &Ctx, ids: &[String]) {
     let j = &ctx.job;
-    if j.opts.mlx_download.is_empty() {
+    if ids.is_empty() {
         return;
     }
     j.set_state("downloading");
     j.step("mlx", "Downloading the MLX folders you chose");
-    for id in &j.opts.mlx_download {
+    for id in ids {
         if j.stopped() {
             return;
         }
@@ -210,12 +232,12 @@ async fn download_mlx(ctx: &Ctx) {
 }
 
 /// The rows of the page for the photo search model and the image models.
-fn job_extra_names(o: &super::job::Options) -> Vec<String> {
+fn job_extra_names(o: &super::job::Options, images: &[String]) -> Vec<String> {
     let mut v: Vec<String> = vec![];
     if o.clip {
         v.push(crate::photos::MODEL_NAME.to_string());
     }
-    v.extend(o.images.iter().filter_map(|id| crate::imagegen::catalog::find(id)).map(|e| e.name.to_string()));
+    v.extend(images.iter().filter_map(|id| crate::imagegen::catalog::find(id)).map(|e| e.name.to_string()));
     v.extend(o.videos.iter().filter_map(|id| crate::videogen::catalog::find(id)).map(|e| e.name.to_string()));
     v
 }
@@ -231,6 +253,14 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
         return;
     }
 
+    // one small model of each kind that was missing: they are then tested like the installed ones
+    steps::bigger::add_all(ctx).await;
+    if j.stopped() {
+        return;
+    }
+    let mut images = j.opts.images.clone();
+    images.extend(j.opts.add.iter().filter(|k| steps::bigger::is_there(&ctx.st, k)).filter_map(|k| k.strip_prefix("image:")).map(str::to_string));
+
     // the models to test: the installed ones the user ticked, then the downloaded ones, smallest first
     let inst = plan::installed(&ctx.st).await;
     // every installed embedding model gets its vectors recorded (no choice on the page: they are small and already there)
@@ -240,19 +270,25 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
         &models
             .iter()
             .map(|m| m.name.clone())
-            .chain(j.opts.download.iter().filter_map(|id| crate::catalog::find(id)).map(|e| e.file.to_string()))
+            .chain(j.opts.download.iter().filter_map(|id| crate::catalog::find(id)).filter(|e| !steps::translate::is_one(e)).map(|e| e.file.to_string()))
             .chain(j.opts.mlx.iter().cloned())
             .chain(j.opts.mlx_download.iter().map(|id| format!("mlx/{id}")))
-            .chain(job_extra_names(&j.opts))
+            .chain(job_extra_names(&j.opts, &images))
             .chain(embedders.iter().map(|e| e.name.to_string()))
+            .chain(steps::bigger::row_names(&j.opts.bigger))
+            // the translation models: the installed ones (tested like the embedders) and the ones chosen for download
+            .chain(crate::catalog::CATALOG.iter().filter(|e| steps::translate::is_one(e) && (crate::catalog::is_installed(&ctx.st.paths.models, e) || j.opts.download.iter().any(|d| d == e.id))).map(|e| e.name.to_string()))
             .collect::<Vec<_>>(),
     );
     let mut downloaded = vec![];
-    download_all(ctx, &mut downloaded).await;
+    download_list(ctx, &j.opts.download, &mut downloaded).await;
+    // they cannot chat: never in the list of chat models
+    downloaded.retain(|d| !crate::catalog::find(&d.id).is_some_and(steps::translate::is_one));
+    let translators = steps::translate::installed(&ctx.st.paths.models);
     if j.stopped() {
         return;
     }
-    download_mlx(ctx).await;
+    download_mlx_list(ctx, &j.opts.mlx_download).await;
     if j.stopped() {
         return;
     }
@@ -271,8 +307,8 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     }
     models.sort_by_key(|m| m.size);
     j.set_state("running");
-    j.progress(0, (models.len() + mlx_refs.len() + j.opts.images.len() + j.opts.videos.len() + embedders.len()) as u32 +u32::from(j.opts.clip) + u32::from(j.opts.gpu) + u32::from(j.opts.llama));
-    if models.is_empty() && mlx_refs.is_empty() && !j.opts.clip && j.opts.images.is_empty() && j.opts.videos.is_empty() {
+    j.progress(0, (models.len() + mlx_refs.len() + images.len() + j.opts.videos.len() + embedders.len() + translators.len()) as u32 + u32::from(j.opts.clip) + u32::from(j.opts.gpu) + u32::from(j.opts.llama) + u32::from(j.opts.speed) + 4 * u32::from(j.opts.checks) + j.opts.bigger.len() as u32);
+    if models.is_empty() && mlx_refs.is_empty() && !j.opts.clip && images.is_empty() && j.opts.add.is_empty() && j.opts.videos.is_empty() && translators.is_empty() && !j.opts.speed && j.opts.bigger.is_empty() {
         j.item("models", Status::Fail, "models", "no model could be tested (a download failed or the models disappeared)", None);
     }
 
@@ -319,9 +355,9 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
         steps::extra::photo_search(ctx).await;
         j.tick();
     }
-    if !j.opts.images.is_empty() && !j.stopped() {
+    if !images.is_empty() && !j.stopped() {
         ctx.stop_engine().await;
-        steps::extra::image_models(ctx).await;
+        steps::extra::image_models(ctx, &images).await;
     }
     if !j.opts.videos.is_empty() && !j.stopped() {
         ctx.stop_engine().await;
@@ -331,6 +367,33 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
         ctx.stop_engine().await;
         steps::embed::run(ctx, &embedders).await;
     }
+    if !translators.is_empty() && !j.stopped() {
+        ctx.stop_engine().await;
+        steps::translate::run(ctx, &translators).await;
+    }
+    if j.opts.checks {
+        // short ones first; each leaves its result on disk before the next begins
+        steps::checks::files(ctx).await;
+        j.tick();
+        if !j.stopped() {
+            steps::checks::net(ctx).await;
+            j.tick();
+        }
+        if !j.stopped() {
+            steps::speech::run(ctx).await;
+            j.tick();
+        }
+        if !j.stopped() {
+            let small = done.iter().filter(|(m, o)| o.loaded && m.size / 1_048_576 <= steps::speed::MAX_MB).min_by_key(|(m, _)| m.size).map(|(m, _)| m);
+            steps::memory::run(ctx, small).await;
+            j.tick();
+        }
+        if !j.stopped() {
+            let tested: Vec<_> = done.iter().filter(|(m, o)| o.loaded && m.size / 1_048_576 <= steps::speed::MAX_MB).map(|(m, _)| m).collect();
+            steps::train::run(ctx, &tested).await;
+            j.tick();
+        }
+    }
     if j.opts.gpu && !j.stopped() {
         steps::gpu::run(ctx, &done).await;
         j.tick();
@@ -338,5 +401,14 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     if j.opts.llama && !j.stopped() {
         steps::llama::run(ctx, &done, saved).await;
         j.tick();
+    }
+    // last: it heats the computer, and the steps above should not be measured on a hot one
+    if j.opts.speed && !j.stopped() {
+        steps::speed::run(ctx, &done, saved).await;
+        j.tick();
+    }
+    // the longest and riskiest step: everything above is already in the saved report
+    if !j.opts.bigger.is_empty() && !j.stopped() {
+        steps::bigger::run(ctx, saved).await;
     }
 }

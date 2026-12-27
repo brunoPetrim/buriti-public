@@ -17,13 +17,23 @@ use super::{golden::Tok, job::Job};
 use crate::{config::Settings, report::Private, server::{active, Shared}};
 
 pub mod api;
+pub mod bigger;
+pub mod checks;
+pub mod child;
 pub mod embed;
 pub mod extra;
 pub mod gpu;
 pub mod llama;
 pub mod machine;
+pub mod memory;
 pub mod mlx;
 pub mod model;
+pub mod speech;
+pub mod speed;
+pub mod speed_hooks;
+mod speed_machine;
+pub mod train;
+pub mod translate;
 pub mod variants;
 pub mod video;
 
@@ -318,6 +328,7 @@ pub fn run_settings(saved: &Settings, kind: &str, processor: &str, model: &str, 
     s.model = model.to_string();
     s.model_path = model_path.to_string();
     s.gpu_layers = 0;
+    s.native_gpu_layers = 0; // the own engine decides (a number the user chose would divide the model in the GPU step); ignored on the CPU
     s.idle_unload = "never".to_string();
     s.idle_models = Default::default();
     s.lora = Vec::new();

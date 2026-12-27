@@ -176,8 +176,8 @@ pub fn command_for(id: u32) -> Option<Command> {
 
 /// What `start` needs from the server.
 pub struct StartArgs {
-    /// The page address with the session token (what the browser is opened with).
-    pub url: String,
+    /// The port of the page ("Open" shows it through `cli::boot::open_page`).
+    pub port: u16,
     pub paths: crate::config::Paths,
     /// Signalled by "Quit": the server stops gracefully, as with Ctrl+C.
     pub quit: Arc<tokio::sync::Notify>,
@@ -394,7 +394,7 @@ mod win {
     const ICON_ID: u32 = 1;
 
     struct Ctx {
-        url: String,
+        port: u16,
         paths: crate::config::Paths,
         quit: std::sync::Arc<tokio::sync::Notify>,
     }
@@ -500,7 +500,7 @@ mod win {
 
     fn run(ctx: &Ctx, cmd: Option<Command>) {
         match cmd {
-            Some(Command::Open) => crate::cli::boot::open_browser(&ctx.url),
+            Some(Command::Open) => crate::cli::boot::open_page(ctx.port),
             Some(Command::ToggleAutostart) => {
                 let on = matches!(crate::autostart::report(), Ok(r) if r.status != crate::autostart::Status::Off);
                 // a moved entry counts as on: the click then turns it off (the owner can turn it on again to repair it)
@@ -618,8 +618,8 @@ mod win {
     }
 
     pub fn start(args: StartArgs) -> Option<Handle> {
-        let StartArgs { url, paths, quit } = args;
-        CTX.set(Ctx { url, paths, quit }).ok()?;
+        let StartArgs { port, paths, quit } = args;
+        CTX.set(Ctx { port, paths, quit }).ok()?;
         let (tx, rx) = std::sync::mpsc::channel();
         let join = std::thread::Builder::new().name("tray".into()).spawn(move || thread_main(tx)).ok()?;
         match rx.recv_timeout(std::time::Duration::from_secs(5)) {
@@ -796,7 +796,7 @@ mod tests {
         if cfg!(windows) || cfg!(target_os = "linux") {
             return; // on Windows the real guard looks for the taskbar; on Linux the tray is real (tray_linux.rs); the pure guard is tested above
         }
-        let args = StartArgs { url: "http://127.0.0.1:1/".into(), paths: crate::config::Paths::from_env(), quit: Arc::new(tokio::sync::Notify::new()) };
+        let args = StartArgs { port: 1, paths: crate::config::Paths::from_env(), quit: Arc::new(tokio::sync::Notify::new()) };
         assert!(start(true, false, args).is_none());
     }
 }

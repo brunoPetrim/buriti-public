@@ -9,6 +9,7 @@
 //!   `model` (G8): a whole decoder model on the GPU, one token per submission (`GpuModel`).
 //!   `gemm` (G9): the batched matrix product for prefill, one kernel for all weight formats. `batch` (G9): the batched RoPE, bias, KV
 //!   append and causal attention.
+//!   `fast` (a68): faster variants of the matvec and gemm kernels, proved and timed when a model opens; `--gpu-fast` measures them.
 //! - this file: the old `nvidia-smi` detection (kept as the source of VRAM size, which wgpu does not
 //!   report), the merge of both sources for `/api/system`, and the `--gpu-info` CLI entry point.
 
@@ -19,6 +20,7 @@ pub mod bench;
 #[cfg(feature = "gpu")]
 pub mod batch;
 pub mod choose;
+pub mod fast;
 #[cfg(feature = "gpu")]
 pub mod gemm;
 #[cfg(feature = "gpu")]
@@ -114,6 +116,7 @@ pub async fn probe_isolated(selector: &str, limit: Duration) -> Result<ProbeResu
     let exe = std::env::current_exe().map_err(|e| format!("cannot locate the executable: {e}"))?;
     let mut cmd = Command::new(exe);
     cmd.args([GPU_PROBE_ARG, selector]).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    crate::hardening::scrub_secrets_tokio(&mut cmd);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     match tokio::time::timeout(limit, cmd.output()).await {
@@ -173,6 +176,7 @@ async fn run_child() -> Discovery {
     };
     let mut cmd = Command::new(exe);
     cmd.args([GPU_INFO_ARG, "--json"]).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    crate::hardening::scrub_secrets_tokio(&mut cmd);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     match tokio::time::timeout(Duration::from_secs(20), cmd.output()).await {

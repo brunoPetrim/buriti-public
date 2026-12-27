@@ -210,7 +210,7 @@ fn outside(q: &str, it: &Intents) -> Option<&'static str> {
 
 // ------------------------------------------------------------------------------------------------ the models
 
-const COMPLETION_ONLY: &[&str] = &["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b"];
+pub(crate) const COMPLETION_ONLY: &[&str] = &["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b"];
 /// built to read scans and pages
 const READS_DOCUMENTS: &[&str] = &["glm-ocr", "granite-docling-258m", "qwen3vl-2b"];
 /// image models that are not for general chat
@@ -255,7 +255,7 @@ fn score(e: &CatalogEntry, it: &Intents, non_english: bool) -> Option<(f32, Vec<
     add(it.ocr && READS_DOCUMENTS.contains(&e.id), 10.0, "ocr");
     add(it.vision && sees, 10.0, "vision");
     add(it.audio && hears, if audio_only { 11.0 } else { 10.0 }, "audio");
-    add(it.embed && e.embedding && !e.rerank && !e.decision, 10.0, "embed");
+    add(it.embed && e.embedding && !e.rerank && !e.decision && !e.translation, 10.0, "embed");
     add(it.rerank && e.rerank, 10.0, "rerank");
     add(code_intent && e.coding && !completion, 15.0, "code");
     add(code_intent && chat && !e.coding && thinks, 9.0, "code");

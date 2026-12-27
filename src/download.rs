@@ -14,7 +14,6 @@ use std::{
     time::Duration,
 };
 
-use futures_util::StreamExt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
@@ -124,6 +123,43 @@ mod pin_tests {
         assert_eq!(safe_unix_mode(0o750), 0o750, "an ordinary mode is kept (the server must stay executable)");
     }
 
+    /// PARSE-12: a small package that unpacks to a huge one is stopped, and an ordinary one is not touched by the limit.
+    #[test]
+    fn a63_a_package_that_unpacks_to_too_much_is_stopped() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("buriti-a63-unpack-{}", crate::history::HistoryStore::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = vec![0u8; 300_000];
+        // tar.gz
+        let mut b = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(big.len() as u64);
+        h.set_mode(0o644);
+        b.append_data(&mut h, "pkg/a.bin", &big[..]).unwrap();
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&b.into_inner().unwrap()).unwrap();
+        let tgz = dir.join("p.tar.gz");
+        std::fs::write(&tgz, enc.finish().unwrap()).unwrap();
+        assert!(extract_tar_gz_capped(&tgz, &dir.join("t1"), 200_000).is_err());
+        extract_tar_gz_capped(&tgz, &dir.join("t2"), 1_000_000).unwrap();
+        assert_eq!(std::fs::metadata(dir.join("t2").join("pkg").join("a.bin")).unwrap().len(), 300_000);
+        // zip: the limit counts all the files together
+        let zp = dir.join("p.zip");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zp).unwrap());
+        for n in ["a.bin", "b.bin"] {
+            z.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(&big).unwrap();
+        }
+        z.finish().unwrap();
+        for d in ["z1", "z2"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        assert!(extract_zip_capped(&zp, &dir.join("z1"), 400_000).is_err());
+        extract_zip_capped(&zp, &dir.join("z2"), 700_000).unwrap();
+        assert_eq!(std::fs::metadata(dir.join("z2").join("b.bin")).unwrap().len(), 300_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The same through a real tar.gz, Unix only (Windows has no such bits).
     #[cfg(unix)]
     #[test]
@@ -192,6 +228,20 @@ pub struct Downloads {
     /// client of the Hugging Face downloads (split models, models added by address, D131): follows redirects only to the
     /// hosts of `crate::hf::url_allowed`, never to another scheme
     hf_http: Mutex<(u64, reqwest::Client)>,
+}
+
+/// `f`, or the "cancelled" error as soon as the person cancels (a piece of a file can take a while to come).
+async fn or_cancel<T>(cancel: &AtomicBool, f: impl std::future::Future<Output = T>) -> Result<T, String> {
+    let flag = async {
+        while !cancel.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        v = f => Ok(v),
+        _ = flag => Err(coded("err_cancelled", &[], "cancelled")),
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -354,15 +404,16 @@ impl Downloads {
         }
         let mut file = tokio::fs::File::create(dest).await.map_err(|e| e.to_string())?;
         let mut hasher = Sha256::new();
-        let mut stream = resp.bytes_stream();
+        let size = if max > 0 { max } else { resp.content_length().unwrap_or(0) };
+        // the bytes in order, over one or several connections; it has the stall guard inside
+        let mut body = ranges::Body::new(ranges::Plan::from_env(), self.http(), url, resp, 0, size);
         let mut done = 0u64;
         loop {
-            // a second guard besides the client's read timeout: no chunk in STALL_SECS is a stalled connection
-            let Some(chunk) = crate::netfail::within(url, stream.next()).await? else { break };
+            let Some(chunk) = or_cancel(cancel, body.next()).await? else { break };
             if cancel.load(Ordering::Relaxed) {
                 return Err(coded("err_cancelled", &[], "cancelled"));
             }
-            let c = chunk.map_err(|e| crate::netfail::from_stream(url, &e))?;
+            let c = chunk?;
             hasher.update(&c);
             file.write_all(&c).await.map_err(|e| e.to_string())?;
             done += c.len() as u64;
@@ -372,7 +423,7 @@ impl Downloads {
                 let name = dest.file_name().map(|n| n.to_string_lossy().trim_end_matches(".part").to_string()).unwrap_or_default();
                 return Err(coded("err_dl_size", &[&name], format!("{name} is larger than the size announced; it was discarded.")));
             }
-            self.update(id, |p| p.done = offset + done);
+            self.update(id, |p| p.done = offset + done + body.ahead());
         }
         file.flush().await.map_err(|e| e.to_string())?;
         drop(file);
@@ -484,7 +535,32 @@ pub(crate) fn engine_asset_suffix(backend: &str) -> Result<&'static str, String>
     })
 }
 
+/// Most bytes one package may unpack to (PARSE-12). The largest one of today, the CUDA libraries, is about 1.5 GB unpacked.
+const MAX_UNPACKED: u64 = 8 << 30;
+
+/// Reads `inner` and fails, instead of ending early, after `left` bytes.
+struct Capped<R> {
+    inner: R,
+    left: u64,
+}
+
+impl<R: std::io::Read> std::io::Read for Capped<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n as u64 > self.left && !crate::hardening::plant_a63(17) {
+            return Err(std::io::Error::other("the package unpacks to more data than any real one"));
+        }
+        self.left = self.left.saturating_sub(n as u64);
+        Ok(n)
+    }
+}
+
 fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
+    extract_zip_capped(archive, dest, MAX_UNPACKED)
+}
+
+fn extract_zip_capped(archive: &Path, dest: &Path, cap: u64) -> Result<(), String> {
+    let mut left = cap;
     let f = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
     for i in 0..z.len() {
@@ -500,7 +576,7 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
         let mut o = std::fs::File::create(&out).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut o).map_err(|e| e.to_string())?;
+        left -= std::io::copy(&mut Capped { inner: &mut entry, left }, &mut o).map_err(|e| e.to_string())?.min(left);
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             use std::os::unix::fs::PermissionsExt;
@@ -546,8 +622,12 @@ fn mask_modes_under(dir: &Path, depth: u8) {
 }
 
 fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
+    extract_tar_gz_capped(archive, dest, MAX_UNPACKED)
+}
+
+fn extract_tar_gz_capped(archive: &Path, dest: &Path, cap: u64) -> Result<(), String> {
     let f = std::fs::File::open(archive).map_err(|e| e.to_string())?;
-    tar::Archive::new(flate2::read::GzDecoder::new(f)).unpack(dest).map_err(|e| e.to_string())?;
+    tar::Archive::new(Capped { inner: flate2::read::GzDecoder::new(f), left: cap }).unpack(dest).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     mask_modes_under(dest, 8);
     Ok(())
@@ -682,6 +762,7 @@ mod whisper_tests;
 pub mod cuda;
 
 // models of several files: split GGUF and Hugging Face addresses (D131)
+mod ranges;
 pub mod parts;
 pub use parts::PartSpec;
 /// A judgement of a downloaded model folder (`hfmodel::arch::inspect`) run on the folder BEFORE it is renamed into place: an error

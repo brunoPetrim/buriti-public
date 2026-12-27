@@ -172,10 +172,10 @@ pub fn fim_plan(i: &FimInput) -> FimPlan {
 
 // ------------------------------------------------------------------ memória de vídeo
 
-/// Name of the GPU that the engine reported in its coded status `err_gpu_on` (first argument; the same source as the processor choice, D69).
+/// Name of the GPU that the engine reported in its coded status `err_gpu_on` or `err_gpu_split` (first argument; the same source as the processor choice, D69).
 pub fn gpu_name_from_status(msg: Option<&str>) -> Option<String> {
     let (code, args, _) = crate::errcode::parse(msg?)?;
-    if code != "err_gpu_on" {
+    if code != "err_gpu_on" && code != "err_gpu_split" {
         return None;
     }
     let name = args.first()?.trim();
@@ -249,7 +249,7 @@ pub async fn plan_handler(State(st): State<Shared>) -> Response {
     let chat_name = chat_file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let status = active(&st).await.status().await;
     let gpu_name = gpu_name_from_status(status.message.as_deref());
-    let chat_on_gpu = gpu_name.is_some();
+    let chat_on_gpu = status.message.as_deref().is_some_and(crate::errcode::is_gpu_on); // not a model divided with the CPU (a68)
     let vram_mb = read_vram_mb(gpu_name.as_deref()).await;
     let (ram_total_mb, ram_available_mb) = crate::embeddings::measure_ram();
     let chat_bytes = chat_file.as_ref().map(|p| crate::fit::weights_bytes_of(p)).unwrap_or(0);
@@ -415,5 +415,9 @@ mod tests {
         assert!(!crate::errcode::is_gpu_on("The model does not fit in GPU memory; computing on the CPU."));
         assert_eq!(gpu_name_from_status(Some("The model does not fit in GPU memory; computing on the CPU.")), None);
         assert_eq!(gpu_name_from_status(None), None);
+        // divided with the CPU (a68): the video memory in use is that GPU's, but the model still takes RAM
+        let split = crate::errcode::coded("err_gpu_split", &["NVIDIA GeForce 940MX", "12", "32"], "Computing on the GPU (NVIDIA GeForce 940MX) and on the CPU: 12 of 32 layers on the GPU.");
+        assert_eq!(gpu_name_from_status(Some(&split)).as_deref(), Some("NVIDIA GeForce 940MX"));
+        assert!(!crate::errcode::is_gpu_on(&split));
     }
 }

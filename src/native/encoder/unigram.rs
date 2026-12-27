@@ -73,6 +73,47 @@ pub struct UnigramData {
     pub treat_whitespace_as_suffix: bool,
 }
 
+impl UnigramData {
+    /// The tokenizer keys of a `tokenizer.ggml.model = "t5"` file.
+    pub fn from_gguf(g: &Gguf) -> Result<UnigramData, String> {
+        let model = g.meta.get("tokenizer.ggml.model").and_then(Value::as_str).unwrap_or("");
+        if model != "t5" {
+            return Err(format!("tokenizer '{model}' is not a SentencePiece unigram model (t5)"));
+        }
+        let arr = |k: &str| g.meta.get(k).and_then(Value::as_arr).ok_or_else(|| format!("GGUF without {k}"));
+        let tokens: Vec<String> = arr("tokenizer.ggml.tokens")?.iter().map(|t| t.as_str().unwrap_or("").to_string()).collect();
+        let scores: Vec<f32> = g.meta.get("tokenizer.ggml.scores").and_then(|v| v.map_arr(|x| x.as_f64().unwrap_or(0.0) as f32)).ok_or("GGUF without tokenizer.ggml.scores")?;
+        let types: Vec<u8> = match g.meta.get("tokenizer.ggml.token_type").and_then(|v| v.map_arr(|x| x.as_u64().unwrap_or(1) as u8)) {
+            Some(t) => t,
+            None => vec![T_NORMAL; tokens.len()],
+        };
+        let charsmap: Vec<u8> = match g.meta.get("tokenizer.ggml.precompiled_charsmap").and_then(|v| v.map_arr(|x| x.as_u64().unwrap_or(0) as u8)) {
+            Some(a) => a,
+            None => Vec::new(),
+        };
+        let id = |k: &str| g.meta.get(k).and_then(Value::as_u64).map(|x| x as u32);
+        let flag = |k: &str, default: bool| g.meta.get(k).and_then(Value::as_bool).unwrap_or(default);
+        // llama.cpp defaults of the UGM family: BOS no, EOS yes, no SEP; the file overrides them
+        Ok(UnigramData {
+            tokens,
+            scores,
+            types,
+            charsmap,
+            unk: id("tokenizer.ggml.unknown_token_id").unwrap_or(2),
+            bos: id("tokenizer.ggml.bos_token_id"),
+            eos: id("tokenizer.ggml.eos_token_id"),
+            // the key is spelled "seperator" in the gguf writer and in llama.cpp
+            sep: id("tokenizer.ggml.seperator_token_id"),
+            add_bos: flag("tokenizer.ggml.add_bos_token", false),
+            add_eos: flag("tokenizer.ggml.add_eos_token", true),
+            add_sep: flag("tokenizer.ggml.add_sep_token", false),
+            add_space_prefix: flag("tokenizer.ggml.add_space_prefix", true),
+            remove_extra_whitespaces: flag("tokenizer.ggml.remove_extra_whitespaces", false),
+            treat_whitespace_as_suffix: flag("tokenizer.ggml.treat_whitespace_as_suffix", false),
+        })
+    }
+}
+
 pub struct Unigram {
     tokens: Vec<String>,
     scores: Vec<f64>,
@@ -171,41 +212,7 @@ impl Unigram {
 
     /// Reads the tokenizer of a `tokenizer.ggml.model = "t5"` (UGM) file.
     pub fn from_gguf(g: &Gguf) -> Result<Unigram, String> {
-        let model = g.meta.get("tokenizer.ggml.model").and_then(Value::as_str).unwrap_or("");
-        if model != "t5" {
-            return Err(format!("tokenizer '{model}' is not a SentencePiece unigram model (t5)"));
-        }
-        let arr = |k: &str| g.meta.get(k).and_then(Value::as_arr).ok_or_else(|| format!("GGUF without {k}"));
-        let tokens: Vec<String> = arr("tokenizer.ggml.tokens")?.iter().map(|t| t.as_str().unwrap_or("").to_string()).collect();
-        let scores: Vec<f32> = arr("tokenizer.ggml.scores")?.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
-        let types: Vec<u8> = match g.meta.get("tokenizer.ggml.token_type").and_then(Value::as_arr) {
-            Some(t) => t.iter().map(|x| x.as_u64().unwrap_or(1) as u8).collect(),
-            None => vec![T_NORMAL; tokens.len()],
-        };
-        let charsmap: Vec<u8> = match g.meta.get("tokenizer.ggml.precompiled_charsmap").and_then(Value::as_arr) {
-            Some(a) => a.iter().map(|x| x.as_u64().unwrap_or(0) as u8).collect(),
-            None => Vec::new(),
-        };
-        let id = |k: &str| g.meta.get(k).and_then(Value::as_u64).map(|x| x as u32);
-        let flag = |k: &str, default: bool| g.meta.get(k).and_then(Value::as_bool).unwrap_or(default);
-        // llama.cpp defaults of the UGM family: BOS no, EOS yes, no SEP; the file overrides them
-        Unigram::new(UnigramData {
-            tokens,
-            scores,
-            types,
-            charsmap,
-            unk: id("tokenizer.ggml.unknown_token_id").unwrap_or(2),
-            bos: id("tokenizer.ggml.bos_token_id"),
-            eos: id("tokenizer.ggml.eos_token_id"),
-            // the key is spelled "seperator" in the gguf writer and in llama.cpp
-            sep: id("tokenizer.ggml.seperator_token_id"),
-            add_bos: flag("tokenizer.ggml.add_bos_token", false),
-            add_eos: flag("tokenizer.ggml.add_eos_token", true),
-            add_sep: flag("tokenizer.ggml.add_sep_token", false),
-            add_space_prefix: flag("tokenizer.ggml.add_space_prefix", true),
-            remove_extra_whitespaces: flag("tokenizer.ggml.remove_extra_whitespaces", false),
-            treat_whitespace_as_suffix: flag("tokenizer.ggml.treat_whitespace_as_suffix", false),
-        })
+        Unigram::new(UnigramData::from_gguf(g)?)
     }
 
     pub fn vocab_size(&self) -> usize {
@@ -306,6 +313,12 @@ impl Unigram {
 
     /// Ids of `text` without special tokens (llama.cpp `session.tokenize`).
     pub fn encode(&self, text: &str) -> Vec<u32> {
+        self.encode_with(text, None)
+    }
+
+    /// `encode` with the byte fallback of SentencePiece (`byte_fallback` of the trainer; `SentencePieceProcessor::PopulateSentencePieceText`):
+    /// with `bytes` (the id of each byte value) a character without token becomes the tokens of its UTF-8 bytes, not the unknown token.
+    pub fn encode_with(&self, text: &str, bytes: Option<&[u32; 256]>) -> Vec<u32> {
         let norm = self.normalize(text);
         // llama.cpp (the copy of the source read here, D:uriti-mlxs-datasrcllama-vocab.cpp): `if (input_len == 0) return;` after the
         // normalisation, so empty and spaces-only texts give no ids. An older version pushed the unknown token; the comparison set has both.
@@ -352,7 +365,9 @@ impl Unigram {
         loop {
             let (id, start, _) = best[cur];
             let unknown = id == self.unk;
-            if !(prev_unknown && unknown) {
+            if let (true, Some(t)) = (unknown, bytes) {
+                out.extend(b[start..cur].iter().rev().map(|&x| t[x as usize])); // the whole list is reversed below
+            } else if !(prev_unknown && unknown) {
                 out.push(id);
             }
             if start == 0 {

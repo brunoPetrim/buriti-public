@@ -71,8 +71,8 @@ impl Tokenizer {
         for (i, t) in vocab.iter().enumerate() {
             to_id.entry(t.clone()).or_insert(i as u32);
         }
-        let types: Vec<u8> = match g.meta.get("tokenizer.ggml.token_type").and_then(|v| v.as_arr()) {
-            Some(t) => t.iter().map(|x| x.as_u64().unwrap_or(1) as u8).collect(),
+        let types: Vec<u8> = match g.meta.get("tokenizer.ggml.token_type").and_then(|v| v.map_arr(|x| x.as_u64().unwrap_or(1) as u8)) {
+            Some(t) => t,
             None => vec![1; vocab.len()],
         };
 
@@ -144,6 +144,8 @@ impl Tokenizer {
             starcoder: false,
             gpt2plain: false,
             tekken: false,
+            num3: false,
+            think_marks: None,
             gemma2: false,
             tool_support: crate::tools::ToolSupport::not_implemented("tokenizer.json folder, generic chat template"),
             typed_translation: false,

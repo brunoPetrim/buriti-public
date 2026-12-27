@@ -109,6 +109,18 @@ impl Model {
             if let Some(d) = &self.ds2 {
                 return self.ds2_spec_rows(d, s, tokens, start, out);
             }
+            if let Some(q) = &self.q35 {
+                self.q35_spec_rows(q, s, tokens, start, out); // A68: logs the state updates, see `spec_rewind`
+                return Ok(());
+            }
+            if let Some(o) = &self.oss {
+                let before = s.all_hidden.replace(Vec::with_capacity(tokens.len() * self.cfg.n_embd));
+                self.forward_batch_oss(o, s, tokens, start, false);
+                if let Some(rows) = std::mem::replace(&mut s.all_hidden, before) {
+                    out.extend_from_slice(&rows);
+                }
+                return Ok(());
+            }
             return self.forward_hidden(s, tokens, start, out);
         };
         if tokens.is_empty() {

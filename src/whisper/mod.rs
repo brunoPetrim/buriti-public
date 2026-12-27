@@ -97,6 +97,8 @@ pub struct Job {
     pub translate: bool,
     /// beam width; 0 or 1 = greedy
     pub beam_size: usize,
+    /// skip the silent parts first (`crate::vad`); the built-in engine only
+    pub vad: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,6 +110,8 @@ pub struct Transcript {
     pub segments: Vec<(f64, f64, String)>,
     /// (start, end, word) in seconds, from the `words` of each segment of `verbose_json`; empty when the server gave none
     pub words: Vec<(f64, f64, String)>,
+    /// why the text is empty (voice detection found no speech)
+    pub note: Option<&'static str>,
 }
 
 fn random_hex(bytes: usize) -> String {
@@ -286,7 +290,7 @@ pub fn map_response(timed: bool, body: &[u8]) -> Result<Transcript, String> {
     }
     let top = v.get("text").and_then(Value::as_str).map(strip_blank_keep_lines);
     if !timed {
-        return Ok(Transcript { text: top.ok_or_else(|| bad_reply("no `text`"))?, language: None, segments: vec![], words: vec![] });
+        return Ok(Transcript { text: top.ok_or_else(|| bad_reply("no `text`"))?, language: None, segments: vec![], words: vec![], note: None });
     }
     let list = v.get("segments").and_then(Value::as_array).ok_or_else(|| bad_reply("no `segments`"))?;
     let mut segments = Vec::with_capacity(list.len());
@@ -309,7 +313,7 @@ pub fn map_response(timed: bool, body: &[u8]) -> Result<Transcript, String> {
     }
     let text = top.unwrap_or_else(|| segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" "));
     let language = v.get("language").and_then(Value::as_str).filter(|l| !l.is_empty()).map(str::to_string);
-    Ok(Transcript { text, language, segments, words })
+    Ok(Transcript { text, language, segments, words, note: None })
 }
 
 /// The `words` of one segment. whisper-server's entries are TOKENS (it only joins the pieces of one UTF-8 character): a token whose
@@ -476,7 +480,7 @@ impl Whisper {
         match self.native_backend(model, &path).await {
             Ok(backend) => self.transcribe_native(backend, job, s.threads).await,
             Err(e) if native::choose_engine(&mode, false, server_ready) == native::Pick::Server => {
-                eprintln!("[whisper] built-in engine unavailable ({}); using the installed whisper-server", crate::errcode::english(&e));
+                eprintln!("[whisper] built-in engine unavailable ({}); using the installed whisper-server{}", crate::errcode::english(&e), if job.vad { " (it does not skip the silent parts)" } else { "" });
                 self.transcribe_server(s, job).await
             }
             Err(e) => Err(e),
@@ -514,10 +518,11 @@ impl Whisper {
         let _stop_on_drop = native::CancelOnDrop(flag.clone());
         let _turn = self.native_turn.lock().await;
         let opt = native::options_for(&job);
+        let vad_file = (job.vad || crate::vad::plant_vad(30)).then(|| self.paths.whisper_models_dir().join(crate::vad::MODEL.file));
         let seen = flag.clone();
         let done = tokio::task::spawn_blocking(move || {
             let cancel = move || seen.load(Ordering::SeqCst);
-            let run = || backend.transcribe(&samples, &opt, &cancel);
+            let run = || crate::vad::transcribe_with(&samples, vad_file.as_deref(), &cancel, &|s: &[f32]| backend.transcribe(s, &opt, &cancel));
             // the `threads` setting (0 = automatic: the shared pool)
             let n = if crate::native::whisper::tokens::plant26(14) { 0 } else { threads as usize };
             match (n > 0).then(|| rayon::ThreadPoolBuilder::new().num_threads(n).build()) {
@@ -527,7 +532,11 @@ impl Whisper {
         })
         .await;
         match done {
-            Ok(Ok(t)) => Ok(native::to_transcript(t)),
+            Ok(Ok((t, no_speech))) => {
+                let mut t = native::to_transcript(t);
+                t.note = (no_speech && !crate::vad::plant_vad(31)).then_some(crate::vad::NO_SPEECH_NOTE);
+                Ok(t)
+            }
             Ok(Err(e)) => Err(e),
             Err(_) => Err(native::failed_error("the transcription thread stopped unexpectedly")),
         }
@@ -599,6 +608,7 @@ impl Whisper {
         let mut cmd = Command::new(&bin);
         std::fs::create_dir_all(self.paths.whisper_public_dir()).map_err(|e| e.to_string())?;
         cmd.args(server_args(model_path, port, &prefix, threads, &self.paths.whisper_public_dir())).current_dir(&work).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log_err)).kill_on_drop(true);
+        crate::hardening::scrub_secrets_tokio(&mut cmd);
         for var in CLEARED_ENV {
             cmd.env_remove(var);
         }

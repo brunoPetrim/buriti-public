@@ -102,6 +102,8 @@ pub(crate) struct Graph {
     pub opset: i64,
     /// The float32 views of the float16 initializers (made on first use).
     pub f32_cache: F32Cache,
+    /// Float16 values are computed AND kept in float32 (see `Session::compute_in_f32`).
+    pub wide: bool,
 }
 
 fn is_default_domain(d: &str) -> bool {
@@ -254,7 +256,7 @@ impl Graph {
             }
         }
 
-        Ok(Graph { nodes, free_after, inits, inputs, outputs, opset, f32_cache: F32Cache::new() })
+        Ok(Graph { nodes, free_after, inits, inputs, outputs, opset, f32_cache: F32Cache::new(), wide: false })
     }
 }
 

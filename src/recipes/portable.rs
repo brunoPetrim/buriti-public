@@ -32,11 +32,15 @@ fn texts(r: &Recipe) -> Vec<&str> {
     for s in &r.steps {
         match s {
             Step::Input { label, .. } => out.push(label),
-            Step::Ask { prompt, .. } => out.push(prompt),
-            Step::Translate { language } => out.push(language),
+            Step::Ask { prompt, model, .. } | Step::Describe { prompt, model } | Step::Image { prompt, model } => out.extend([prompt.as_str(), model.as_str()]),
+            Step::Translate { language, model } => out.extend([language.as_str(), model.as_str()]),
             Step::If { text, .. } => out.push(text),
-            Step::Sheet { question } => out.push(question),
-            Step::Search { query } => out.push(query),
+            Step::Sheet { question, model } => out.extend([question.as_str(), model.as_str()]),
+            Step::Search { query } | Step::FindPhotos { query, .. } | Step::Rank { query, .. } => out.push(query),
+            Step::Speak { language, voice, .. } => out.extend([language.as_str(), voice.as_str()]),
+            Step::Transcribe { language } => out.push(language),
+            Step::AskPerson { question, .. } => out.push(question),
+            Step::ForEach { .. } | Step::Join { .. } => {}
             Step::Save { name } => out.push(name),
         }
     }

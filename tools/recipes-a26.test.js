@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
+globalThis.RecSteps = require("../web/recipes-steps.js"); // recipes.js uses it as a global of the page
 const LF = (s) => s.split(String.fromCharCode(13, 10)).join(String.fromCharCode(10));
 const read = (...p) => LF(fs.readFileSync(path.join(ROOT, ...p), "utf8"));
 const SRC = read("web", "recipes.js");

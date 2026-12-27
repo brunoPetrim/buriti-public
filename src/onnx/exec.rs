@@ -209,6 +209,8 @@ struct Rt<'a> {
     seed: u64,
     cancel: &'a AtomicBool,
     cache: &'a F32Cache,
+    /// see `Session::compute_in_f32`
+    wide: bool,
     depth: usize,
     steps: &'a Cell<u64>,
 }
@@ -327,13 +329,21 @@ fn exec_tensor_op(rt: &Rt<'_>, node: &Node, i: usize, frame: &Frame<'_>) -> R<Ve
         }
     }
     let promotable = PROMOTE_F16.contains(&node.op.as_str()) && !a41_canora_plant(19);
-    let any_f16 = promotable && orig.iter().flatten().any(|t| is_f16(t));
+    // in the wide mode a Cast to float16 goes to float32 (rounding first would lose what the mode keeps)
+    if rt.wide && node.op == "Cast" && node.int("to", 0)? == 10 && !a41_canora_plant(37) {
+        let x = orig.first().copied().flatten().ok_or("onnx: Cast needs an input")?;
+        return Ok(vec![Value::T(b::cast_tensor(x, 1)?)]);
+    }
+    // in the wide mode the operators that only move data widen too, so a value never meets another of the other type
+    let any_f16 = (promotable || rt.wide) && orig.iter().flatten().any(|t| is_f16(t));
     let ctx = Ctx { seed: rt.seed, index: i };
     if !any_f16 {
         let outs = run_node(node, &orig, &ctx)?;
         if nan_trace_on() {
             check_finite(node, &orig, &outs)?;
         }
+        // a Constant, a ConstantOfShape or a Cast to float16 makes a float16 value from no float16 input
+        let outs = if rt.wide { outs.iter().map(promote).collect::<R<Vec<_>>>()? } else { outs };
         return Ok(outs.into_iter().map(Value::T).collect());
     }
     // the float16 inputs are widened (an initializer through the cache), the operator runs in float32, the float outputs go back to float16
@@ -351,7 +361,9 @@ fn exec_tensor_op(rt: &Rt<'_>, node: &Node, i: usize, frame: &Frame<'_>) -> R<Ve
         Some(a) => Some(&**a),
         None => *o,
     }).collect();
-    let back = if a41_canora_plant(34) { orig.iter().flatten().last().is_some_and(|t| is_f16(t)) } else { orig.first().copied().flatten().is_some_and(is_f16) };
+    let back = if rt.wide {
+        false
+    } else if a41_canora_plant(34) { orig.iter().flatten().last().is_some_and(|t| is_f16(t)) } else { orig.first().copied().flatten().is_some_and(is_f16) };
     let outs = run_node(node, &ins, &ctx)?;
     // the check looks at the value AFTER the rounding to float16 (an overflow to infinity happens there)
     let outs: Vec<Tensor> = outs.into_iter().map(|t| if back { demote(t) } else { t }).collect();
@@ -615,7 +627,7 @@ pub(crate) fn run_graph(
     keep: &[&str],
 ) -> R<(Vec<(String, Tensor)>, Vec<(String, Tensor)>)> {
     let steps: Cell<u64> = Cell::new(0);
-    let rt = Rt { seed, cancel, cache: &g.f32_cache, depth: 0, steps: &steps };
+    let rt = Rt { seed, cancel, cache: &g.f32_cache, wide: g.wide, depth: 0, steps: &steps };
     let mut frame = Frame { vals: HashMap::new(), inits: Some(&g.inits), parent: None };
     for (n, t) in inputs {
         frame.vals.insert((*n).to_string(), Value::T(t.clone()));

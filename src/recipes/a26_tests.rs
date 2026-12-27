@@ -58,7 +58,7 @@ fn input(source: InputKind) -> Step {
     Step::Input { source, label: String::new() }
 }
 fn ask(p: &str) -> Step {
-    Step::Ask { prompt: p.to_string(), map: false, temperature: 0.2 }
+    Step::Ask { prompt: p.to_string(), map: false, temperature: 0.2, model: models::loaded() }
 }
 fn cond(test: IfTest, text: &str, chars: u32) -> Step {
     Step::If { test, text: text.to_string(), chars }
@@ -67,7 +67,7 @@ fn rec(steps: Vec<Step>) -> Recipe {
     Recipe { version: VERSION, id: "t".into(), title: "T".into(), description: String::new(), steps }
 }
 fn env(input: RunInput, index: Option<&str>) -> Env {
-    Env { input, out_dir: None, overwrite: false, deny: vec![], stamp: false, index: index.map(str::to_string), read_file: Arc::new(|_p: &std::path::Path| Err("no files".to_string())) }
+    Env { input, out_dir: None, overwrite: false, deny: vec![], stamp: false, more: Extra::default(), index: index.map(str::to_string), read_file: Arc::new(|_p: &std::path::Path| Err("no files".to_string())) }
 }
 async fn run(r: Recipe, e: Env) -> (RunView, Vec<String>) {
     let tools = Tools::default();
@@ -109,7 +109,7 @@ async fn the_sheet_and_search_steps_use_what_was_chosen_for_the_run() {
     let dir = tmp();
     let csv = dir.join("sales.csv");
     std::fs::write(&csv, "a,b\n1,2\n").unwrap();
-    let r = rec(vec![input(InputKind::Table), Step::Sheet { question: "total of b".into() }, ask("Explain {previous} of {input}")]);
+    let r = rec(vec![input(InputKind::Table), Step::Sheet { question: "total of b".into(), model: models::loaded() }, ask("Explain {previous} of {input}")]);
     validate(&r).unwrap();
     let (v, calls) = run(r, env(RunInput::File(csv), None)).await;
     assert_eq!(v.status, "done", "{:?}", v.error);
@@ -141,7 +141,7 @@ fn a_spreadsheet_is_picked_under_the_rules() {
 
 #[test]
 fn the_new_steps_are_validated() {
-    let sheet = || Step::Sheet { question: "q".into() };
+    let sheet = || Step::Sheet { question: "q".into(), model: models::loaded() };
     validate(&rec(vec![input(InputKind::Table), sheet()])).unwrap();
     for bad in [
         rec(vec![input(InputKind::Any), sheet()]),
@@ -151,7 +151,7 @@ fn the_new_steps_are_validated() {
         rec(vec![input(InputKind::Any), cond(IfTest::Contains, " ", 0), ask("{input}")]),
         rec(vec![input(InputKind::Any), cond(IfTest::LongerThan, "", 0), ask("{input}")]),
         rec(vec![input(InputKind::Any), Step::Search { query: "".into() }]),
-        rec(vec![input(InputKind::Table), Step::Sheet { question: "x".repeat(1001) }]),
+        rec(vec![input(InputKind::Table), Step::Sheet { question: "x".repeat(1001), model: models::loaded() }]),
     ] {
         assert!(validate(&bad).is_err(), "{bad:?}");
     }

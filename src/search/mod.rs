@@ -104,6 +104,18 @@ fn plant_a39(_n: u32) -> bool {
     false
 }
 
+/// Test-only planted defect (`BURITI_PLANT_A63_RRSCREEN=<n>`, the relevance check of the screen): 1 a single passage is never judged
+/// (`rerank_stage.rs`), 2 the check runs although the index is out of date, 3 the check never runs when the caller asks for a fresh index
+/// first, 4 a reranker that is not installed is listed as usable. False outside tests.
+#[cfg(test)]
+fn plant_a63(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A63_RRSCREEN").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+fn plant_a63(_n: u32) -> bool {
+    false
+}
+
 fn machine() -> text::Machine {
     let (ram_total_mb, _) = embeddings::measure_ram();
     text::Machine { ram_total_mb, threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) }
@@ -519,7 +531,7 @@ async fn embedder_json(st: &Shared) -> Value {
     let (ram_mb, ready) = (machine().ram_total_mb, llama_ready(st));
     let recommended = embedders::recommend(ram_mb, ready);
     let mut list = Vec::new();
-    for e in crate::catalog::CATALOG.iter().filter(|e| e.embedding && !e.rerank && !e.decision) {
+    for e in crate::catalog::CATALOG.iter().filter(|e| e.embedding && !e.rerank && !e.decision && !e.translation) {
         list.push(embedder_entry(st, e, recommended).await);
     }
     // the default: the one `embed_file(None)` would use, or else the recommended one (to offer its download)
@@ -536,6 +548,26 @@ async fn embedder_json(st: &Shared) -> Value {
     out
 }
 
+/// The rerankers of the catalog as the screen needs them for the relevance check (ROADMAP 29): nothing is downloaded or loaded here.
+async fn rerankers_json(st: &Shared) -> Value {
+    let mut list = Vec::new();
+    for e in crate::catalog::CATALOG.iter().filter(|e| e.rerank) {
+        // the screen asks every second while an index is built: the file is not opened here (the question itself checks it again)
+        let installed = crate::catalog::is_installed(&st.paths.models, e);
+        let fits = installed && {
+            let size = std::fs::metadata(st.paths.models.join(e.file)).map(|m| m.len()).unwrap_or(e.size);
+            memory_plan(st, size).await.mode != Mode::Shared
+        };
+        list.push(reranker_entry(e, installed, fits, crate::catalog::own_engine_tries(e) || llama_ready(st)));
+    }
+    json!(list)
+}
+
+fn reranker_entry(e: &crate::catalog::CatalogEntry, installed: bool, fits: bool, engine_ready: bool) -> Value {
+    let usable = (installed || plant_a63(4)) && fits && engine_ready;
+    json!({ "catalog_id": e.id, "name": e.name, "file": e.file, "download_bytes": e.size, "installed": installed, "fits": fits, "engine_ready": engine_ready, "usable": usable })
+}
+
 fn machine_json(m: text::Machine) -> Value {
     json!({ "ram_mb": m.ram_total_mb, "threads": m.threads, "passages": m.passages() })
 }
@@ -547,7 +579,7 @@ async fn state(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
     let watching = watch_json(&list);
     Ok(Json(json!({
         "indexes": list, "damaged": damaged, "job": job_json(), "watch": watching,
-        "embedder": embedder_json(&st).await, "machine": machine_json(machine()), "ctx_size": ctx,
+        "embedder": embedder_json(&st).await, "rerankers": rerankers_json(&st).await, "machine": machine_json(machine()), "ctx_size": ctx,
     })))
 }
 
@@ -738,6 +770,21 @@ struct QueryBody {
     /// with `rerank`: leave out the passages the reranker finds unrelated (ROADMAP 29, `rerank_cut.rs`); off by default
     #[serde(default)]
     rerank_cut: bool,
+    /// the reranker to use (a file of the models folder or a catalog id); absent = the first installed one
+    #[serde(default)]
+    rerank_model: Option<String>,
+    /// skip the reranker when the index is out of date (the answer then says `"rerank": "stale"`): the screen updates the index and asks
+    /// again, and a pass of a minute or more must not run twice
+    #[serde(default)]
+    rerank_if_fresh: bool,
+}
+
+/// Must the reranker wait for the update of the index?
+fn rerank_waits(if_fresh: bool, stale: bool) -> bool {
+    if plant_a63(2) {
+        return false;
+    }
+    if_fresh && (stale || plant_a63(3))
 }
 
 /// The passages for a question, as the block to put before it. `vector` is `None` for a search by words.
@@ -834,8 +881,12 @@ async fn query(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<Q
     let index_partial = index.meta.partial;
     let index = std::sync::Arc::new(index);
     let (mut reordered, mut rerank_note, mut rerank_dropped) = (None, None, None);
-    if b.rerank {
-        match rerank_stage::order(&st, &index, &question, vector.as_deref(), b.rerank_cut).await {
+    // (an index the user stopped is not completed by itself, so there is no update to wait for)
+    let stale_now = matches!(&changes, Ok(s) if s.any()) && !index_partial;
+    if b.rerank && rerank_waits(b.rerank_if_fresh, stale_now) {
+        rerank_note = Some("stale");
+    } else if b.rerank {
+        match rerank_stage::order(&st, &index, &question, vector.as_deref(), b.rerank_cut, b.rerank_model.as_deref().filter(|m| !m.is_empty())).await {
             Ok((o, dropped)) => {
                 (reordered, rerank_note) = (Some(o), Some("applied"));
                 if b.rerank_cut {
@@ -865,7 +916,7 @@ async fn query(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<Q
 
 /// The passages of index `id` for `question`, as the block that goes before a question (a recipe step; empty = no hit).
 pub(crate) async fn context_for(st: Shared, id: String, question: String) -> Result<String, String> {
-    let body = QueryBody { question, used_tokens: 0, passages: 0, rerank: false, rerank_cut: false };
+    let body = QueryBody { question, used_tokens: 0, passages: 0, rerank: false, rerank_cut: false, rerank_model: None, rerank_if_fresh: false };
     match query(State(st), Path(id), Json(body)).await {
         Ok(Json(v)) => Ok(if v["sources"].as_array().is_some_and(|a| !a.is_empty()) { v["context"].as_str().unwrap_or_default().to_string() } else { String::new() }),
         Err((_, e)) => Err(e),
@@ -886,3 +937,6 @@ mod watch_tests;
 
 #[cfg(test)]
 mod exclude_tests;
+
+#[cfg(test)]
+mod rerank_screen_tests;

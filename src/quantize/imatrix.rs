@@ -100,7 +100,8 @@ fn values(e: &Entry) -> Option<Vec<f32>> {
 /// Reads an importance matrix, GGUF or legacy `.dat` (told apart by the magic, as llama.cpp does).
 pub fn read(path: &Path) -> Result<Imatrix, String> {
     let len = std::fs::metadata(path).map_err(read_err)?.len();
-    if len > (3u64 << 30) {
+    // a matrix holds one number per row of each tensor: a few hundred megabytes for the largest models, and it is read whole
+    if len > (1u64 << 30) {
         return Err(invalid("the file is too large"));
     }
     let bytes = std::fs::read(path).map_err(read_err)?;

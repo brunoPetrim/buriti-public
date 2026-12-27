@@ -409,7 +409,7 @@ fn gguf_ty(v: &Value) -> u32 {
         Value::F(_) => 6,
         Value::B(_) => 7,
         Value::S(_) => 8,
-        Value::A(_) => 9,
+        Value::A(_) | Value::N(_) => 9,
     }
 }
 
@@ -431,6 +431,7 @@ fn put_val(b: &mut Vec<u8>, v: &Value) {
             b.extend((a.len() as u64).to_le_bytes());
             a.iter().for_each(|e| put_val(b, e));
         }
+        Value::N(n) => put_val(b, &Value::A(n.iter().collect())),
     }
 }
 

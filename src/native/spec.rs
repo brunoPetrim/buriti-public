@@ -14,13 +14,19 @@
 //!   the rest of the draft is dropped. A wrong guess therefore costs time, never a different token. That holds for greedy and for
 //!   sampled decoding alike (same seed, same stream).
 //! * rollback is cheap because `sess.tokens` is the only record of which KV positions are valid: positions past it are
-//!   rewritten by the next forward pass before anything reads them (attention reads positions `0..=pos` only).
+//!   rewritten by the next forward pass before anything reads them (attention reads positions `0..=pos` only). A recurrent state
+//!   (Qwen3.5 family, Liquid LFM) is put back with `Model::spec_rewind` (`qwen35_mtp.rs`, A68), bit for bit.
 //!
-//! Not used (falls back to the plain loop): GPU, image/audio input, StarCoder2, Qwen3.5/Qwen3-Next (recurrent state that cannot
-//! be restored after a rejected draft) and gpt-oss (own batch pass); see `Model::spec_supported`.
+//! Not used (falls back to the plain loop): GPU, image/audio input, StarCoder2 (D200) and the other families with a state of their
+//! own; see `Model::spec_supported`.
 //!
-//! A second source of drafts, a small DRAFT MODEL of the same vocabulary (`draft.rs`), uses everything above unchanged: only the
-//! way `run()` obtains the draft differs (and the `Governor` of that source has its own limits, `MODEL_*`).
+//! Two more sources of drafts use everything above unchanged, only the way `run()` obtains the draft differs: a small DRAFT MODEL of the
+//! same vocabulary (`draft.rs`; its `Governor` has its own limits, `MODEL_*`), and the multi-token-prediction block some files carry
+//! (`qwen35_mtp.rs`, `deepseek2/mtp.rs`; limits in `Head`). Order: draft model, lookup, block of the file.
+//!
+//! THE CLOCK (A68): the lookup and the block are judged by `Budget`: the time drafting cost beyond plain decoding is a debt that plain passes pay back
+//! at 3% of their own time, and nothing drafts while it is above two plain passes. A request can therefore lose about 3% plus a few passes
+//! (for each of the two sources) whatever the acceptance. The draft model keeps its own rule (`Governor::draft_pass`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -124,6 +130,101 @@ pub(crate) struct Governor {
     first_pass_seen: bool,
     /// the clock stopped the drafting of this request
     pub(crate) too_slow: bool,
+    /// time debt of the lookup or of the MTP block (`None` = not judged by the clock, and always for a draft model)
+    budget: Option<Budget>,
+    /// this governor watches the MTP block of the file
+    head: Option<Head>,
+}
+
+/// What drafting has cost beyond plain decoding, in seconds (see the header of the file).
+#[derive(Default, Debug)]
+struct Budget {
+    /// time of one plain pass (moving average) and how many were seen (up to 16)
+    plain: f64,
+    seen: u32,
+    debt: f64,
+    /// draft passes made before any plain pass was timed: seconds, tokens, passes
+    early: (f64, usize, u32),
+    /// the budget kept a draft back at least once
+    hit: bool,
+}
+
+/// Share of the plain decoding time that wrong guesses may cost.
+const MAY_LOSE: f64 = 0.03;
+/// Debt (in plain passes) above which nothing drafts, and the credit good drafts can build up.
+const DEBT_PASSES: f64 = 2.0;
+const CREDIT_PASSES: f64 = 4.0;
+/// Draft passes allowed before the first plain pass of a request was timed.
+const EARLY_PASSES: u32 = 2;
+
+impl Budget {
+    fn add(&mut self, secs: f64) {
+        self.debt = (self.debt + secs).max(-CREDIT_PASSES * self.plain);
+    }
+
+    fn plain_pass(&mut self, secs: f64) {
+        self.seen = (self.seen + 1).min(16);
+        self.plain += (secs - self.plain) / f64::from(self.seen);
+        let (t, n, _) = std::mem::take(&mut self.early);
+        self.add(t - n as f64 * self.plain - MAY_LOSE * secs);
+    }
+
+    fn draft_pass(&mut self, secs: f64, tokens: usize) {
+        if self.seen == 0 {
+            self.early = (self.early.0 + secs, self.early.1 + tokens, self.early.2 + 1);
+        } else {
+            self.add(secs - tokens as f64 * self.plain);
+        }
+    }
+
+    fn blocked(&mut self) -> bool {
+        let b = if self.seen == 0 { self.early.2 >= EARLY_PASSES } else { self.debt > DEBT_PASSES * self.plain };
+        let b = b && !super::model::qwen35::mtp::plant(9);
+        self.hit |= b && self.seen > 0;
+        b
+    }
+}
+
+/// Acceptance of the MTP block at every depth of its chain: how deep the next draft goes.
+#[derive(Default, Debug)]
+struct Head {
+    tried: [u32; MAX_HEAD_DRAFT],
+    right: [u32; MAX_HEAD_DRAFT],
+    /// the first pass reads the end of the prompt through the block: not judged
+    warm: bool,
+}
+
+/// Longest chain of the MTP block.
+pub(crate) const MAX_HEAD_DRAFT: usize = 4;
+/// A step of the chain is taken when the chance that it is reached and right is at least this (UNTUNED, no real file was measured).
+const HEAD_WORTH: f32 = 0.38;
+
+impl Head {
+    fn depth(&self) -> usize {
+        let (mut p, mut rate) = (1.0f32, 0.5f32);
+        for d in 0..MAX_HEAD_DRAFT {
+            // a depth with few samples is taken to be as good as the one before it
+            rate = (self.right[d] as f32 + 2.0 * rate) / (self.tried[d] + 2) as f32;
+            p *= rate;
+            // the first step is always tried here: the budget and the back-off decide whether to draft at all
+            if d > 0 && p < HEAD_WORTH {
+                return d;
+            }
+        }
+        MAX_HEAD_DRAFT
+    }
+
+    fn saw(&mut self, proposed: usize, accepted: usize) {
+        // depth `d` was tried when everything before it was right
+        for d in 0..proposed.min(accepted + 1).min(MAX_HEAD_DRAFT) {
+            self.tried[d] += 1;
+            self.right[d] += u32::from(d < accepted);
+        }
+        if self.tried[0] >= 32 {
+            // old counts fade: the text changes
+            self.tried.iter_mut().chain(self.right.iter_mut()).for_each(|c| *c /= 2);
+        }
+    }
 }
 
 /// Plain passes timed before the first draft of a request (they cost nothing extra: they are the normal decoding).
@@ -137,7 +238,7 @@ const SLOWER: f64 = 1.1;
 pub(crate) fn clock_on() -> bool {
     #[cfg(test)]
     {
-        CLOCK.with(|c| c.get()).is_some()
+        CLOCK.with(|c| c.get()).is_some() || REAL_CLOCK.with(|c| c.get())
     }
     #[cfg(not(test))]
     {
@@ -165,6 +266,17 @@ thread_local! {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// the benchmark judges by the real clock, as the program does
+    static REAL_CLOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_real_clock(on: bool) {
+    REAL_CLOCK.with(|c| c.set(on));
+}
+
+#[cfg(test)]
 pub(crate) fn test_clock(v: Option<(f64, f64)>) {
     CLOCK.with(|c| c.set(v));
 }
@@ -183,6 +295,28 @@ impl Governor {
         Governor { by_model: true, ..Default::default() }
     }
 
+    /// The governor of the MTP block of the file.
+    pub(crate) fn for_head() -> Governor {
+        Governor { head: Some(Head::default()), ..Default::default() }
+    }
+
+    /// The lookup or the block, judged by the time budget (`Budget`).
+    pub(crate) fn budgeted(mut self, on: bool) -> Governor {
+        self.budget = on.then(Budget::default);
+        self
+    }
+
+    /// Why this source stopped or was held back: `"clock"`, `"misses"` or nothing.
+    fn stopped(&self) -> &'static str {
+        if self.too_slow || self.budget.as_ref().is_some_and(|b| b.hit) {
+            "clock"
+        } else if self.cool == u32::MAX {
+            "misses"
+        } else {
+            ""
+        }
+    }
+
     /// The same governor, also judging by the clock: drafting stops for the rest of the request when the time spent proposing and
     /// verifying is more than plain decoding would have taken for the tokens delivered. Acceptance alone cannot tell this: a draft
     /// model pays its own passes, so a good acceptance can still be a loss on a given machine. Only the speed changes: what is
@@ -199,6 +333,9 @@ impl Governor {
         if self.timed {
             self.plain = (self.plain.0 + secs, self.plain.1 + 1);
         }
+        if let Some(b) = self.budget.as_mut() {
+            b.plain_pass(secs);
+        }
     }
 
     /// A draft pass (proposal and verification) took `secs` and delivered `tokens` (the sampled token plus the accepted ones;
@@ -206,6 +343,12 @@ impl Governor {
     pub(crate) fn draft_pass(&mut self, secs: f64, tokens: usize) {
         #[cfg(test)]
         let secs = CLOCK.with(|c| c.get()).map_or(secs, |v| v.1);
+        if let Some(b) = self.budget.as_mut() {
+            match self.head.as_mut() {
+                Some(h) if !h.warm => h.warm = true,
+                _ => b.draft_pass(secs, tokens),
+            }
+        }
         if !self.timed {
             return;
         }
@@ -229,7 +372,7 @@ impl Governor {
 
     /// Called once per token that would need a forward pass; true = look for a draft now.
     pub(crate) fn want_draft(&mut self) -> bool {
-        if self.too_slow || self.calibrating() {
+        if self.too_slow || self.calibrating() || self.budget.as_mut().is_some_and(Budget::blocked) {
             return false;
         }
         if self.cool > 0 {
@@ -249,6 +392,9 @@ impl Governor {
 
     /// How long the draft may be: short while the guesses are unproven, longer once a copy is in progress.
     pub(crate) fn max_draft(&self) -> usize {
+        if let Some(h) = &self.head {
+            return h.depth();
+        }
         if self.by_model {
             return if self.in_run { MODEL_RUN_DRAFT } else { MODEL_START_DRAFT };
         }
@@ -264,6 +410,13 @@ impl Governor {
         self.drafts += 1;
         self.proposed += proposed;
         self.accepted += accepted;
+        if let Some(h) = self.head.as_mut() {
+            // the block proposes at every step, so a miss is normal: only a row of them makes it pause, and it always comes back
+            h.saw(proposed, accepted);
+            self.fails = if accepted == 0 { self.fails + 1 } else { 0 };
+            self.cool = if self.fails >= 3 { (1u32 << (self.fails - 2).min(5)) - 1 } else { 0 };
+            return;
+        }
         if accepted == 0 {
             self.fails += 1;
             self.in_run = false;
@@ -282,6 +435,66 @@ impl Governor {
     }
 }
 
+/// What the last finished request of the own engine did with speculative decoding (`last_report`).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Report {
+    /// batches verified, tokens proposed in them, tokens taken
+    pub drafts: usize,
+    pub proposed: usize,
+    pub accepted: usize,
+    /// tokens of the answer and the seconds they took
+    pub generated: usize,
+    pub gen_secs: f32,
+    /// who proposed: `"none"`, `"lookup"`, `"model"` (draft model), `"mtp"` (block of the file, or the Gemma 4 assistant) or `"mixed"`
+    pub source: &'static str,
+    /// `"clock"` (drafting was slower than plain decoding), `"misses"` (too few proposals were right) or `""`
+    pub stopped: &'static str,
+    /// speculative decoding was possible for this request (model, setting, processor, text only)
+    pub supported: bool,
+}
+
+#[allow(dead_code)]
+impl Report {
+    /// Share of the proposed tokens that were taken (0 to 1).
+    pub(crate) fn acceptance(&self) -> f32 {
+        self.accepted as f32 / self.proposed.max(1) as f32
+    }
+}
+
+static REPORT: std::sync::Mutex<Option<Report>> = std::sync::Mutex::new(None);
+
+/// The counters of the last finished request of the own engine in this process, whichever thread ran it; `None` before the first one.
+#[allow(dead_code)]
+pub(crate) fn last_report() -> Option<Report> {
+    *REPORT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The report of one request from its three governors.
+pub(crate) fn report(lookup: &Governor, head: &Governor, model: &Governor, assistant: bool, supported: bool, gen_secs: f32, generated: usize) -> Report {
+    let of = [(lookup, "lookup"), (head, "mtp"), (model, if assistant { "mtp" } else { "model" })];
+    let used: Vec<_> = of.iter().filter(|(g, _)| g.drafts > 0 && !(super::model::qwen35::mtp::plant(10) && std::ptr::eq(*g, head))).collect();
+    let sum = |f: fn(&Governor) -> usize| -> usize { used.iter().map(|(g, _)| f(g)).sum() };
+    Report {
+        drafts: sum(|g| g.drafts),
+        proposed: sum(|g| g.proposed),
+        accepted: sum(|g| g.accepted),
+        generated,
+        gen_secs,
+        source: match used.as_slice() {
+            [] => "none",
+            [one] => one.1,
+            _ => "mixed",
+        },
+        stopped: used.iter().map(|(g, _)| g.stopped()).find(|s| !s.is_empty()).unwrap_or(""),
+        supported,
+    }
+}
+
+pub(crate) fn publish(r: Report) {
+    *REPORT.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+}
+
 /// What the last `run()` of this thread did (tests and the benchmark read it).
 #[cfg(test)]
 #[derive(Clone, Copy, Default, Debug)]
@@ -298,9 +511,47 @@ thread_local! {
     static LAST: std::cell::Cell<Stats> = std::cell::Cell::new(Stats::default());
 }
 
+/// The lookup and the block of the file together (the draft model has `record_draft`).
 #[cfg(test)]
-pub(crate) fn record(g: &Governor, gen_secs: f32, generated: usize) {
-    LAST.with(|c| c.set(Stats { drafts: g.drafts, proposed: g.proposed, accepted: g.accepted, gen_secs, generated }));
+pub(crate) fn record(g: &Governor, h: &Governor, gen_secs: f32, generated: usize) {
+    LAST.with(|c| c.set(Stats { drafts: g.drafts + h.drafts, proposed: g.proposed + h.proposed, accepted: g.accepted + h.accepted, gen_secs, generated }));
+}
+
+#[cfg(test)]
+thread_local! {
+    static SCRIPT: std::cell::RefCell<Option<(Vec<u32>, u32, usize)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: a drafter that knows the plain answer `truth` (prompt included) and is right (`mode` 0), wrong (1) or half right (2) at every step.
+#[cfg(test)]
+pub(crate) fn test_script(s: Option<(Vec<u32>, u32)>) {
+    SCRIPT.with(|c| *c.borrow_mut() = s.map(|(t, m)| (t, m, 0)));
+}
+
+#[cfg(test)]
+pub(crate) fn test_script_on() -> bool {
+    SCRIPT.with(|c| c.borrow().is_some())
+}
+
+/// The scripted proposal after `seq` (at most `max` tokens, lengths 1 to 5 in turn), or `None` when no script is set.
+#[cfg(test)]
+pub(crate) fn scripted(seq: &[u32], max: usize) -> Option<Vec<u32>> {
+    SCRIPT.with(|c| {
+        let mut c = c.borrow_mut();
+        let (truth, mode, call) = c.as_mut()?;
+        *call += 1;
+        let to = (seq.len() + max.min(1 + *call % 5)).min(truth.len());
+        let mut d = truth.get(seq.len()..to).unwrap_or_default().to_vec();
+        let bad = match *mode {
+            0 => d.len(),
+            1 => 0,
+            _ => d.len() / 2,
+        };
+        if let Some(t) = d.get_mut(bad) {
+            *t = if *t == 7 { 8 } else { 7 };
+        }
+        Some(d)
+    })
 }
 
 #[cfg(test)]
@@ -330,10 +581,22 @@ pub(crate) struct Pending {
     pub(crate) draft: Vec<u32>,
     pub(crate) rows: Vec<f32>,
     pub(crate) a: usize,
-    /// the draft came from the draft model (its outcome goes to that governor), not from the prompt lookup
-    pub(crate) by_model: bool,
-    /// what proposing and verifying it took (for the clock of the draft model's governor)
+    /// who proposed it (its outcome goes to that governor)
+    pub(crate) src: Src,
+    /// what proposing and verifying it took so far, the logits of the accepted rows included (for the clock)
     pub(crate) secs: f64,
+    /// position of the first token of the batch
+    pub(crate) start: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Src {
+    /// the draft model or the Gemma 4 assistant
+    Model,
+    /// the text so far
+    Lookup,
+    /// the MTP block of the file
+    Head,
 }
 
 impl Pending {
@@ -458,6 +721,70 @@ mod tests {
         (0..=TIMED_PASSES).for_each(|_| g.draft_pass(9.0, 1));
         g.outcome(3, 3);
         assert!(!g.want_draft(), "stopped for the rest of the request");
+    }
+
+    /// The time budget (A68): whatever the acceptance, a request loses about 3% plus a few passes; drafting that pays is never held back.
+    #[test]
+    fn a68_the_budget_bounds_what_drafting_can_lose() {
+        // `cost` of a draft pass in plain passes, `took` accepted tokens; returns (time used, tokens delivered, drafts)
+        let run = |mut g: Governor, cost: f64, took: usize| {
+            let (mut time, mut tokens, mut drafts) = (0.0, 0usize, 0usize);
+            while tokens < 1000 {
+                if g.want_draft() {
+                    g.outcome(4, took);
+                    g.draft_pass(cost, 1 + took);
+                    time += cost;
+                    tokens += 1 + took;
+                    drafts += 1;
+                } else {
+                    g.plain_pass(1.0);
+                    time += 1.0;
+                    tokens += 1;
+                }
+            }
+            (time, tokens as f64, drafts)
+        };
+        for make in [Governor::default as fn() -> Governor, Governor::for_head] {
+            for (cost, took) in [(1.5, 0), (2.5, 1), (4.0, 1), (9.0, 2), (30.0, 4)] {
+                let (time, tokens, drafts) = run(make().budgeted(true), cost, took);
+                assert!(drafts > 0);
+                // 3% of the plain time, the threshold, and the passes that may run before the debt is known (one unjudged)
+                let bound = tokens * (1.0 + MAY_LOSE) + DEBT_PASSES + 3.0 * cost;
+                assert!(time <= bound, "a draft pass of {cost} plain passes for {took} tokens: {time} for {tokens} tokens (bound {bound})");
+            }
+            let (time, tokens, drafts) = run(make().budgeted(true), 1.6, 3);
+            assert!(time < 0.5 * tokens && drafts > 200, "good drafts are never held back: {time} for {tokens}, {drafts} drafts");
+            // without the clock the same losing drafts go on
+            assert!(run(make(), 4.0, 1).0 > 1500.0);
+        }
+        let mut g = Governor::default().budgeted(true);
+        g.plain_pass(1.0);
+        g.draft_pass(9.0, 1);
+        assert!(!g.want_draft() && g.stopped() == "clock");
+    }
+
+    #[test]
+    fn a68_the_chain_of_the_block_follows_its_acceptance() {
+        let mut g = Governor::for_head();
+        assert_eq!(g.max_draft(), 1, "short until something was right");
+        for _ in 0..12 {
+            let n = g.max_draft();
+            g.outcome(n, n);
+        }
+        assert_eq!(g.max_draft(), MAX_HEAD_DRAFT, "always right: the whole chain");
+        for _ in 0..20 {
+            let n = g.max_draft();
+            g.outcome(n, 0);
+        }
+        assert_eq!(g.max_draft(), 1);
+        // two misses in a row do not pause it, a longer row does, and it always comes back
+        let mut g = Governor::for_head();
+        g.outcome(1, 0);
+        g.outcome(1, 0);
+        assert!(g.want_draft());
+        (0..40).for_each(|_| g.outcome(1, 0));
+        assert!(!g.want_draft());
+        assert!((0..40).any(|_| g.want_draft()), "a pause ends");
     }
 
     #[test]

@@ -138,6 +138,19 @@ async fn wait_for(r: &Rig, want: &[&str]) -> Value {
     panic!("the run never reached {want:?}");
 }
 
+/// Starts a run. Other tests of this process may hold the computer for a moment (their jobs are process-wide): that refusal is tried again for
+/// at most 20 s.
+async fn start(r: &Rig, body: Value) -> (u16, Value) {
+    let t0 = std::time::Instant::now();
+    loop {
+        let (code, v) = call(r, "POST", "/recipes/run", Some(body.clone())).await;
+        if code_in(&v) != "err_recipe_machine_busy" || t0.elapsed() > Duration::from_secs(20) {
+            return (code, v);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 fn recipe_body(id: &str) -> Value {
     json!({
         "version": 1, "id": id, "title": "Mine", "description": "",
@@ -172,7 +185,7 @@ async fn the_recipe_routes_through_http() {
     assert!(v["limits"]["max_steps"].as_u64().unwrap() >= 2);
 
     // owner only: a request that carries the header of the network gate is refused, and nothing is started or written
-    for (m, p) in [("GET", "/recipes"), ("GET", "/recipes/run"), ("POST", "/recipes/run"), ("POST", "/recipes/run/cancel"), ("POST", "/recipes/run/resume"), ("PUT", "/recipes/mine"), ("DELETE", "/recipes/mine")] {
+    for (m, p) in [("GET", "/recipes"), ("GET", "/recipes/run"), ("POST", "/recipes/run"), ("POST", "/recipes/run/cancel"), ("POST", "/recipes/run/resume"), ("POST", "/recipes/check"), ("GET", "/recipes/models"), ("POST", "/recipes/run/answer"), ("GET", "/recipes/run/media?step=0"), ("PUT", "/recipes/mine"), ("DELETE", "/recipes/mine")] {
         let (code, v) = call_h(&r, m, p, Some(if m == "PUT" { recipe_body("mine") } else { json!({ "recipe_id": "summarize-document", "input_text": "x", "out_dir": o1 }) }), true).await;
         assert_eq!(code, 403, "{m} {p}: {v}");
         assert_eq!(code_in(&v), "err_recipe_owner", "{m} {p}");
@@ -275,6 +288,76 @@ async fn the_recipe_routes_through_http() {
     let v = wait_for(&r, &["done", "failed", "cancelled"]).await;
     assert_eq!(status_of(&v), "done", "{v}");
     assert_eq!(std::fs::read_to_string(out2.join("out_17122026_145335.txt")).unwrap(), "RESULT");
+
+    // the check before a run: nothing is installed here, so a picture recipe is refused with the reason, and the start says the same
+    let ask = json!({ "recipe_id": "picture-from-description", "input_text": "a cat", "out_dir": o1 });
+    let (code, v) = call(&r, "POST", "/recipes/check", Some(ask.clone())).await;
+    assert_eq!((code, &v["ok"]), (200, &json!(false)), "{v}");
+    assert_eq!(code_in(&v["problems"][0]), "err_recipe_need_image");
+    let (code, v) = start(&r, ask).await;
+    assert_eq!((code, code_in(&v).as_str()), (400, "err_recipe_need_image"));
+    let (code, v) = call(&r, "GET", "/recipes/models", None).await;
+    assert_eq!(code, 200);
+    assert!(v["chat"].is_array() && v["images"] == json!([]) && v["best"]["vision"].is_null(), "{v}");
+
+    // a recipe that asks for a model by what it can do runs with the loaded one, says so, and keeps other heavy work away while it runs
+    let mut heavy = recipe_body("heavy");
+    heavy["steps"][1]["model"] = json!("can:code");
+    assert_eq!(call(&r, "PUT", "/recipes/heavy", Some(heavy)).await.0, 200);
+    r.eng.slow.store(true, Ordering::SeqCst);
+    let (code, v) = start(&r, json!({ "recipe_id": "heavy", "input_text": "x", "out_dir": o2 })).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(code_in(&v["run"]["warnings"][0]), "err_recipe_no_capability");
+    assert!(super::api::blocks_media(r.port), "a picture or a video must not start now");
+    assert!(!super::api::blocks_media(r.port.wrapping_add(1)));
+    call(&r, "POST", "/recipes/run/cancel", None).await;
+    assert_eq!(status_of(&wait_for(&r, &["cancelled", "done", "failed"]).await), "cancelled");
+    assert!(!super::api::blocks_media(r.port));
+    r.eng.slow.store(false, Ordering::SeqCst);
+
+    // a picture goes through by reference and its copy never replaces a file, not even with the confirm
+    let photo = r.dir.with_extension("png");
+    std::fs::write(&photo, b"\x89PNG\r\n\x1a\nfake").unwrap();
+    let copy = json!({ "version": 1, "id": "copy", "title": "Copy", "steps": [{ "kind": "input", "source": "image" }, { "kind": "save", "name": "p.png" }] });
+    assert_eq!(call(&r, "PUT", "/recipes/copy", Some(copy)).await.0, 200);
+    for _ in 0..2 {
+        let (code, v) = start(&r, json!({ "recipe_id": "copy", "input_file": photo.display().to_string(), "out_dir": o1, "overwrite": true })).await;
+        assert_eq!(code, 200, "{v}");
+        let v = wait_for(&r, &["done", "failed", "cancelled"]).await;
+        assert_eq!(status_of(&v), "done", "{v}");
+        assert_eq!(v["run"]["steps"][0]["media"], "image");
+        assert!(v["run"]["steps"][0].get("file").is_none(), "the page never gets the path");
+    }
+    assert!(out1.join("p_17122026_145335.png").is_file() && out1.join("p_17122026_145335_2.png").is_file());
+    assert_eq!(call(&r, "GET", "/recipes/run/media?step=0", None).await.0, 200);
+    let (code, v) = call(&r, "GET", "/recipes/run/media?step=9", None).await;
+    assert_eq!((code, code_in(&v).as_str()), (404, "err_recipe_no_media"));
+
+    // the question to the person: the run waits, a new start does not throw it away, an empty answer is refused, the answer goes on
+    let mut asks = recipe_body("asks");
+    asks["steps"][1] = json!({ "kind": "ask_person", "question": "Which one?" });
+    asks["steps"][2]["name"] = json!("answer.txt");
+    assert_eq!(call(&r, "PUT", "/recipes/asks", Some(asks)).await.0, 200);
+    let go = json!({ "recipe_id": "asks", "input_text": "x", "out_dir": o1 });
+    assert_eq!(start(&r, go.clone()).await.0, 200);
+    let v = wait_for(&r, &["waiting", "done", "failed"]).await;
+    assert_eq!((status_of(&v).as_str(), &v["run"]["question"]), ("waiting", &json!("Which one?")));
+    let (code, v) = start(&r, go.clone()).await;
+    assert_eq!((code, code_in(&v).as_str()), (409, "err_recipe_waiting"));
+    let (code, v) = call(&r, "POST", "/recipes/run/answer", Some(json!({ "text": "  " }))).await;
+    assert_eq!((code, code_in(&v).as_str()), (400, "err_recipe_no_input"));
+    let (code, v) = call(&r, "POST", "/recipes/run/answer", Some(json!({ "text": "the red one" }))).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(status_of(&wait_for(&r, &["done", "failed", "cancelled"]).await), "done");
+    assert_eq!(std::fs::read_to_string(out1.join("answer_17122026_145335.txt")).unwrap(), "the red one");
+    let (code, v) = call(&r, "POST", "/recipes/run/answer", Some(json!({ "text": "again" }))).await;
+    assert_eq!((code, code_in(&v).as_str()), (400, "err_recipe_no_run"));
+    // a cancel ends the wait
+    assert_eq!(start(&r, go).await.0, 200);
+    wait_for(&r, &["waiting"]).await;
+    let (_, v) = call(&r, "POST", "/recipes/run/cancel", None).await;
+    assert_eq!(status_of(&v), "cancelled");
+    let _ = std::fs::remove_file(&photo);
 
     // deleting
     let (code, _) = call(&r, "DELETE", "/recipes/mine", None).await;

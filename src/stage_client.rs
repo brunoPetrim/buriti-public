@@ -100,6 +100,7 @@ pub async fn pair(addr: &str, pin: &str) -> Result<String, String> {
         200 => {}
         401 => return Err(crate::errcode::coded("err_linktest_pin", &[], "The PIN shown on the other computer is wrong.")),
         429 => return Err(crate::errcode::coded("err_linktest_locked", &[], "The other computer locked pairing after wrong PINs. Wait 30 seconds.")),
+        503 => return Err(crate::errcode::coded("err_linktest_full", &[], "Too many devices are connected to the other computer. Disconnect one in its network window.")),
         403 => return Err(coded_owned("err_linktest_off", vec![addr.to_string()], format!("The network access is off on the computer at {addr}. Switch it on there first."))),
         _ => return Err(coded_owned("err_linktest_notburiti", vec![addr.to_string()], format!("The computer at {addr} answered, but it does not look like Buriti with the network access on."))),
     }

@@ -472,6 +472,33 @@ async fn acquire_with(st: &Shared, requested: Option<&str>, several: bool) -> Re
     }
 }
 
+/// Loads the model of `was` again when it was chosen by its PATH (a file outside the models folder has no name that `acquire` could find). The
+/// other settings stay as they are now. A recipe that moved the model uses it at its end (A63-RECIPES-1). Its own task, like a swap.
+pub async fn put_back(st: &Shared, was: &Settings) -> Result<(), String> {
+    let w = gate(st).rw.clone().write_owned().await;
+    let cur = st.settings.read().await.clone();
+    if cur.model == was.model && cur.model_path == was.model_path {
+        return Ok(());
+    }
+    let mut new = cur;
+    (new.model, new.model_path) = (was.model.clone(), was.model_path.clone());
+    let new = new.sanitize()?;
+    let st2 = st.clone();
+    let done = tokio::spawn(async move {
+        crate::resident::unload_all(&st2).await;
+        st2.engines.llama.stop().await;
+        st2.engines.native.stop().await;
+        put(&st2, &new).await;
+        let r = match crate::fallback::start(&st2.engines, &st2.paths, &new).await {
+            Ok(()) => crate::fallback::wait_ready(&st2.engines, &st2.paths, &new, LOAD_LIMIT).await,
+            Err(e) => Err(e),
+        };
+        drop(w);
+        r
+    });
+    done.await.unwrap_or_else(|_| Err("internal failure".into()))
+}
+
 /// A35-DECIDE: the context size and the chat template of a NAMED model (`named_models.rs`). They are written into the settings (so the next load,
 /// swap or restart uses them and the Settings page shows the context size); when the base model is the one the engine runs now, the engine
 /// restarts with them, after the requests in flight end (exclusive side of the gate, like a swap; a failed restart puts the old settings back

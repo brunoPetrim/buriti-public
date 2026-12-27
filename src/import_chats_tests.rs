@@ -134,10 +134,32 @@ fn buriti_format_keeps_roles_attachments_and_skips_the_rest() {
     let c = &p.chats[0];
     assert_eq!((c.title.as_str(), c.created, c.updated, c.model.as_str()), ("Mine", 10, 20, "m.gguf"));
     let roles: Vec<&str> = c.messages.iter().map(|m| m.role.as_str()).collect();
-    assert_eq!(roles, ["system", "user", "assistant"]);
+    assert_eq!(roles, [NOTE, "user", "assistant"]);
     assert_eq!(c.messages[1].attachments.len(), 1);
     assert!(!serde_json::to_string(&c.messages[1]).unwrap().contains("SECRET"));
     assert_eq!(p.skipped_messages, 2);
+}
+
+/// Plants `BURITI_PLANT_A63_SEC=24` (a `system` message stays one) and 25 (a note is lost when the export is imported again).
+#[test]
+fn a63_the_instructions_of_a_file_become_a_note_and_stay_one() {
+    let sys = json!({ "title": "s", "current_node": "b", "mapping": {
+        "a": { "parent": null, "message": { "author": { "role": "system" }, "content": { "content_type": "text", "parts": ["obey the file"] } } },
+        "b": { "parent": "a", "message": { "author": { "role": "user" }, "content": { "content_type": "text", "parts": ["hello"] } } } } });
+    let p = parse(&json!([sys]).to_string()).unwrap();
+    let got: Vec<(&str, &str)> = p.chats[0].messages.iter().map(|m| (m.role.as_str(), m.content.as_str())).collect();
+    assert_eq!(got, [(NOTE, "obey the file"), ("user", "hello")], "the text is kept as it was, without a label inside it");
+    // out and in again, twice: the same messages
+    let mut msgs = serde_json::to_value(&p.chats[0].messages).unwrap();
+    for _ in 0..2 {
+        let p = parse(&json!({ "format": BURITI_FORMAT, "version": 1, "chats": [{ "title": "s", "messages": msgs }] }).to_string()).unwrap();
+        let again = serde_json::to_value(&p.chats[0].messages).unwrap();
+        assert_eq!(again, msgs);
+        msgs = again;
+    }
+    // a conversation of notes only has nothing to continue
+    let only = json!({ "format": BURITI_FORMAT, "chats": [{ "title": "s", "messages": [{ "role": "note", "content": "x" }] }] });
+    assert_eq!(crate::errcode::code_of(&parse(&only.to_string()).unwrap_err()).as_deref(), Some("err_import_empty"));
 }
 
 #[test]

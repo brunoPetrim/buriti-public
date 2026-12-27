@@ -77,6 +77,36 @@ test("validate-cli.yml check has teeth: an added push trigger or a cache step is
   assert.strictEqual(bad("uses: actions/cache@abc"), true);
 });
 
+// ---- validate-audit.yml (a63): third-party code (cargo-audit) is built and run there
+const auditProblems = (t) => {
+  const code = t.replace(/\r\n/g, "\n").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  const bad = [];
+  if (!/\non:\n  workflow_dispatch:\n/.test(code) || /\n  (push|pull_request|pull_request_target|schedule|workflow_run):/.test(code)) bad.push("not manual only");
+  if (!/\npermissions:\n  contents: read\n/.test(code) || /: write/.test(code)) bad.push("permissions");
+  if (/secrets\.|GITHUB_TOKEN|GH_TOKEN|github\.token/.test(code)) bad.push("a secret");
+  if (/actions\/cache|upload-artifact|download-artifact/.test(code)) bad.push("cache or artifact");
+  if (!/if: github\.event\.repository\.private == false/.test(code)) bad.push("runs in the private repository");
+  if (!/persist-credentials: false/.test(code)) bad.push("the token stays in the checkout");
+  for (const m of code.matchAll(/uses: (\S+)/g)) if (!/^actions\/[a-z-]+@[0-9a-f]{40}$/.test(m[1])) bad.push("not pinned: " + m[1]);
+  if (!/CARGO_AUDIT_VERSION: "\d+\.\d+\.\d+"/.test(code)) bad.push("no exact version of the tool");
+  const inst = code.split("\n").filter((l) => /cargo install/.test(l));
+  if (inst.length !== 1 || !/ --locked\b/.test(inst[0]) || !/--version "=\$CARGO_AUDIT_VERSION"/.test(inst[0])) bad.push("the tool is not installed from its lock file at the pinned version");
+  if (/pip |apt-get|brew |npm |npx |curl |wget |docker /.test(code)) bad.push("something else is installed");
+  if (!/timeout-minutes: \d+/.test(code)) bad.push("no time limit");
+  return bad;
+};
+test("validate-audit.yml: manual, read-only, no secret, no cache, the tool pinned and built from its own lock file", () => {
+  const p = path.join(dir, "validate-audit.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8");
+  assert.deepStrictEqual(auditProblems(t), []);
+  // the check has teeth
+  for (const [a, b] of [[" --locked", ""], ["contents: read", "contents: write"], ["  workflow_dispatch:", "  push:"], ['"=$CARGO_AUDIT_VERSION"', '"*"'], ["persist-credentials: false", "persist-credentials: true"], ["# v7.0.1", "\n      - uses: other/action@v1"]]) {
+    assert.ok(t.includes(a), a);
+    assert.ok(auditProblems(t.split(a).join(b)).length > 0, "accepted without: " + a);
+  }
+});
+
 // ---- the ARM64 legacy benchmark steps (ci.yml and validate-real.yml): the same two cargo tests with BURITI_NEON_MODE=legacy, ARM64 only ----
 for (const f of ["ci.yml", "validate-real.yml"]) {
   test(`${f}: the legacy kernel benchmarks run on ARM64 with BURITI_NEON_MODE=legacy and their own phase names`, () => {
@@ -113,6 +143,30 @@ test("ci.yml: the bench_repack step runs the exact ignored test on ARM64 only, w
     assert.match(step, /run bench_repack -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture/);
     assert.ok(!/secrets\.|actions\/cache|upload-artifact/.test(step));
   }
+});
+
+// ---- the VNNI (a67) and AVX-512 (a68) steps: x86-64 only; `--exact` of the other steps would never reach these tests
+for (const [name, mod] of [["bench_kernels_vnni", "repack_vnni"], ["bench_kernels_avx512", "repack_avx512"]]) test("ci.yml: " + name + " runs its exact test on x86-64 only, without stopping the job", () => {
+  const p = path.join(dir, "ci.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const i = t.indexOf("run " + name + " --");
+  assert.ok(i > 0);
+  const step = t.slice(t.lastIndexOf("      - name:", i), t.indexOf("\n      - name:", i));
+  assert.match(step, /if: always\(\) && runner\.arch == 'X64'/);
+  assert.match(step, /continue-on-error: true/);
+  assert.ok(step.includes(`cargo test --locked native::${mod}::tests::${name} -- --ignored --exact --nocapture`));
+});
+
+// ---- validate-helpme.yml (a68): the speed step is on by default and reaches the driver as a checked word, never as the text of the input
+test("validate-helpme.yml: the input speed is on by default and checked before it goes on the command line", () => {
+  const p = path.join(dir, "validate-helpme.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  assert.match(t, /\n      speed:\n        description: [^\n]+\n        type: boolean\n        default: true\n/);
+  assert.ok(t.includes('case "$IN_SPEED" in true) SP=true ;; *) SP=false ;; esac') && t.includes('--speed "$SP"'));
+  assert.match(t, /\n      checks:\n        description: [^\n]+\n        type: boolean\n        default: true\n/);
+  assert.ok(t.includes('case "$IN_CHECKS" in true) CK=true ;; *) CK=false ;; esac') && t.includes('--checks "$CK"'));
 });
 
 // ---- perf-arm.yml (a37): the manual ARM64 performance workflow keeps the rules of the comparison workflows ----
@@ -197,9 +251,9 @@ test("perf-arm.yml: the micro-benchmark also runs once per switch, each with exa
   assert.deepStrictEqual(Object.assign({}, ...Object.values(P.BENCH_REPACK_SINGLES)), P.BENCH_REPACK_CAND_ENV);
 });
 
-// validate-real: the Mac job is split into four parallel parts (tests, release, mlx, certs); Linux runs everything as part "all".
+// validate-real: the Mac job is split into three parallel parts (tests, release with the certificate store, mlx); Linux runs everything as part "all".
 // A step of job `real` must either be one of the shared steps below or carry a part gate, otherwise a new step would run in no part
-// (or in all four, and compile everything four times) without anybody noticing.
+// (or in all three, and compile everything three times) without anybody noticing.
 const REAL_SHARED = [
   "Folder for the downloaded data", "Cargo registry cache", "Stable Rust", "Record versions", "Helper that downloads one file",
   "CI report, partial", "CI report (log block", "Fail the job if the build",
@@ -218,7 +272,7 @@ test("validate-real: every step is shared or gated by a part, and every Mac part
   for (const u of ungated) {
     assert.ok(u.startsWith("uses: ") || REAL_SHARED.some((n) => u.includes(n)), "step without a part gate: " + u);
   }
-  for (const part of ["tests", "release", "mlx", "certs"]) {
+  for (const part of ["tests", "release", "mlx"]) {
     assert.ok(r.steps.some((s) => s.includes(`'|${part}|'`) || new RegExp(`'\\|[a-z|]*\\b${part}\\b[a-z|]*\\|'`).test(s)), "no step for part " + part);
     assert.match(r.text, new RegExp(`part: ${part}, required: "[^"]*", limit: \\d+`), "matrix row for " + part);
   }
@@ -227,6 +281,23 @@ test("validate-real: every step is shared or gated by a part, and every Mac part
   // the Mac parts must not all have the default gate (build, test): mlx needs a build step of its own
   const build = r.steps.find((s) => s.startsWith("name: Build the tests"));
   assert.ok(build && /\|tests\|mlx\|/.test(build), "the mlx part builds the tests itself");
+});
+// A free Mac is hard to get and a job that waits too long is cancelled by GitHub, so what fits in one Mac job stays in one, inside the 360 minutes of a job.
+test("few Mac jobs: validate-real asks for three, validate-browsers for one, and the step limits fit the job limit", () => {
+  const r = realSteps();
+  if (!r) return;
+  assert.strictEqual((r.text.match(/^ +- \{ name: .*os: macos-/gm) || []).length, 3);
+  const sum = r.steps.filter((s) => s.includes("'|release|'")).reduce((n, s) => n + +((/timeout-minutes: (\d+)/.exec(s) || [])[1] || 0), 0);
+  const limit = +/part: release, .*limit: (\d+)/.exec(r.text)[1];
+  assert.ok(sum > 0 && sum < limit && limit <= 360, sum + " minutes of steps in a job of " + limit);
+  const p = path.join(dir, "validate-browsers.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  assert.strictEqual((t.match(/^ +- \{ name: .*os: macos-/gm) || []).length, 1);
+  for (const b of ["chrome", "firefox", "safari"]) {
+    const s = t.split("\n      - name: ").find((x) => x.includes("run browser_" + b + " --"));
+    assert.ok(s && s.includes("contains(matrix.browsers, '" + b + "')") && /timeout-minutes: 45/.test(s) && s.includes("--browser " + b + " "), b);
+  }
 });
 test("validate-real: the check has teeth, an ungated new step is refused", () => {
   const r = realSteps();
@@ -269,4 +340,15 @@ test("validate-metal: the verdict accepts the adapter lines the tests print and 
   assert.ok(re.test("test gpu::model::tests::gpu_prefill_matches_sequential ... adapter Apple Paravirtual device; prefill capacity 64, built in 0.01 s"));
   assert.ok(re.test("test gpu::batch::tests::real_adapter_batch_ops ... [real] adapter: Apple Paravirtual device (Metal)"));
   assert.ok(!re.test("test gpu::batch::tests::real_adapter_batch_ops ... ok"));
+});
+
+// ---- retry-mac.yml (a68): asks again for the Mac jobs that never got a machine ----
+test("retry-mac: watches every workflow that has a Mac, holds only the right to repeat, and runs nothing of the repository", () => {
+  const y = fs.readFileSync(path.join(dir, "retry-mac.yml"), "utf8").replace(/\r\n/g, "\n");
+  const watched = y.match(/workflows: \[([^\]]+)\]/)[1].split(",").map((s) => s.trim()).sort();
+  const macs = fs.readdirSync(dir).filter((f) => f !== "retry-mac.yml").map((f) => fs.readFileSync(path.join(dir, f), "utf8")).filter((t) => /macos-/.test(t)).map((t) => t.match(/^name:\s*(.+?)\s*$/m)[1]).sort();
+  assert.deepStrictEqual(watched, macs);
+  assert.match(y, /permissions:\n {2}actions: write\n {2}checks: read\n\n/);
+  assert.doesNotMatch(y, /uses:|secrets\.|pull_request/);
+  assert.match(y, /not acquired by Runner/);
 });

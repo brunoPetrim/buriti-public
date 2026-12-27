@@ -526,7 +526,8 @@ fn describe(status: Option<std::process::ExitStatus>) -> String {
 fn run_in_child(t: &ChildTrainer, spec: &RunSpec, cancel: &AtomicBool, on: &mut dyn FnMut(&Update)) -> Result<RunEnd, String> {
     let dir = spec.ckpt_path.parent().ok_or("the checkpoint path has no folder")?;
     let spec_path = dir.join("child-spec.json");
-    std::fs::write(&spec_path, spec_to_json(spec).to_string()).map_err(|e| format!("could not write the job file of the training process: {e}"))?;
+    // it holds the examples of the training: for this person only
+    crate::fsafe::write_atomic_with(&spec_path, spec_to_json(spec).to_string().as_bytes(), true).map_err(|e| format!("could not write the job file of the training process: {e}"))?;
     let _spec_file = RemoveOnDrop(spec_path.clone());
     match drive(t, spec_path.as_os_str(), None, cancel, on)? {
         Ok(End::Done { steps, loss_train, loss_valid, examples }) => Ok(RunEnd::Done { steps, loss_train, loss_valid, examples }),
@@ -565,6 +566,7 @@ fn run_one_shot(t: &ChildTrainer, job: &Value, cancel: &AtomicBool) -> Result<Va
 fn drive(t: &ChildTrainer, spec_env: &std::ffi::OsStr, input: Option<Vec<u8>>, cancel: &AtomicBool, on: &mut dyn FnMut(&Update)) -> Result<Result<End, String>, String> {
     let mut cmd = Command::new(&t.exe);
     cmd.args(&t.args).env(SPEC_ENV, spec_env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    crate::hardening::scrub_secrets_std(&mut cmd);
     for (k, v) in &t.env {
         cmd.env(k, v);
     }

@@ -34,6 +34,8 @@ pub fn files() -> Vec<Value> {
     for m in whisper::models::MODELS {
         v.push(file_row("whisper-model", m.id, m.file, m.file, "whisper-models", m.size, m.sha256, m.url, "MIT"));
     }
+    let m = &crate::vad::MODEL;
+    v.push(file_row("whisper-vad", m.id, m.file, m.file, "whisper-models", m.size, m.sha256, m.url, "MIT"));
     for e in catalog_mlx::MLX_CATALOG {
         for f in e.files {
             v.push(file_row("mlx-file", e.id, e.name, f.name, &format!("models/mlx/{}", e.id), f.size, f.sha256, f.url, e.license));

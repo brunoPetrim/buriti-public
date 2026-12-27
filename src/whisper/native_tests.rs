@@ -447,6 +447,73 @@ async fn the_built_in_model_is_released_when_idle_and_by_keep_alive_zero() {
     let _ = std::fs::remove_dir_all(&paths.home);
 }
 
+// ---------------------------------------------------------------- voice detection in front of the model (a63, ROADMAP 93)
+
+/// 200 Hz tones at 0 to 1 s and 9 to 10 s, digital silence between them.
+fn two_tones() -> Vec<u8> {
+    let s: Vec<i16> = (0..160_000usize)
+        .map(|i| if (16_000..144_000).contains(&i) { 0 } else { ((i as f32 * std::f32::consts::TAU * 200.0 / 16_000.0).sin() * 6000.0) as i16 })
+        .collect();
+    crate::transcribe::wav_of(&s)
+}
+
+/// A model that keeps the samples it was given and says one segment (one word) from the start of the last sound to 0.5 s later.
+fn listening() -> (Handler, Arc<StdMutex<Vec<Vec<f32>>>>) {
+    let heard = Arc::new(StdMutex::new(vec![]));
+    let h = heard.clone();
+    let handler: Handler = Box::new(move |x: &[f32], _: &DecodeOptions, _: &dyn Fn() -> bool| {
+        h.lock().unwrap().push(x.to_vec());
+        let at = x.windows(50).rposition(|w| w.iter().all(|&v| v == 0.0)).map_or(0, |i| i + 50) as f32 / 16_000.0;
+        let mut s = seg(at, at + 0.5, " tone");
+        s.words = vec![crate::native::whisper::align::Word { start_s: at, end_s: at + 0.5, text: " tone".into() }];
+        Ok(NativeTranscript { text: "tone".into(), language: None, segments: vec![s] })
+    });
+    (handler, heard)
+}
+
+#[tokio::test]
+async fn a63_vad_off_changes_nothing_and_on_cuts_the_silence_and_keeps_the_clock() {
+    let paths = temp_home("vad");
+    with_models(&paths, &["tiny"]);
+    let w = Whisper::new(paths.clone());
+    let (handler, heard) = listening();
+    w.set_loader_for_test(fake_loader(handler, false).0);
+    let s = settings("native", "tiny");
+    let job = |vad: bool| Job { wav: two_tones(), timed: true, words: true, vad, ..Default::default() };
+    let whole = crate::audio::parse_wav(&two_tones()).unwrap();
+    // off: the model gets the very same samples, and its answer is the answer
+    let off = w.transcribe(&s, job(false)).await.unwrap();
+    assert!(heard.lock().unwrap()[0] == whole, "bit for bit the clip");
+    assert_eq!(off, Transcript { text: "tone".into(), language: None, segments: vec![(9.0, 9.5, "tone".into())], words: vec![(9.0, 9.5, "tone".into())], note: None });
+    // on: most of the 8 s of silence never reach the model, and the times are still those of the clip
+    let on = w.transcribe(&s, job(true)).await.unwrap();
+    let got = heard.lock().unwrap()[1].len();
+    assert!(got > 2 * 16_000 && got < 5 * 16_000, "{got} samples");
+    assert!((on.segments[0].0 - 9.0).abs() < 0.02 && (on.segments[0].1 - 9.5).abs() < 0.02, "{on:?}");
+    assert_eq!((on.words[0].0, on.words[0].1, on.note), (on.segments[0].0, on.segments[0].1, None));
+    // a file that is not the network's: the detector without a model takes over
+    std::fs::write(paths.whisper_models_dir().join(crate::vad::MODEL.file), b"not a network").unwrap();
+    assert_eq!(w.transcribe(&s, job(true)).await.unwrap(), on);
+    let _ = std::fs::remove_dir_all(&paths.home);
+}
+
+#[tokio::test]
+async fn a63_vad_a_clip_without_speech_is_an_empty_text_with_a_note_and_no_work() {
+    let paths = temp_home("vadnone");
+    with_models(&paths, &["tiny"]);
+    let w = Whisper::new(paths.clone());
+    let (loader, _loads, model) = fake_loader(canned_handler(), false);
+    w.set_loader_for_test(loader);
+    let quiet = crate::transcribe::wav_of(&vec![0i16; 48_000]);
+    let s = settings("native", "tiny");
+    let t = w.transcribe(&s, Job { wav: quiet.clone(), timed: true, vad: true, ..Default::default() }).await.unwrap();
+    assert_eq!(t, Transcript { text: String::new(), language: None, segments: vec![], words: vec![], note: Some(crate::vad::NO_SPEECH_NOTE) });
+    assert!(model.asked.lock().unwrap().is_empty(), "the model did not run");
+    // without the option the same clip goes to the model
+    assert!(w.transcribe(&s, Job { wav: quiet, timed: true, ..Default::default() }).await.unwrap().text.contains("mundo"));
+    let _ = std::fs::remove_dir_all(&paths.home);
+}
+
 // ---------------------------------------------------------------- against the real thing (ignored; the lead runs them)
 
 /// First window of `ggml-tiny.bin` against whisper.cpp: segments and text token ids. `tools/compare-whisper.ps1` writes the

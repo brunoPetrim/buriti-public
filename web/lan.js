@@ -207,7 +207,7 @@
     try {
       const r = await fetch("/api/lan/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: pin.value.trim() }) });
       if (r.status === 200) { const j = await r.json(); sessionStorage.setItem("buriti-token", j.token); location.reload(); return; }
-      perr.textContent = t(r.status === 401 ? "lan_pair_wrong" : r.status === 429 ? "lan_pair_locked" : "lan_pair_off");
+      perr.textContent = t(r.status === 401 ? "lan_pair_wrong" : r.status === 429 ? "lan_pair_locked" : r.status === 503 ? "lan_pair_full" : "lan_pair_off");
     } catch { perr.textContent = t("lan_pair_off"); }
     pin.select(); pin.focus();
   });

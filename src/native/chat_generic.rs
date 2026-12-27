@@ -242,6 +242,29 @@ fn normalise_messages(messages: &Value, typed: bool) -> Value {
     Value::list(out)
 }
 
+/// Earlier answers `<think>why</think>answer` (how the program keeps them) become `reasoning_content` = why and `content` = answer.
+fn split_thinking(messages: &Value) -> Value {
+    let Value::List(l) = messages else { return messages.clone() };
+    let split = |m: &Value| -> Value {
+        let Value::Dict(d) = m else { return m.clone() };
+        let d = d.borrow();
+        let text = |k: &str| d.items.iter().find(|(n, _)| n.text == k).and_then(|(_, v)| if let Value::Str(s) = v { Some(s.text.to_string()) } else { None });
+        let (Some("assistant"), Some(content), None) = (text("role").as_deref(), text("content"), text("reasoning_content")) else { return m.clone() };
+        let Some((why, answer)) = content.trim_start().strip_prefix("<think>").and_then(|r| r.split_once("</think>")) else { return m.clone() };
+        let mut nd = Dict::new();
+        for (k, v) in d.items.iter().filter(|(k, _)| k.text != "content") {
+            nd.set(k.clone(), v.clone());
+        }
+        if let Value::Dict(extra) = dict_of(vec![("reasoning_content", Value::data(why.trim())), ("content", Value::data(answer.trim_start()))]) {
+            for (k, v) in extra.borrow().items.iter() {
+                nd.set(k.clone(), v.clone());
+            }
+        }
+        Value::dict(nd)
+    };
+    Value::list(l.borrow().iter().map(split).collect())
+}
+
 fn render_text(tpl: &Template, vars: &[(String, Value)], opts: &RenderOptions) -> String {
     match tpl.render(vars, opts) {
         Ok(s) => s.text,
@@ -392,7 +415,7 @@ impl GenericChat {
         }
         let gc = GenericChat { template: template.to_string(), bos_text, bos_id, eos_text };
         let probe = [ChatMsg { role: "user".to_string(), content: "Hello".to_string() }];
-        let pieces = gc.render(&probe, true, None)?;
+        let pieces = gc.render(&probe, true, None, None)?;
         let all: String = pieces.iter().map(|(t, _)| t.as_str()).collect();
         if !all.contains("Hello") {
             return Err("the chat template rendered a chat without the message text".to_string());
@@ -401,9 +424,14 @@ impl GenericChat {
         Ok(gc)
     }
 
-    pub(crate) fn render(&self, msgs: &[ChatMsg], thinking: bool, now: Option<Civil>) -> Result<Segments, String> {
+    pub(crate) fn render(&self, msgs: &[ChatMsg], thinking: bool, effort: Option<&str>, now: Option<Civil>) -> Result<Segments, String> {
         let (messages, tools) = decode_msgs(msgs);
-        let extra = vec![("enable_thinking".to_string(), Value::Bool(thinking))];
+        let mut extra = vec![("enable_thinking".to_string(), Value::Bool(thinking))];
+        // Mistral 5 (a66): thinking is a separate field of the message, and the effort is one of three words (anything else would make the template refuse the chat)
+        let messages = if self.template.contains("'[THINK]'") { split_thinking(&messages) } else { messages };
+        if let (Some(e @ ("low" | "high" | "max")), true) = (effort, self.template.contains("['low', 'high', 'max']")) {
+            extra.push(("reasoning_effort".to_string(), Value::lit(e)));
+        }
         render_chat_at(&self.template, &messages, tools.as_ref(), true, self.bos_text.as_deref().unwrap_or(""), &self.eos_text, &extra, now)
     }
 }

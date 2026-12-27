@@ -203,7 +203,14 @@ pub(crate) fn parse_sampling(v: &Value) -> SamplingOpts {
         enable_thinking: parse_enable_thinking(v),
         truncate_history_thinking: parse_truncate_history_thinking(v),
         reasoning_effort: crate::reasoning_effort::parse_request(v).ok().flatten(), // A21 (an invalid value is refused by the chat handler)
+        think_limit: parse_think_limit(v),
+        answer_now: None, // the button of the page only
     }
+}
+
+/// A64-THINK: `thinking_limit`, the most tokens of thinking before the answer (an extension of Buriti). Zero, a negative number or another type = no limit.
+pub(crate) fn parse_think_limit(v: &Value) -> Option<u32> {
+    v.get("thinking_limit").and_then(Value::as_i64).filter(|n| *n > 0).map(|n| n.min(1_000_000) as u32)
 }
 
 /// A19: `chat_template_kwargs.truncate_history_thinking` (a JSON boolean), the Granite 4.2 template variable; llama-server takes it the same way.

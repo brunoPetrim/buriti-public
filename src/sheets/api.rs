@@ -115,46 +115,51 @@ pub struct EngineModel {
 #[async_trait]
 impl Model for EngineModel {
     async fn complete(&self, messages: &[(String, String)], grammar: Option<Arc<Grammar>>) -> Result<String, String> {
-        let req = ChatRequest {
-            messages: messages.iter().map(|(r, c)| ChatMsg { role: r.clone(), content: c.clone() }).collect(),
-            temperature: Some(0.0),
-            max_tokens: Some(700),
-            stop: vec![],
-            sampling: SamplingOpts { enable_thinking: Some(false), seed: Some(1), ..Default::default() },
-            images: vec![],
-            audios: vec![],
-            constraint: grammar,
-        };
-        let mut s = self.engine.chat(req).await?;
-        let mut buf: Vec<u8> = vec![];
-        let mut text = String::new();
-        loop {
-            match s.next().await {
-                None => break,
-                Some(Err(e)) => return Err(e.to_string()),
-                Some(Ok(b)) => {
-                    buf.extend_from_slice(&b);
-                    while let Some(pos) = buf.iter().position(|&c| c == b'\n') {
-                        let line: Vec<u8> = buf.drain(..=pos).collect();
-                        match sse_piece(String::from_utf8_lossy(&line).trim())? {
-                            Piece::Text(t) => text.push_str(&t),
-                            Piece::Done => return Ok(text),
-                            Piece::Skip => {}
-                        }
-                        if text.chars().count() > ask::MAX_REPLY_CHARS {
-                            return Ok(text);
-                        }
+        engine_complete(&self.engine, messages, grammar, 700).await
+    }
+}
+
+/// One deterministic answer of the engine, without thinking, at most `max_tokens` long (also used by the program screen, `crate::interp::api`).
+pub(crate) async fn engine_complete(engine: &Arc<dyn Engine>, messages: &[(String, String)], grammar: Option<Arc<Grammar>>, max_tokens: u32) -> Result<String, String> {
+    let req = ChatRequest {
+        messages: messages.iter().map(|(r, c)| ChatMsg { role: r.clone(), content: c.clone() }).collect(),
+        temperature: Some(0.0),
+        max_tokens: Some(max_tokens),
+        stop: vec![],
+        sampling: SamplingOpts { enable_thinking: Some(false), seed: Some(1), ..Default::default() },
+        images: vec![],
+        audios: vec![],
+        constraint: grammar,
+    };
+    let mut s = engine.chat(req).await?;
+    let mut buf: Vec<u8> = vec![];
+    let mut text = String::new();
+    loop {
+        match s.next().await {
+            None => break,
+            Some(Err(e)) => return Err(e.to_string()),
+            Some(Ok(b)) => {
+                buf.extend_from_slice(&b);
+                while let Some(pos) = buf.iter().position(|&c| c == b'\n') {
+                    let line: Vec<u8> = buf.drain(..=pos).collect();
+                    match sse_piece(String::from_utf8_lossy(&line).trim())? {
+                        Piece::Text(t) => text.push_str(&t),
+                        Piece::Done => return Ok(text),
+                        Piece::Skip => {}
+                    }
+                    if text.chars().count() > ask::MAX_REPLY_CHARS {
+                        return Ok(text);
                     }
                 }
             }
         }
-        if !buf.is_empty() {
-            if let Piece::Text(t) = sse_piece(String::from_utf8_lossy(&buf).trim())? {
-                text.push_str(&t);
-            }
-        }
-        Ok(text)
     }
+    if !buf.is_empty() {
+        if let Piece::Text(t) = sse_piece(String::from_utf8_lossy(&buf).trim())? {
+            text.push_str(&t);
+        }
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -167,12 +172,17 @@ async fn model_for(st: &Shared) -> Result<Arc<dyn Model>, String> {
             return Ok(m);
         }
     }
+    Ok(Arc::new(EngineModel { engine: ready_engine(st).await? }))
+}
+
+/// The engine of the loaded chat model, woken up; the coded error when no model is ready.
+pub(crate) async fn ready_engine(st: &Shared) -> Result<Arc<dyn Engine>, String> {
     let engine = active(st).await;
     engine.wake().await?;
     if engine.status().await.state != "ready" {
         return Err(coded("err_engine_not_ready", &[], "The engine is not ready."));
     }
-    Ok(Arc::new(EngineModel { engine }))
+    Ok(engine)
 }
 
 #[derive(Deserialize)]

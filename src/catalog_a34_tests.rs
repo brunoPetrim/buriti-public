@@ -34,6 +34,10 @@ const ROWS: &[(&str, &str, bool)] = &[
     ("qwen-sea-lion-v5-9b", "MIT", false),
     ("gpt-oss-20b", "Apache 2.0", true), // the usage policy is attached by id in web/licence.js (LIC_BY_ID)
     ("muse-glimmer-1.5-30b", "Apache 2.0 + usage policy", true),
+    ("muse-glimmer-1.5-30b-iq3s", "Apache 2.0 + usage policy", true),
+    ("muse-glimmer-1.5-30b-iq2xs", "Apache 2.0 + usage policy", true),
+    ("nemotron-labs-cascade-3", "OpenMDW 1.1", false),
+    ("nemotron-labs-cascade-3-q4-0", "OpenMDW 1.1", false),
     ("nemotron-bolt-e2b", "OpenMDW 1.1", false),
     ("nemotron-bolt-e4b", "OpenMDW 1.1", false),
 ];

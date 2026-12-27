@@ -54,7 +54,7 @@ pub(crate) fn plant(_n: u32) -> bool {
 
 pub const SOURCES: [&str; 4] = ["chat", "code", "cli", "network"];
 pub const KINDS: [&str; 6] = ["text", "image", "video", "transcribe", "embed", "rerank"];
-pub const ROUTES: [&str; 12] = ["chat", "v1_chat", "anthropic", "ollama", "responses", "images", "videos", "audio", "embeddings", "rerank", "compare", "recipe"];
+pub const ROUTES: [&str; 13] = ["chat", "v1_chat", "anthropic", "ollama", "responses", "images", "videos", "audio", "embeddings", "rerank", "compare", "recipe", "agent"];
 pub const ENGINES: [&str; 4] = ["own", "llama.cpp", "whisper.cpp", "other"];
 pub const OUTCOMES: [&str; 3] = ["ok", "cancelled", "error"];
 /// The keys of one stored line, in the order they are written.
@@ -777,7 +777,14 @@ impl Writer {
             return;
         }
         for (name, (text, n)) in by_file {
-            let r = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join(name)).and_then(|mut f| f.write_all(text.as_bytes()));
+            let mut o = std::fs::OpenOptions::new();
+            o.create(true).append(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                o.mode(0o600); // what this person ran and when is for this person
+            }
+            let r = o.open(self.dir.join(name)).and_then(|mut f| f.write_all(text.as_bytes()));
             match r {
                 Ok(()) => self.stats.written.fetch_add(n, Ordering::Relaxed),
                 Err(_) => self.stats.write_errors.fetch_add(n, Ordering::Relaxed),
@@ -859,7 +866,7 @@ fn clear_files(dir: &Path, span: Span, now: i64) -> Result<usize, String> {
         } else {
             let mut out = keep.join("\n");
             out.push('\n');
-            crate::fsafe::write_atomic(&path, out.as_bytes()).map_err(|e| format!("could not rewrite a log file: {e}"))?;
+            crate::fsafe::write_atomic_with(&path, out.as_bytes(), true).map_err(|e| format!("could not rewrite a log file: {e}"))?;
         }
         removed_total += removed;
     }

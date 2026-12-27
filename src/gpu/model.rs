@@ -17,6 +17,7 @@ use super::account::{self, Phase, Place};
 use super::attention::{Attention, AttnShape, KvCache, KvWrite};
 use super::batch::{self, AttnBatch, KvWriteBatch, TokenOp};
 use super::device::{GpuBuffer, GpuDevice, Prepared, RunTiming, Step, DEFAULT_TIMEOUT};
+use super::fast;
 use super::gemm::{self, GemmKernel, GemmParams};
 use super::matvec::{self, upload_matrix, GpuMatrix, MvKernel};
 use super::moe::{self, MoeLayer, MoeRuntime};
@@ -76,6 +77,8 @@ pub struct GpuModel {
     kernels: Vec<(Dtype, MvKernel, Arc<wgpu::ComputePipeline>)>,
     /// Short-row kernels (matrices with at most `matvec::LANES_MAX_COLS` columns), for the formats that have one.
     lane_kernels: Vec<(Dtype, MvKernel, Arc<wgpu::ComputePipeline>)>,
+    /// Q/K/V and gate/up as one dispatch each, where that is faster (`fast`)
+    fused: fast::FusedSet,
     /// Use the short-row kernels (default; `BURITI_GPU_NO_LANES=1` or `set_short_row_kernels(false)` turns them off, for A/B tests).
     lanes_on: AtomicBool,
     // activations
@@ -128,6 +131,8 @@ pub struct GpuModel {
     fast: Mutex<Option<FastDecode>>,
     /// Use the original decode path (bind groups rebuilt for every token, timestamp queries, separate readback): for A/B tests.
     legacy: AtomicBool,
+    /// Layers of the whole model. When `layers` holds fewer (`load_layers`), the rest runs on the CPU and every pass gives back hidden vectors.
+    n_layer_total: usize,
     /// Bytes of weights resident on the GPU, and of KV cache.
     pub weight_bytes: u64,
     pub kv_bytes: u64,
@@ -242,7 +247,27 @@ impl GpuModel {
         GpuModel::load(dev, model, ctx)
     }
 
-    pub fn load(dev: Arc<GpuDevice>,model: &Model, ctx: usize) -> Result<GpuModel, String> {
+    pub fn load(dev: Arc<GpuDevice>, model: &Model, ctx: usize) -> Result<GpuModel, String> {
+        GpuModel::load_layers(dev, model, ctx, None)
+    }
+
+    /// `open` for the first `layers` layers only (`load_layers`).
+    pub fn open_layers(model: &Model, sel: &AdapterSelector, ctx: usize, layers: usize) -> Result<GpuModel, String> {
+        let dev = GpuDevice::shared(sel)?;
+        GpuModel::load_layers(dev, model, ctx, Some(layers))
+    }
+
+    /// Loads the embedding and the first `first` layers (a model divided between GPU and CPU, a68); `None` = the whole model. A divided model uploads
+    /// neither the other layers nor the output matrix and keeps no KV cache for them; `forward_hidden` and `prefill_hidden` give back the hidden
+    /// vectors after its last layer, for `Model::forward_tail`.
+    pub fn load_layers(dev: Arc<GpuDevice>, model: &Model, ctx: usize, first: Option<usize>) -> Result<GpuModel, String> {
+        if let Some(g) = first {
+            model.split_support()?;
+            if g == 0 || g >= model.cfg.n_layer {
+                return Err(format!("gpu model: {g} layers of {} is not a division", model.cfg.n_layer));
+            }
+        }
+        let partial = first.is_some();
         moe::trace("load: gpu_view");
         // mistral3 attention temperature (Llama 4 style) beyond the original context does not exist in the shaders
         if model.attn_temp_applies(ctx) {
@@ -263,7 +288,7 @@ impl GpuModel {
         let embd = upload(&dev, &view.embd, n_vocab, "token embedding")?;
         expect_shape("token embedding", &embd, n_vocab, n_embd)?;
         let tied = view.output.off == view.embd.off && view.output.dtype == view.embd.dtype && view.output.cols == view.embd.cols;
-        let output = if tied {
+        let output = if tied || partial {
             None
         } else {
             let o = upload(&dev, &view.output, n_vocab, "output matrix")?;
@@ -274,7 +299,7 @@ impl GpuModel {
         let plain = view.plain_mlp;
         let out_norm_b = if view.out_norm_b.is_empty() { None } else { Some(norm_buffer(&dev, view.out_norm_b, n_embd, "output norm bias")?) };
         let mut layers = Vec::new();
-        for (i, l) in view.layers.iter().enumerate() {
+        for (i, l) in view.layers.iter().enumerate().take(first.unwrap_or(usize::MAX)) {
             let tag = |s: &str| format!("layer {i} {s}");
             let wq = upload(&dev, &l.wq, n_head * hd, &tag("wq"))?;
             let wk = upload(&dev, &l.wk, kv_dim, &tag("wk"))?;
@@ -347,7 +372,8 @@ impl GpuModel {
         moe::trace("load: layers uploaded; dense pipelines");
         // one pipeline per weight format in use
         let mut kernels: Vec<(Dtype, MvKernel, Arc<wgpu::ComputePipeline>)> = Vec::new();
-        let mut dtypes = vec![embd.dtype];
+        // (the embedding is multiplied only as a tied output matrix, which a divided model does not compute here)
+        let mut dtypes = if partial { Vec::new() } else { vec![embd.dtype] };
         if let Some(o) = &output {
             dtypes.push(o.dtype);
         }
@@ -371,6 +397,17 @@ impl GpuModel {
                 lane_kernels.push((*d, k, p));
             }
         }
+        // the fastest correct kernels on this GPU (a68); the plain ones stay when nothing is faster
+        let fused = {
+            let lanes_on = std::env::var("BURITI_GPU_NO_LANES").is_err();
+            let dense = || layers.iter().filter(|l| l.moe.is_none());
+            let mut mats: Vec<&GpuMatrix> = layers.iter().flat_map(|l| [&l.wq, &l.wk, &l.wv, &l.wo]).chain(dense().flat_map(|l| l.w_gate.iter().chain([&l.w_up, &l.w_down]))).collect();
+            mats.push(output.as_ref().unwrap_or(&embd));
+            fast::tune_matvec(&dev, &mats, &mut kernels, &mut lane_kernels, lanes_on);
+            let mut sets: Vec<Vec<&GpuMatrix>> = layers.iter().map(|l| vec![&l.wq, &l.wk, &l.wv]).collect();
+            sets.extend(dense().filter_map(|l| l.w_gate.as_ref().map(|g| vec![g, &l.w_up])));
+            fast::FusedSet::build(&dev, &sets, lanes_on, &kernels, &lane_kernels)
+        };
 
         // activations
         let f = |n: usize, s: &str| dev.create_storage((n * 4) as u64, s);
@@ -387,7 +424,7 @@ impl GpuModel {
         let gate = f(n_ff, "g.gate")?;
         let up = if plain { dev.storage_from_f32(&vec![1.0f32; n_ff], "g.ones")? } else { f(n_ff, "g.up")? };
         let act_out = f(n_ff, "g.act")?;
-        let logits = f(n_vocab, "g.logits")?;
+        let logits = f(if partial { 1 } else { n_vocab }, "g.logits")?;
         let ids = dev.create_storage(4, "g.ids")?;
         let inv_freq = model.rope_freqs(ctx, false).to_vec();
         let cs = dev.create_storage((inv_freq.len() * 2 * 4) as u64, "g.rope")?;
@@ -441,6 +478,7 @@ impl GpuModel {
             layers,
             kernels,
             lane_kernels,
+            fused,
             lanes_on: AtomicBool::new(std::env::var("BURITI_GPU_NO_LANES").is_err()),
             x,
             xn,
@@ -483,6 +521,7 @@ impl GpuModel {
             prefill: None,
             fast: Mutex::new(None),
             legacy: AtomicBool::new(std::env::var("BURITI_GPU_LEGACY_DECODE").is_ok()),
+            n_layer_total: view.layers.len(),
             weight_bytes,
             kv_bytes,
             dev,
@@ -491,6 +530,43 @@ impl GpuModel {
 
     pub fn adapter_name(&self) -> &str {
         self.dev.name()
+    }
+
+    /// `Some(G)` when only the first G layers are here and the CPU runs the rest.
+    pub fn split_at(&self) -> Option<usize> {
+        (self.layers.len() < self.n_layer_total).then_some(self.layers.len())
+    }
+
+    /// What one decode pass gives back: the logits, or the hidden vector when the model is divided.
+    fn pass_output(&self) -> (&GpuBuffer, usize) {
+        if self.split_at().is_some() {
+            (&self.x, self.dims.n_embd)
+        } else {
+            (&self.logits, self.n_vocab)
+        }
+    }
+
+    /// Divided model: the hidden vector (`n_embd` floats) of one token after the last layer of the GPU half.
+    pub fn forward_hidden(&self, token: u32, pos: usize) -> Result<Vec<f32>, String> {
+        if self.split_at().is_none() {
+            return Err("forward_hidden: the whole model is on the GPU".into());
+        }
+        self.pass(token, pos)
+    }
+
+    /// Divided model: `prefill_part` that gives back the hidden vectors of every token of the batch (`tokens.len() * n_embd` floats).
+    pub fn prefill_hidden(&self, tokens: &[u32], pos0: usize) -> Result<Vec<f32>, String> {
+        if self.split_at().is_none() {
+            return Err("prefill_hidden: the whole model is on the GPU".into());
+        }
+        self.prefill_batch(tokens, pos0, false)?.ok_or_else(|| "prefill_hidden: no output".to_string())
+    }
+
+    fn refuse_divided(&self) -> Result<(), String> {
+        match self.split_at() {
+            Some(g) => Err(format!("only {g} layers are on the GPU: it has no logits")),
+            None => Ok(()),
+        }
     }
 
     fn mv<'a>(&'a self, st: &mut Vec<Step<'a>>, m: &'a GpuMatrix, x: &'a GpuBuffer, y: &'a GpuBuffer) -> Result<(), String> {
@@ -504,6 +580,19 @@ impl GpuModel {
         Ok(())
     }
 
+    /// Several matrices over the same input as ONE dispatch, when `fast` proved that it is right and faster; `false` = nothing was added.
+    fn mv_fused<'a>(&'a self, st: &mut Vec<Step<'a>>, ms: &[(&'a GpuMatrix, &'a GpuBuffer)], x: &'a GpuBuffer) -> bool {
+        let lanes = self.lanes_on.load(Ordering::Relaxed);
+        let parts: Option<Vec<_>> = ms.iter().map(|(m, y)| fast::find(m, lanes, &self.kernels, &self.lane_kernels).map(|e| (*m, &e.1, *y))).collect();
+        match parts.and_then(|p| self.fused.step(&self.dev, &p, x)) {
+            Some(s) => {
+                st.push(s);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// RMSNorm, or LayerNorm with bias when the model has one (StarCoder2).
     fn norm_step<'a>(&'a self, st: &mut Vec<Step<'a>>, x: &'a GpuBuffer, w: &'a GpuBuffer, b: Option<&'a GpuBuffer>, out: &'a GpuBuffer) {
         match (b, &self.ln) {
@@ -512,7 +601,7 @@ impl GpuModel {
         }
     }
 
-    /// One token at position `pos`: returns the logits (`n_vocab` floats) and the timing of the pass. The KV cache of positions
+    /// One token at position `pos`: returns the logits (`n_vocab` floats; the hidden vector of a divided model) and the timing of the pass. The KV cache of positions
     /// `0..pos` must come from earlier calls with the same session (a new conversation simply starts again at position 0).
     pub fn forward_timed(&self, token: u32, pos: usize) -> Result<(Vec<f32>, RunTiming), String> {
         let sc = account::Scope::begin();
@@ -529,7 +618,8 @@ impl GpuModel {
         let timing = dev.run_steps(&st, 1, DEFAULT_TIMEOUT)?;
         sc.end(Phase::Decode, None, "gpu pass", Place::Gpu);
         let sc = account::Scope::begin();
-        let mut logits = dev.read_back_f32(&self.logits, self.n_vocab, DEFAULT_TIMEOUT)?;
+        let (out, count) = self.pass_output();
+        let mut logits = dev.read_back_f32(out, count, DEFAULT_TIMEOUT)?;
         sc.end(Phase::Decode, None, "readback logits", Place::Gpu);
         let sc = account::Scope::begin();
         self.scale_logits(&mut logits);
@@ -539,7 +629,7 @@ impl GpuModel {
 
     /// Granite divides the logits by `logit_scale` (the CPU engine's `scale_logits`).
     fn scale_logits(&self, logits: &mut [f32]) {
-        if self.dims.logit_scale > 0.0 {
+        if self.dims.logit_scale > 0.0 && self.split_at().is_none() {
             let k = 1.0 / self.dims.logit_scale;
             logits.iter_mut().for_each(|v| *v *= k);
         }
@@ -641,9 +731,11 @@ impl GpuModel {
             marks.push(("norm", st.len()));
             self.norm_step(&mut st, &self.x, &l.attn_norm, l.attn_norm_b.as_ref(), &self.xn);
             marks.push(("qkv", st.len()));
-            self.mv(&mut st, &l.wq, &self.xn, &self.q)?;
-            self.mv(&mut st, &l.wk, &self.xn, &self.kk)?;
-            self.mv(&mut st, &l.wv, &self.xn, &self.vv)?;
+            if !self.mv_fused(&mut st, &[(&l.wq, &self.q), (&l.wk, &self.kk), (&l.wv, &self.vv)], &self.xn) {
+                self.mv(&mut st, &l.wq, &self.xn, &self.q)?;
+                self.mv(&mut st, &l.wk, &self.xn, &self.kk)?;
+                self.mv(&mut st, &l.wv, &self.xn, &self.vv)?;
+            }
             if let Some(b) = &l.bq {
                 st.push(self.add_q.step(&[&self.q, b]));
             }
@@ -698,8 +790,10 @@ impl GpuModel {
             }
             marks.push(("gate+up", st.len()));
             if let Some(g) = &l.w_gate {
-                self.mv(&mut st, g, &self.xn, &self.gate)?;
-                self.mv(&mut st, &l.w_up, &self.xn, &self.up)?;
+                if !self.mv_fused(&mut st, &[(g, &self.gate), (&l.w_up, &self.up)], &self.xn) {
+                    self.mv(&mut st, g, &self.xn, &self.gate)?;
+                    self.mv(&mut st, &l.w_up, &self.xn, &self.up)?;
+                }
             } else {
                 // plain MLP: gate = up(x) + b_up, activation GELU(gate) * ones
                 self.mv(&mut st, &l.w_up, &self.xn, &self.gate)?;
@@ -724,6 +818,9 @@ impl GpuModel {
             };
             st.push(self.add_res.step(&[&self.x, f_out]));
         }
+        if self.split_at().is_some() {
+            return Ok((st, marks)); // divided: the CPU goes on from `x`
+        }
         marks.push(("final norm", st.len()));
         self.norm_step(&mut st, &self.x, &self.out_norm, self.out_norm_b.as_ref(), &self.xn);
         marks.push(("lm_head", st.len()));
@@ -745,6 +842,12 @@ impl GpuModel {
     }
 
     pub fn forward(&self, token: u32, pos: usize) -> Result<Vec<f32>, String> {
+        self.refuse_divided()?;
+        self.pass(token, pos)
+    }
+
+    /// One decode pass: `forward`, or `forward_hidden` of a divided model.
+    fn pass(&self, token: u32, pos: usize) -> Result<Vec<f32>, String> {
         if account::wants_profile(Phase::Decode) {
             // BURITI_GPU_ACCOUNT=2: one decode token with every step alone and timed by timestamp queries (the real token follows)
             self.set_inputs(token, pos)?;
@@ -763,7 +866,8 @@ impl GpuModel {
         self.set_inputs(token, pos)?;
         sc.end(Phase::Decode, None, "inputs (ids, rope table, positions)", Place::Cpu);
         let dev = &self.dev;
-        let len = self.n_vocab as u64 * 4;
+        let (out, count) = self.pass_output();
+        let len = count as u64 * 4;
         let mut guard = self.fast.lock().map_err(|_| "decode state poisoned".to_string())?;
         if guard.is_none() {
             let (st, _) = self.decode_steps()?;
@@ -776,11 +880,11 @@ impl GpuModel {
         let sc = account::Scope::begin();
         let (cmd, idx) = match next.take() {
             Some(c) => c,
-            None => (dev.encode_prepared(prepared, Some((&self.logits, &staging[*parity], len))), *parity),
+            None => (dev.encode_prepared(prepared, Some((out, &staging[*parity], len))), *parity),
         };
         *parity = idx ^ 1;
         let r = dev.submit_read(cmd, &staging[idx], len, DEFAULT_TIMEOUT, || {
-            *next = Some((dev.encode_prepared(prepared, Some((&self.logits, &staging[idx ^ 1], len))), idx ^ 1));
+            *next = Some((dev.encode_prepared(prepared, Some((out, &staging[idx ^ 1], len))), idx ^ 1));
         });
         let bytes = match r {
             Ok(b) => b,
@@ -828,6 +932,10 @@ impl GpuModel {
             }
             gparams.push(v);
         }
+        let mats: Vec<&GpuMatrix> = (self.layers.iter().flat_map(|l| [&l.wq, &l.wk, &l.wv, &l.wo]))
+            .chain(self.layers.iter().filter(|l| l.moe.is_none()).flat_map(|l| l.w_gate.iter().chain([&l.w_up, &l.w_down])))
+            .collect();
+        fast::tune_gemm(dev, &mats, &mut gemms, t_cap);
         let cs_len = self.inv_freq.len() * 2;
         let gather = ops::gather(dev, &Op::gather(self.embd.dtype)?, &self.embd, tc, d.embed_scale)?;
         let add = Op::add();
@@ -898,6 +1006,12 @@ impl GpuModel {
     /// One batch of at most `prefill_capacity()` tokens at positions `pos0 ..`; returns the logits of its last token only when
     /// `want_logits`. The engine calls it batch by batch so it can stop between batches when the client leaves.
     pub fn prefill_part(&self, tokens: &[u32], pos0: usize, want_logits: bool) -> Result<Option<Vec<f32>>, String> {
+        self.refuse_divided()?;
+        self.prefill_batch(tokens, pos0, want_logits)
+    }
+
+    /// The checks and the batch of `prefill_part` and `prefill_hidden`.
+    fn prefill_batch(&self, tokens: &[u32], pos0: usize, want_logits: bool) -> Result<Option<Vec<f32>>, String> {
         let pf = self.prefill.as_ref().ok_or("prefill is not enabled (call enable_prefill)")?;
         if tokens.is_empty() || tokens.len() > pf.t_cap {
             return Err(format!("prefill_part: {} tokens do not fit a batch of {}", tokens.len(), pf.t_cap));
@@ -911,6 +1025,7 @@ impl GpuModel {
     /// The tokens `tokens` at positions `pos0 ..`, in batches of the prefill capacity; returns the logits of the LAST token. Equivalent to
     /// calling `forward` for each token (the KV cache ends up the same) but each layer's matrix products run as batched GEMMs.
     pub fn prefill(&self, tokens: &[u32], pos0: usize) -> Result<Vec<f32>, String> {
+        self.refuse_divided()?;
         let pf = self.prefill.as_ref().ok_or("prefill is not enabled (call enable_prefill)")?;
         if tokens.is_empty() {
             return Err("prefill: no tokens".into());
@@ -930,8 +1045,8 @@ impl GpuModel {
     }
 
     fn gemm_mv<'a>(&'a self, pf: &'a Prefill, st: &mut Vec<Step<'a>>, layer: usize, which: usize, m: &'a GpuMatrix, x: &'a GpuBuffer, y: &'a GpuBuffer) -> Result<(), String> {
-        let (_, _, p) = pf.gemm.iter().find(|(d, _, _)| *d == m.dtype).ok_or_else(|| format!("no GEMM pipeline for {}", pack::name(m.dtype)))?;
-        st.extend(gemm::gemm_steps(&self.dev, p, m, &pf.gparams[layer][which], x, y, &pf.tp, pf.t_cap as u32)?);
+        let (_, k, p) = pf.gemm.iter().find(|(d, _, _)| *d == m.dtype).ok_or_else(|| format!("no GEMM pipeline for {}", pack::name(m.dtype)))?;
+        st.extend(gemm::gemm_steps_tiled(&self.dev, p, k.tile_rows, m, &pf.gparams[layer][which], x, y, &pf.tp, pf.t_cap as u32)?);
         Ok(())
     }
 
@@ -942,6 +1057,7 @@ impl GpuModel {
         }
     }
 
+    /// The logits of the last token when `want_logits`; a divided model always gives back the hidden vectors of the whole batch instead.
     fn prefill_chunk(&self, pf: &Prefill, chunk: &[u32], p0: usize, want_logits: bool) -> Result<Option<Vec<f32>>, String> {
         let d = self.dims;
         let dev = &self.dev;
@@ -1140,6 +1256,12 @@ impl GpuModel {
             i = j;
         }
         sc.end(Phase::Prefill, None, "gpu passes", Place::Gpu);
+        if self.split_at().is_some() {
+            let sc = account::Scope::begin();
+            let hidden = dev.read_back_f32(&pf.bx, t * d.n_embd, DEFAULT_TIMEOUT)?;
+            sc.end(Phase::Prefill, None, "readback hidden vectors", Place::Gpu);
+            return Ok(Some(hidden));
+        }
         if want_logits {
             let sc = account::Scope::begin();
             let mut logits = dev.read_back_f32(&self.logits, self.n_vocab, DEFAULT_TIMEOUT)?;

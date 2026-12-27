@@ -140,12 +140,10 @@ pub fn work_dir(home: &Path) -> PathBuf {
     home.join("lora-work")
 }
 
+/// Whole or not at all, and for this person only (`data.json` holds the conversations of the training).
 fn write_json(path: &Path, v: &Value) -> Result<(), String> {
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, serde_json::to_vec(v).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", path.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("could not finish {}: {e}", path.display()))
+    let bytes = serde_json::to_vec(v).map_err(|e| e.to_string())?;
+    crate::fsafe::write_atomic_with(path, &bytes, true).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
 fn read_json(path: &Path) -> Option<Value> {

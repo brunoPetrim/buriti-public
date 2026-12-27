@@ -35,6 +35,7 @@
     mem_q8_go: "Open this setting",
     mem_llama: "These numbers are for the llama.cpp engine, which stores the cache differently from the own engine.",
     mem_refresh: "Refresh",
+    mem_refreshed: "Updated at {time}",
     mem_none: "No model is chosen in Settings, so there is nothing to show.",
     mem_unsupported: "The cache of this kind of model cannot be shown yet.",
     mem_failed: "The memory numbers could not be read.",
@@ -107,6 +108,7 @@
   function renderMain(d) {
     const out = $("mem-main");
     out.textContent = "";
+    $("mem-q8-go").hidden = true;
     if (!d || !d.available) {
       out.append(h("p", { class: "hint" }, tx(d && d.reason === "no_model" ? "mem_none" : d && d.reason === "unsupported" ? "mem_unsupported" : "mem_failed")));
       return;
@@ -122,10 +124,8 @@
     }
     if (d.kv === "q8_0") out.append(h("p", { class: "hint" }, tx("mem_q8")));
     const offer = offerText(d);
-    if (offer) {
-      out.append(h("p", d.q8.short ? {} : { class: "hint" }, offer),
-        h("button", { type: "button", class: "btn sec sm", "data-goto": "cfg", "data-focus": "kvtype" }, tx("mem_q8_go")));
-    }
+    $("mem-q8-go").hidden = !offer;
+    if (offer) out.append(h("p", d.q8.short ? {} : { class: "hint" }, offer));
     if (d.engine === "llama") out.append(h("p", { class: "hint" }, tx("mem_llama")));
   }
 
@@ -150,17 +150,33 @@
     body.append(
       h("p", { class: "hint" }, tx("mem_intro")),
       h("div", { id: "mem-main" }),
+      h("div", { class: "row" },
+        h("button", { type: "button", class: "btn sec sm", id: "mem-q8-go", hidden: "", "data-goto": "cfg", "data-focus": "kvtype" }, tx("mem_q8_go")),
+        h("button", { type: "button", class: "btn sec sm", id: "mem-refresh" }, tx("mem_refresh")),
+        h("span", { class: "hint", id: "mem-when" })),
       h("div", { id: "mem-ex", hidden: "" },
         h("h3", {}, tx("mem_ex_title")),
         h("label", { class: "check" }, h("input", { type: "checkbox", id: "mem-ex-on" }), " ", h("span", {}, tx("mem_ex_on"))),
         h("p", { class: "hint" }, tx("mem_ex_hint")),
-        h("div", { id: "mem-ex-out" })),
-      h("button", { type: "button", class: "btn sec sm", id: "mem-refresh" }, tx("mem_refresh")));
-    $("mem-refresh").onclick = () => refresh(true);
+        h("div", { id: "mem-ex-out" })));
+    $("mem-refresh").onclick = refreshClick;
     $("mem-ex-on").onchange = async () => {
       try { await post("/memory/experts", { on: $("mem-ex-on").checked, reset: true }); } catch (e) { /* the page keeps the old state; the next refresh shows the real one */ }
       refresh(false);
     };
+  }
+
+  // the answer comes in a few milliseconds and is often the same as before: without the spinner and the time a click looks like nothing happened
+  async function refreshClick() {
+    const b = $("mem-refresh");
+    if (b.getAttribute("aria-busy") === "true") return;
+    const sp = h("span", { class: "spin", "aria-hidden": "true" });
+    b.setAttribute("aria-busy", "true"); b.prepend(sp);
+    try {
+      while (busy) await new Promise((r) => setTimeout(r, 50));
+      await Promise.all([refresh(true), new Promise((r) => setTimeout(r, 450))]);
+      $("mem-when").textContent = fill(tx("mem_refreshed"), { time: new Date().toLocaleTimeString() });
+    } finally { sp.remove(); b.removeAttribute("aria-busy"); }
   }
 
   async function refresh(say) {

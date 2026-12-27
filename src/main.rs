@@ -1,4 +1,5 @@
 mod advisor;
+mod agent; // an agent that works in steps with ticked tools, owner only (a64, ROADMAP 87)
 mod anthropic;
 mod attach;
 mod audio;
@@ -11,12 +12,15 @@ mod audiogen_store;
 #[cfg(test)]
 mod audiogen_api_tests;
 mod autostart;
+mod one_time; // the address given to the browser carries a one-time code, not the session token (a63)
 mod instance;
 mod tray_texts;
 mod catalog;
 mod catalog_mlx;
 mod catalog_st;
 mod child_guard;
+mod winacl; // Windows: key files that only their owner opens, the counterpart of the 0600 of Unix (a63)
+mod heavy; // lanes of the expensive routes: how many run at the same time, the network apart from the owner (a63)
 mod hardening; // memory cap of reader children, scrubbed environments, absolute helper paths, safe .html results (a54)
 mod netguard; // connection cap and timeouts of the HTTP servers (a54, NET-09)
 mod clef_api; // POST /v1/systemone: typed decisions of a Clef decision model (a40, fork B)
@@ -39,6 +43,8 @@ mod fallback;
 mod fim;
 mod fit;
 mod fit_api;
+#[allow(dead_code)] // `enabled_tools` and `call` are for the agent loop (a64)
+mod mcp; // MCP client: tools of other programs and servers, off by default, owner only (a64, ROADMAP 86)
 mod memory_panel; // "Memory of this conversation" and the expert-load view (A55 DS-1, DS-6): GET /api/memory/*
 mod fit_data;
 mod fit_speed; // how slow a model that does not fit in memory will be: an upper bound from the disk (a44)
@@ -96,6 +102,7 @@ mod ollama_delete; // A35-DECIDE: DELETE /api/delete
 mod onnx; // a small pure-Rust ONNX interpreter for the TTS models (a40, fork T1a)
 mod openai;
 mod v1_swap;
+mod page_files; // one text file per language, gzip and ETag of the page files (a68)
 mod webdev;
 mod import_chats;
 mod organize;
@@ -106,6 +113,7 @@ mod pdf_scan;
 #[allow(dead_code)] // API for the Models tab (D123); the server wiring comes from the main session
 mod quantize;
 mod recipes;
+mod remember; // facts the person saved about themselves, used across conversations; off by default, owner only (A64): /api/remember
 mod compare;
 mod distill;
 mod batchjob; // many prompts through the batched decode path, with layer streaming when it is on (P13, a56): /api/jobs/batch
@@ -120,6 +128,7 @@ mod rerank;
 #[cfg(test)]
 mod rerank_tests;
 mod runlog;
+mod answer_now; // the "Answer now" button of the chat (A64): /api/answer-now
 #[cfg(test)]
 mod runlog_tests;
 mod reasoning_effort;
@@ -143,10 +152,13 @@ mod translate_typed;
 mod v1_images;
 #[allow(dead_code)] // video writers (a23 w5); the generation route wiring comes from the lead
 mod video_out;
+mod vad; // voice activity detection before the built-in Whisper (ROADMAP 93, a63)
 mod wavconv;
 mod whisper;
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    child_guard::watch_parent();
+    hardening::no_library_from_the_current_folder(); // before anything loads a library: the children start here too
     // Processo filho do leitor de PDF (D55): tratado ANTES de tudo (sem servidor, portas, navegador nem configurações).
     if std::env::args_os().nth(1).is_some_and(|a| a == pdf::PDF_CHILD_ARG) {
         std::process::exit(pdf::child_main());
@@ -205,6 +217,13 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     if std::env::args_os().nth(1).is_some_and(|a| a == gpu::mvbench::GPU_MATVEC_ARG) {
         std::process::exit(gpu::mvbench::cli_main());
+    }
+    // `buriti --gpu-fast [--json]` (a68) and its child: every variant of the GPU kernels, measured on this GPU.
+    if std::env::args_os().nth(1).is_some_and(|a| a == gpu::fast::GPU_FAST_CHILD_ARG) {
+        std::process::exit(gpu::fast::child_main());
+    }
+    if std::env::args_os().nth(1).is_some_and(|a| a == gpu::fast::GPU_FAST_ARG) {
+        std::process::exit(gpu::fast::cli_main());
     }
     // every other way of starting Buriti (the server, the CLI commands, the prompt) lives in `src/cli/`
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();

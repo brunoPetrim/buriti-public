@@ -194,7 +194,7 @@ async fn body() {
         c.ok(&format!("manage: {m} {p} is refused from the network"), code == 403 && !text.contains(&tok_a), format!("got {code}"));
     }
     // the owner-only routes of the spreadsheet questions, the chat import, start with the system, the tray language and the second-start call (A25-LANROUTES)
-    for (m, p) in [("POST", "/api/chats/import"), ("GET", "/api/autostart"), ("POST", "/api/autostart"), ("POST", "/api/ui-lang"), ("POST", "/api/instance/open"), ("POST", "/api/sheets/open"), ("POST", "/api/sheets/ask"), ("POST", "/api/sheets/close"), ("GET", "/api/sheets/table"), ("GET", "/api/fs"), ("POST", "/api/search/read"), ("POST", "/api/search/inspect"), ("PUT", "/api/settings"), ("GET", "/api/apikey"), ("POST", "/api/apikey"), ("POST", "/api/engine/stop"), ("POST", "/api/models/delete"), ("GET", "/api/zzz-new-route")] {
+    for (m, p) in [("POST", "/api/chats/import"), ("GET", "/api/autostart"), ("POST", "/api/autostart"), ("POST", "/api/ui-lang"), ("POST", "/api/instance/open"), ("POST", "/api/instance/enter"), ("POST", "/api/instance/code"), ("POST", "/api/sheets/open"), ("POST", "/api/sheets/ask"), ("POST", "/api/sheets/close"), ("GET", "/api/sheets/table"), ("GET", "/api/fs"), ("POST", "/api/search/read"), ("POST", "/api/search/inspect"), ("PUT", "/api/settings"), ("GET", "/api/apikey"), ("POST", "/api/apikey"), ("POST", "/api/engine/stop"), ("POST", "/api/models/delete"), ("GET", "/api/zzz-new-route")] {
         let (code, text) = call(gate_port, m, p, Some(&good_host), Some(&tok_a), None, Some(json!({ "id": "x" }))).await;
         c.ok(&format!("manage: {m} {p} is refused from the network"), code == 403 && !text.contains(&tok_a), format!("got {code}"));
     }

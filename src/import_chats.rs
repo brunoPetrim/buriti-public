@@ -13,7 +13,9 @@
 //! 2. The Buriti export `{"format":"buriti-chats","version":1,"chats":[{"title","created","updated","model","messages":[{"role","content"}]}]}`
 //!    (the page writes it with "Export all as JSON").
 //!
-//! Only text is imported. Roles `user`, `assistant` and `system` are kept; `tool` messages and the other roles are skipped
+//! Only text is imported. Roles `user` and `assistant` are kept. A `system` message of the file becomes a `note` (`NOTE`): the page shows it with a
+//! label that says it came from the file, it stays a note when the conversation is saved, exported and imported again, and it is never sent to a
+//! model (the page leaves it out, the chat route refuses the role). The rest: `tool` messages and the other roles are skipped
 //! (the chat route refuses a history that holds them, so keeping them would break continuing the conversation); hidden messages,
 //! empty ones and parts that are not text (images, files, code results) are skipped. Everything stays on this computer.
 
@@ -39,6 +41,8 @@ pub const MAX_CHATS: usize = 2000;
 pub const MAX_MESSAGES: usize = 5000;
 pub const MAX_MSG_CHARS: usize = 100_000;
 pub const MAX_TITLE: usize = 80;
+/// The role of a text that came with an imported file and that neither the person nor a model of this computer wrote.
+pub const NOTE: &str = "note";
 
 /// Test only: `BURITI_PLANT_A24_IMPORT=<n>` plants defect `n` in this code; never true outside the tests.
 pub(crate) fn plant(n: u32) -> bool {
@@ -86,6 +90,18 @@ fn clip(s: &str, truncated: &mut usize) -> String {
         s.chars().take(MAX_MSG_CHARS).collect()
     } else {
         s.to_string()
+    }
+}
+
+/// The role that an imported message is saved with; `None`: it is left out.
+fn role_of(role: &str) -> Option<&'static str> {
+    match role {
+        "user" => Some("user"),
+        "assistant" => Some("assistant"),
+        "system" if crate::hardening::plant_a63(24) => Some("system"),
+        "note" if crate::hardening::plant_a63(25) => None,
+        "system" | "note" => Some(NOTE),
+        _ => None,
     }
 }
 
@@ -165,10 +181,10 @@ fn gpt_message(node: &Value) -> Gpt {
     if m.get("metadata").and_then(|x| x.get("is_visually_hidden_from_conversation")).and_then(Value::as_bool) == Some(true) && !plant(6) {
         return Gpt::Skip;
     }
-    let role = match role {
-        "user" | "assistant" | "system" => role,
-        "tool" if plant(5) => "user",
-        _ => return Gpt::Skip,
+    let role = match role_of(role) {
+        Some(r) => r,
+        None if role == "tool" && plant(5) => "user",
+        None => return Gpt::Skip,
     };
     let content = m.get("content").unwrap_or(&Value::Null);
     let ct = content.get("content_type").and_then(Value::as_str).unwrap_or("text");
@@ -214,7 +230,7 @@ fn parse_chatgpt(arr: &[Value]) -> Result<Parsed, String> {
                 Gpt::Empty => {}
             }
         }
-        if !messages.iter().any(|m| m.role != "system") {
+        if !messages.iter().any(|m| matches!(m.role.as_str(), "user" | "assistant")) {
             p.empty_chats += 1;
             continue;
         }
@@ -240,7 +256,10 @@ fn parse_buriti(v: &Value) -> Result<Parsed, String> {
     for c in chats {
         let mut messages = Vec::new();
         for raw in c.get("messages").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
-            let ok = serde_json::from_value::<Message>(raw.clone()).ok().filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "system"));
+            let ok = <Message as serde::Deserialize>::deserialize(raw).ok().and_then(|mut m| {
+                m.role = role_of(&m.role)?.to_string();
+                Some(m)
+            });
             match ok {
                 Some(mut m) if messages.len() < MAX_MESSAGES => {
                     m.sanitize();
@@ -253,7 +272,7 @@ fn parse_buriti(v: &Value) -> Result<Parsed, String> {
                 _ => p.skipped_messages += 1,
             }
         }
-        if !messages.iter().any(|m| m.role != "system") {
+        if !messages.iter().any(|m| matches!(m.role.as_str(), "user" | "assistant")) {
             p.empty_chats += 1;
             continue;
         }

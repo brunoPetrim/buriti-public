@@ -12,7 +12,10 @@
 # Inputs: model_ids (catalog ids, comma separated; unknown ids are refused before anything starts), llama (default false: the comparison with
 # llama.cpp; when true tools/ci-llama.js prepares the ONE pinned package of tools/llama-cpp-ci-manifest.txt, SHA-256 and size checked, tar
 # listed first, and hands it to the program as BURITI_ENGINE; only llama-server is started, on 127.0.0.1), gpu (default false), clip (default
-# false), mlx_download (MLX catalog ids, macOS only; the program refuses them elsewhere), timeout_min (default 90).
+# false), speed (default true: the step "fastest settings", src/helpme/steps/speed.rs, one small model with several settings in turns, at most about
+# 25 minutes; the report ends in section "5b"; on a shared runner its numbers are noise and only its equality checks count), checks (default true:
+# memory after unloading over 3 cycles, load time, permissions of a new data folder, two TLS connections, speech; about 5 to 10 minutes), mlx_download (MLX
+# catalog ids, macOS only; the program refuses them elsewhere), timeout_min (default 90).
 #
 # Security (same rules as ci.yml and validate-firstrun.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by
 # commit hash (copied from validate-firstrun.yml), a timeout on the job and on every long step, no cache (not even of models), no artifact
@@ -41,6 +44,14 @@ on:
         description: "Also install and test the photo search model (CLIP)"
         type: boolean
         default: false
+      speed:
+        description: "Also find the fastest settings: one small model with several settings, in turns (up to about 25 min; the times are noise on a shared runner, a different answer is not)"
+        type: boolean
+        default: true
+      checks:
+        description: "Also run the extra checks: memory held after unloading, load time, 0600/0700 permissions of a new data folder, two secure connections (about 5 to 10 min)"
+        type: boolean
+        default: true
       mlx_download:
         description: "MLX catalog ids to download and test, comma separated (macOS only; empty = none)"
         type: string
@@ -114,6 +125,8 @@ jobs:
           IN_LLAMA: ${{ inputs.llama }}
           IN_GPU: ${{ inputs.gpu }}
           IN_CLIP: ${{ inputs.clip }}
+          IN_SPEED: ${{ inputs.speed }}
+          IN_CHECKS: ${{ inputs.checks }}
           IN_MLX: ${{ inputs.mlx_download }}
           IN_TIMEOUT: ${{ inputs.timeout_min }}
         run: |
@@ -126,8 +139,10 @@ jobs:
           case "$IN_LLAMA" in true) LL=true ;; *) LL=false ;; esac
           case "$IN_GPU" in true) GP=true ;; *) GP=false ;; esac
           case "$IN_CLIP" in true) CL=true ;; *) CL=false ;; esac
+          case "$IN_SPEED" in true) SP=true ;; *) SP=false ;; esac
+          case "$IN_CHECKS" in true) CK=true ;; *) CK=false ;; esac
           df -Pk . | tail -1
-          node tools/ci-report.js run helpme_run -- node tools/ci-helpme.js --bin target/release/buriti --out ci-out --models "$IN_MODELS" --llama "$LL" --gpu "$GP" --clip "$CL" --mlx-download "$IN_MLX" --timeout-min "$IN_TIMEOUT"
+          node tools/ci-report.js run helpme_run -- node tools/ci-helpme.js --bin target/release/buriti --out ci-out --models "$IN_MODELS" --llama "$LL" --gpu "$GP" --clip "$CL" --speed "$SP" --checks "$CK" --mlx-download "$IN_MLX" --timeout-min "$IN_TIMEOUT"
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash

@@ -7,10 +7,10 @@
 // report) plus <out>/helpme-report.txt and <out>/helpme-report.json.
 //
 //   node tools/ci-helpme.js --bin target/release/buriti [--out ci-out] [--models qwen3-0.6b] [--llama true|false] [--gpu true|false]
-//        [--clip true|false] [--mlx-download <catalog mlx ids>] [--timeout-min 90] [--poll-ms 3000]
+//        [--clip true|false] [--speed true|false] [--checks true|false] [--mlx-download <catalog mlx ids>] [--timeout-min 90] [--poll-ms 3000]
 //
 // Routes and the start body are the ones of src/helpme/mod.rs (GET /api/helpme/plan, POST /api/helpme/start {models, download, mlx,
-// mlx_download, clip, images, videos, gpu, llama}, GET /api/helpme/status {state, step, done, total, models, log_tail, elapsed_s},
+// mlx_download, clip, images, videos, gpu, llama, speed, checks}, GET /api/helpme/status {state, step, done, total, models, log_tail, elapsed_s},
 // POST /api/helpme/stop, GET /api/helpme/report?format=txt|json). Terminal states: done, stopped, failed.
 // The battery step `variants` (src/helpme/steps/variants.rs) reruns a model whose answers differ from the golden once per kernel switch: this
 // file keeps the machine block lines (NEON mode, repacked kernels, NEON attention, switches set) and ALL items of section `models`, uncut.
@@ -74,6 +74,8 @@ function buildStartBody(o) {
     clip: !!o.clip,
     images: [],
     videos: [],
+    speed: !!o.speed, // "fastest settings of this computer" (src/helpme/steps/speed.rs)
+    checks: !!o.checks, // memory after unloading, load time, permissions, secure connections, speech (src/helpme/steps/{memory,checks,speech}.rs)
   };
 }
 
@@ -132,7 +134,7 @@ function summarizeReport(rep) {
     models_lines: models ? models.lines || [] : [],
     models_items: items,
     per_model: perModel,
-    other_sections: ["mlx", "api", "clip", "image", "embed", "video", "gpu", "llama"].map(sec).filter(Boolean),
+    other_sections: ["mlx", "api", "clip", "image", "embed", "video", "translate", "speech", "memory", "files", "net", "gpu", "llama", "speed", "bigger"].map(sec).filter(Boolean),
     counts: rep && rep.counts ? rep.counts : null,
     final_state: rep && rep.final_state ? rep.final_state : null,
     notes: Array.isArray(rep && rep.notes) ? rep.notes : [],
@@ -240,7 +242,7 @@ async function run(opts) {
   let redact = makeRedact(secrets, (() => { try { return os.userInfo().username; } catch (_) { return null; } })());
   const R = {
     schema: SCHEMA, platform: process.platform, arch: process.arch, node: process.version, binary: null,
-    options: { models: opts.models, llama: !!opts.llama, gpu: !!opts.gpu, clip: !!opts.clip, mlx_download: opts.mlxDownload || [], timeout_min: opts.timeoutMin },
+    options: { models: opts.models, llama: !!opts.llama, gpu: !!opts.gpu, clip: !!opts.clip, speed: !!opts.speed, checks: !!opts.checks, mlx_download: opts.mlxDownload || [], timeout_min: opts.timeoutMin },
     machine_at_start: null, steps: [], job: null, summary: null, report_txt: null, report_json: null, notes: [],
   };
   const rec = L.recorder((s) => redact(s));
@@ -440,7 +442,7 @@ if (require.main === module) {
     for (const id of mlx) if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) { console.error("ci-helpme: not an MLX catalog id: " + cut(id, 40)); process.exit(2); }
     let tmin = parseInt(arg("timeout-min", "90"), 10); if (!(tmin >= 5 && tmin <= 300)) tmin = 90;
     let poll = parseInt(arg("poll-ms", "3000"), 10); if (!(poll >= 200 && poll <= 60000)) poll = 3000;
-    const R = await run({ exe: arg("bin", "target/release/buriti"), out: arg("out", "ci-out"), models: v.ids, llama: bool(arg("llama", "false")), gpu: bool(arg("gpu", "false")), clip: bool(arg("clip", "false")), mlxDownload: mlx, timeoutMin: tmin, pollMs: poll });
+    const R = await run({ exe: arg("bin", "target/release/buriti"), out: arg("out", "ci-out"), models: v.ids, llama: bool(arg("llama", "false")), gpu: bool(arg("gpu", "false")), clip: bool(arg("clip", "false")), speed: bool(arg("speed", "false")), checks: bool(arg("checks", "false")), mlxDownload: mlx, timeoutMin: tmin, pollMs: poll });
     process.exit(R.steps.some((s) => s.ok === false) ? 1 : 0);
   })().catch((e) => { console.error("ci-helpme: " + e.message); process.exit(1); });
 }

@@ -7,6 +7,8 @@ let SRCH_PICK = null; // last answer of POST /api/search/inspect
 let srchSig = "", srchJobSaid = "";
 let SRCH_EMB = ""; // catalog id of the embedding model chosen for a new index; "" = the one the server suggests (D142)
 try { SEARCH = JSON.parse(sessionStorage.getItem("buriti-search") || "null"); SRCH_N = localStorage.getItem("buriti-search-n") || "0"; SRCH_EMB = localStorage.getItem("buriti-search-emb") || ""; } catch {}
+let SRCH_RR = ""; // file of the reranker that drops the unrelated passages; "" = the check is off (the default)
+try { SRCH_RR = localStorage.getItem("buriti-search-rerank") || ""; } catch {}
 
 // ---- pure part: tested by tools/search-cite.test.js, which loads the text between this line and the end marker
 // Letters left in an answer after the citation shapes a small model copies from the prompt are taken out: `[file: NAME]`,
@@ -36,6 +38,39 @@ function srchSkipTake(text, now) {
   srchSkipText = null;
   return hit;
 }
+// Relevance check with a reranker (ROADMAP 29), off by default. `list` = the `rerankers` of GET /api/search, `file` = the choice that is kept.
+// "off" | "none" (nothing installed) | "gone" (the chosen file is not installed any more) | "memory" | "engine" | "on"
+function srchRrState(list, file) {
+  const inst = (list || []).filter((x) => x && x.installed);
+  if (!file) return inst.length ? "off" : "none";
+  const e = inst.find((x) => x.file === file);
+  if (!e) return "gone";
+  if (!e.engine_ready) return "engine";
+  return e.fits ? "on" : "memory";
+}
+// the reranker the checkbox turns on: the first installed one that can run now, else the first installed one ("" = none)
+function srchRrPick(list) {
+  const inst = (list || []).filter((x) => x && x.installed);
+  const e = inst.find((x) => x.usable) || inst[0];
+  return e ? e.file : "";
+}
+// the fields a question adds; nothing at all while the check is off (the request is then the same as before)
+function srchRrFields(file, first) {
+  if (!file) return {};
+  return Object.assign({ rerank: true, rerank_cut: true, rerank_model: file }, first ? { rerank_if_fresh: true } : {});
+}
+// the lines under the answer about the check, as [key, vars]; empty when no check was asked
+function srchRrNotes(r) {
+  if (!r || !r.rerank) return [];
+  if (r.rerank !== "applied") {
+    const why = { rerank_missing: "srch_rr_no_model", rerank_engine_missing: "srch_rr_no_engine", rerank_memory: "srch_rr_no_memory" }[r.rerank] || "srch_rr_no_failed";
+    return [[why, {}], ["srch_rr_not_run", {}]];
+  }
+  const out = [];
+  if (r.rerank_dropped > 0) out.push(["search_rerank_dropped", { n: r.rerank_dropped }]);
+  if (!(r.sources || []).length) out.push(["srch_rr_nothing", {}]);
+  return out;
+}
 // ---- end of pure part
 
 const srchDlg = () => $("srchdlg");
@@ -50,7 +85,7 @@ const srchSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------- the line above the message box while an index is in use
 function renderSearchBar() {
   const bar = $("srch-bar");
-  const sig = LANG + "|" + (SEARCH ? SEARCH.id + SEARCH.path : "") + "|" + SRCH_N;
+  const sig = LANG + "|" + (SEARCH ? SEARCH.id + SEARCH.path : "") + "|" + SRCH_N + "|" + SRCH_RR;
   if (bar.dataset.sig === sig) return;
   bar.dataset.sig = sig;
   bar.hidden = !SEARCH;
@@ -59,6 +94,7 @@ function renderSearchBar() {
   sel.value = SRCH_N;
   sel.onchange = () => { SRCH_N = sel.value; try { localStorage.setItem("buriti-search-n", SRCH_N); } catch {} };
   bar.replaceChildren(ico("folder", 16), h("span", { class: "chip ok", id: "srch-chip" }, t("srch_chip")), h("span", { class: "where" }, fmt(t("srch_active"), { path: SEARCH.path })),
+    SRCH_RR ? h("span", { class: "chip", id: "srch-rr-chip" }, t("srch_rr_chip")) : "",
     h("label", { for: "srch-n" }, t("srch_n_label")), sel,
     h("button", { type: "button", class: "btn sec sm", onclick: () => { srchSet(null); focusAttach("docs-btn"); announce(t("srch_off_said")); } }, t("srch_off")));
 }
@@ -73,7 +109,38 @@ async function openDocs() {
 async function refreshSearch() {
   try { SRCH = await (await api("/search")).json(); $("srch-err").textContent = ""; }
   catch (e) { $("srch-err").textContent = t("error") + ": " + tm(e.message); return; }
-  renderJob(); renderIndexes();
+  renderJob(); renderRerank(); renderIndexes();
+}
+// ---------- the relevance check: the choice of a reranker, with what it costs and what was measured, before it is turned on
+function srchRrSet(file) {
+  SRCH_RR = file || "";
+  try { if (SRCH_RR) localStorage.setItem("buriti-search-rerank", SRCH_RR); else localStorage.removeItem("buriti-search-rerank"); } catch {}
+  renderRerank(); renderSearchBar();
+}
+function renderRerank() {
+  const box = $("srch-rr"), list = (SRCH && SRCH.rerankers) || [];
+  const inst = list.filter((x) => x.installed), state = srchRrState(list, SRCH_RR);
+  const sig = LANG + JSON.stringify([SRCH_RR, state, inst.map((x) => [x.file, x.usable])]);
+  if (box.dataset.sig === sig && !box.hidden) return;
+  box.dataset.sig = sig; box.hidden = false;
+  const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : null;
+  const chk = h("input", { type: "checkbox", id: "srch-rr-on", "aria-describedby": "srch-rr-cost srch-rr-state" });
+  chk.checked = !!SRCH_RR;
+  chk.disabled = !SRCH_RR && !inst.length;
+  chk.onchange = () => { srchRrSet(chk.checked ? srchRrPick(list) : ""); announce(t(SRCH_RR ? "srch_rr_said_on" : "srch_rr_said_off")); };
+  const sel = h("select", { id: "srch-rr-model" }, inst.map((x) => h("option", { value: x.file }, x.name)));
+  if (SRCH_RR) sel.value = SRCH_RR;
+  sel.onchange = () => srchRrSet(sel.value);
+  const why = { none: "srch_rr_none", gone: "srch_rr_no_model", memory: "srch_rr_no_memory", engine: "srch_rr_no_engine" }[state];
+  box.replaceChildren(...[
+    h("h3", { id: "srch-rr-h" }, t("srch_rr_h")),
+    h("label", { class: "check" }, chk, " ", t("srch_rr_on")),
+    h("p", { class: "hint", id: "srch-rr-cost" }, t("srch_rr_cost")),
+    h("p", { class: "hint" }, t("srch_rr_measured")),
+    SRCH_RR && inst.length && state !== "gone" ? h("div", { class: "row" }, h("label", { for: "srch-rr-model" }, t("srch_rr_model")), sel) : null,
+    h("p", { class: "hint", id: "srch-rr-state" }, why ? t(why) : ""),
+    state === "none" || state === "gone" ? h("button", { type: "button", id: "srch-rr-models", class: "btn sec sm", onclick: () => { srchDlg().close(); goTab("models"); } }, t("srch_rr_models")) : null].filter(Boolean));
+  if (focused && $(focused)) $(focused).focus();
 }
 let srchTick = 0;
 setInterval(() => {
@@ -258,9 +325,11 @@ async function indexPath(path) {
 }
 
 // ---------- a question: the passages that go before it
-async function srchQuery(question, used) {
-  const body = { question, used_tokens: used, passages: +SRCH_N };
-  return (await post("/search/" + SEARCH.id + "/query", body)).json();
+// `first`: with the relevance check on, an index that is out of date is updated before the slow check, so the check runs only once
+async function srchQuery(question, used, first) {
+  const body = Object.assign({ question, used_tokens: used, passages: +SRCH_N }, srchRrFields(SRCH_RR, first));
+  // the Stop button of the answer stops the wait for the passages too
+  return (await post("/search/" + SEARCH.id + "/query", body, CHAT_CTL ? CHAT_CTL.signal : undefined)).json();
 }
 // waits for the update of the index that is in use; false = it did not finish well
 async function srchWait(id) {
@@ -277,15 +346,21 @@ async function srchWait(id) {
 const srchWithPrevious = (question, previous) => (previous && question.length < 60 ? previous.slice(0, 300) + "\n" + question : question);
 async function searchFor(asked, used, say, previous) {
   const question = srchWithPrevious(asked, previous);
-  say(t("srch_searching"));
+  const slow = SRCH_RR ? "srch_rr_running" : "srch_searching";
+  say(t(slow));
   const id = SEARCH.id;
-  let r = await srchQuery(question, used);
+  let r = await srchQuery(question, used, true);
   if (r.stale) {
     say(t("srch_updating"));
+    let updated = false;
     try {
       await post("/search/" + id + "/update", { verify: false });
-      if (await srchWait(id)) r = await srchQuery(question, used);
+      updated = await srchWait(id);
     } catch (e) { console.warn(e); } // the answer still comes from the last index
+    if (updated || r.rerank === "stale") {
+      say(t(slow));
+      try { r = await srchQuery(question, used, false); } catch (e) { console.warn(e); }
+    }
   }
   return r;
 }
@@ -298,8 +373,10 @@ function searchNotes(r) {
   const read = r.sources.filter((s) => s.read_by);
   if (read.length) out.push(fmt(t("srch_note_read"), { model: [...new Set(read.map((s) => s.read_by))].join(", "), files: [...new Set(read.map((s) => s.file))].join(", ") }));
   const scored = r.sources.filter((s) => typeof s.score === "number");
-  if (scored.length) out.push(fmt(t("srch_note_scores"), { list: scored.map((s) => s.file + " " + s.score.toFixed(2)).join("; ") }));
-  if (!r.sources.length) out.push(t("srch_note_nothing"));
+  if (scored.length) out.push(fmt(t(r.rerank === "applied" ? "srch_rr_scores" : "srch_note_scores"), { list: scored.map((s) => s.file + " " + s.score.toFixed(2)).join("; ") }));
+  const checked = srchRrNotes(r);
+  for (const [k, vars] of checked) out.push(fmt(t(k), vars));
+  if (!r.sources.length) { if (r.rerank !== "applied") out.push(t("srch_note_nothing")); }
   else if (r.short_context) out.push(fmt(t("srch_note_short"), { n: r.sources.length }));
   return out.join(" ");
 }
@@ -309,7 +386,7 @@ function renderSearch() {
   const b = $("docs-btn");
   b.dataset.tip = t("tip_docs"); b.setAttribute("aria-description", t("tip_docs")); b.setAttribute("aria-label", t("srch_btn"));
   renderSearchBar();
-  if (srchDlg().open) { srchSig = ""; if (SRCH) { renderJob(); renderIndexes(); } renderPick(); }
+  if (srchDlg().open) { srchSig = ""; if (SRCH) { renderJob(); renderRerank(); renderIndexes(); } renderPick(); }
 }
 
 $("docs-btn").onclick = openDocs;

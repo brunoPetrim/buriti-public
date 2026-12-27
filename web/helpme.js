@@ -9,13 +9,17 @@
 (function () {
   "use strict";
   const ACTIVE = ["downloading", "running", "stopping"];
-  const TERMINAL = ["done", "stopped", "failed"];
+  const TERMINAL = ["done", "stopped", "failed", "interrupted"]; // interrupted: the program ended before the battery (the report on disk is shown)
+  const ISSUE_ROOM = 65536 - 1500;                               // characters a GitHub issue takes (the same rule as src/helpme/report.rs)
   const POLL_MS = 1500;
   const ISSUE_TITLE = "Test battery report (Help us)";
   const ISSUE_WHAT = "Report of the Help us test battery. The full text is on the clipboard (paste it here) or attach the .txt file.";
 
   let PLAN = null, PLAN_ERR = "";
-  let SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, images: new Set(), videos: new Set() };
+  let SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, speed: true, checks: true, bigger: new Set(), add: new Set(), del: null, images: new Set(), videos: new Set() };
+  let EVERY = false;        // the button "everything" was used in this window
+  let ANS = {};             // the answers of "things only you can see": id -> {value, comment}, as the server has them
+  let EYES_SIG = "";
   let ST = null;            // last status from the server
   let REPORT = null;        // report text fetched at the end (cached so that Copy needs no await: browsers want a user gesture)
   let LINK = null;          // {url, clipboard} of the issue link
@@ -36,7 +40,7 @@
     if (!PLAN) return 0;
     const e = PLAN.est_minutes || {};
     const n = modelCount();
-    return (e.base || 0) + (e.per_model || 0) * n + (SEL.clip ? 2 : 0) + 30 * SEL.images.size + videoMinutes() + (SEL.llama ? e.llama || 0 : 0) + (SEL.gpu ? e.gpu || 0 : 0);
+    return (e.base || 0) + (e.per_model || 0) * n + (SEL.clip ? 2 : 0) + 30 * SEL.images.size + videoMinutes() + (SEL.llama ? e.llama || 0 : 0) + (SEL.gpu ? e.gpu || 0 : 0) + speedMinutes() + (checksOn() ? PLAN.checks.est_minutes || 0 : 0) + bigPicked().concat(addPicked()).reduce((s, x) => s + (x.est_minutes || 0), 0);
   };
   const downloadMB = () => {
     if (!PLAN) return 0;
@@ -45,23 +49,42 @@
     for (const m of mlxPlan().downloadable || []) if (SEL.mlx_download.has(modelId(m))) n += m.size_mb || 0;
     if (SEL.llama && PLAN.llama && !PLAN.llama.installed) n += PLAN.llama.download_mb || 0;
     if (SEL.clip && PLAN.clip && !PLAN.clip.installed) n += PLAN.clip.size_mb || 0;
-    return n;
+    return n + bigPicked().concat(addPicked()).reduce((s, x) => s + (x.size_mb || 0), 0);
   };
+  // the bigger models: offered by the server when the free memory allows, never ticked by the page
+  const bigPicked = () => ((PLAN && PLAN.bigger) || []).filter((x) => SEL.bigger.has(modelId(x)));
+  // the small models of the kinds this computer lacks (only after "everything")
+  const addList = () => (PLAN && PLAN.everything && PLAN.everything.add) || [];
+  const addPicked = () => addList().filter((x) => SEL.add.has(modelId(x)));
+  // the box "delete after the tests": on by itself with "everything" or a bigger model, until the person touches it
+  const delOn = () => (SEL.del != null ? SEL.del : EVERY || SEL.bigger.size > 0);
+  // the disk needed: with the delete box only the biggest of them is there at a time
+  const needMB = () => { const b = bigPicked().map((x) => x.size_mb || 0); return downloadMB() - (delOn() && b.length ? b.reduce((s, x) => s + x, 0) - Math.max(...b) : 0); };
+  const checksOn = () => !!(PLAN && PLAN.checks && SEL.checks);
   const freeMB = () => (PLAN && PLAN.machine && typeof PLAN.machine.free_disk_mb === "number" ? PLAN.machine.free_disk_mb : null);
-  const noDisk = () => { const f = freeMB(); return f != null && downloadMB() > f; };
+  const noDisk = () => { const f = freeMB(); return f != null && needMB() > f; };
   // MLX folders (macOS only): the plan lists none where the gate says this system cannot run them
   const mlxPlan = () => (PLAN && PLAN.mlx && PLAN.mlx.supported ? PLAN.mlx : {});
   const mlxCount = () => SEL.mlx.size + SEL.mlx_download.size;
   const modelCount = () => SEL.models.size + SEL.download.size + mlxCount();
   // the photo search model and the image models are tested by steps of their own
-  const extraCount = () => (SEL.clip ? 1 : 0) + SEL.images.size + SEL.videos.size;
+  const extraCount = () => (SEL.clip ? 1 : 0) + SEL.images.size + SEL.videos.size + SEL.bigger.size + SEL.add.size;
   // the video step: the plan gives the lower-bound estimate of each installed video model that fits (one tiny clip)
   const videoMinutes = () => (PLAN && PLAN.videos ? PLAN.videos.filter((x) => SEL.videos.has(modelId(x))).reduce((n, x) => n + (x.est_minutes || 1), 0) : 0);
+  // the step "fastest settings": on unless the user unticks it, and only when there is a small GGUF model for it (installed, or chosen above)
+  const speedCan = () => !!(PLAN && PLAN.speed && (PLAN.speed.available || SEL.models.size + SEL.download.size > 0));
+  const speedOn = () => speedCan() && SEL.speed;
+  // one run to learn the time, then the rounds (the plain configuration twice in each), never above the step's own limit
+  const speedMinutes = () => {
+    if (!speedOn()) return 0;
+    const s = PLAN.speed, n = (s.configs || 1) + 1 + (SEL.gpu ? s.gpu_configs || 0 : 0) + (SEL.llama ? s.llama_configs || 0 : 0);
+    return Math.max(1, Math.min(s.max_minutes || 25, Math.ceil((1 + (s.rounds || 2) * n) * (s.seconds_per_run || 30) / 60)));
+  };
   // why Start is off (empty = it can start)
   function whyNot() {
     if (!PLAN) return "hm_why_plan";
     if (PLAN.running) return "hm_why_running";
-    if (!modelCount() && !extraCount()) return "hm_why_no_model";
+    if (!modelCount() && !extraCount() && !speedOn()) return "hm_why_no_model";
     if (noDisk()) return "hm_why_disk";
     return "";
   }
@@ -109,11 +132,12 @@
     OPENER = opener || null;
     P.runMsg.hidden = true;
     if (isActive(ST)) { showPanel(true); return; }
-    try { PLAN = await (await api("/helpme/plan")).json(); PLAN_ERR = ""; }
+    try { PLAN = await (await api("/helpme/plan" + (typeof LANG === "string" ? "?lang=" + encodeURIComponent(LANG) : ""))).json(); PLAN_ERR = ""; }
     catch (e) { if (isSession(e)) return; PLAN = null; PLAN_ERR = errText(e); P.runMsg.textContent = T("hm_plan_failed", { err: PLAN_ERR }); P.runMsg.hidden = false; announce(P.runMsg.textContent); return; }
     if (PLAN.running) { await refreshStatus(); showPanel(true); return; }
     // defaults: the (up to) 3 smallest installed models that are not too big; nothing is downloaded unless the user ticks it
-    SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, images: new Set(), videos: new Set() };
+    SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, speed: true, checks: true, bigger: new Set(), add: new Set(), del: null, images: new Set(), videos: new Set() };
+    EVERY = false;
     for (const m of (mlxPlan().installed || []).filter((x) => x.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0)).slice(0, 2)) SEL.mlx.add(modelId(m));
     const inst =((PLAN.models && PLAN.models.installed) || []).filter((m) => m.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0));
     for (const m of inst.slice(0, 3)) SEL.models.add(modelId(m));
@@ -139,6 +163,31 @@
     cb.onchange = () => onchange(cb.checked);
     return h("div", { class: "hm-opt" }, cb, " ", h("label", { for: id }, label), opts.hint || null);
   }
+  // "Everything": all that applies to this computer, except the bigger models (hours, and tens of GB: a choice of its own)
+  function tickEverything() {
+    const fits = (l) => (l || []).filter((x) => x.fits !== "nofit");
+    const E = PLAN.everything || {};
+    const small = (l) => l.slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0)).slice(0, 8).map(modelId);
+    SEL.models = new Set(small(fits(PLAN.models && PLAN.models.installed)));
+    SEL.download = new Set(E.download || []);
+    SEL.add = new Set((E.add || []).map(modelId));
+    SEL.mlx = new Set(small(fits(mlxPlan().installed)));
+    SEL.mlx_download = new Set(E.mlx_download || []);
+    SEL.images = new Set(fits(PLAN.images).map(modelId));
+    SEL.videos = new Set((PLAN.videos || []).filter((x) => (x.est_minutes || 0) <= 60).map(modelId));
+    SEL.clip = !!PLAN.clip && PLAN.clip.fits !== "nofit";
+    SEL.gpu = !!PLAN.gpu_available; SEL.llama = true; SEL.speed = true; SEL.checks = true;
+    EVERY = true;
+    paintModal();
+    const b = $("hm-every"); if (b) b.focus();
+    announce(P.everySum.textContent);
+  }
+  // a limited licence shows its limits, as in the model lists
+  function limits(x, cid, kind, hid) {
+    const lic = kind === "image" ? (typeof licenceBox === "function" ? licenceBox(x.license, cid, null) : null) : kind && typeof licenceOfCatalog === "function" ? licenceOfCatalog(cid, kind === "mlx") : null;
+    return lic || h("p", { class: "hint", id: hid }, t("hm_big_limited"));
+  }
+  const MISS = { whisper: "hm_miss_whisper", voice: "hm_miss_voice", image: "hm_miss_image", embedding: "hm_miss_embedding" };
   function paintModal() {
     if (!dlg || !PLAN) return;
     const m = PLAN.machine || {};
@@ -151,6 +200,28 @@
       os: m.os || "?", arch: m.arch || "?", cores: m.cores != null ? m.cores : "?",
       ram: m.ram_mb != null ? mb(m.ram_mb) : "?", disk: m.free_disk_mb != null ? mb(m.free_disk_mb) : "?",
     }) + (gpus.length ? " " + T("hm_machine_gpu", { gpu: gpus.join(", ") }) : "")));
+
+    P.everySum = null;
+    if (PLAN.everything) {
+      const b = h("button", { class: "btn sec", type: "button", id: "hm-every", "aria-describedby": "hm-every-h" }, t("hm_every"));
+      b.onclick = tickEverything;
+      P.everySum = h("p", { class: "hm-total", id: "hm-every-sum", hidden: "" });
+      const miss = (PLAN.everything.missing || []).filter((k) => MISS[k]).map((k) => t(MISS[k]));
+      body.append(h("div", { class: "hm-every" }, b, h("p", { class: "hint", id: "hm-every-h" }, t("hm_every_hint")), P.everySum,
+        miss.length ? h("p", { class: "hint", id: "hm-every-miss" }, T("hm_every_miss", { list: miss.join(", ") })) : null));
+    }
+
+    // what "everything" added: each can be unticked
+    if (EVERY && addList().length) {
+      const fa = h("fieldset", { class: "hm-fs", id: "hm-fs-add" }, h("legend", {}, t("hm_add")), h("p", { class: "hint" }, t("hm_add_hint")));
+      addList().forEach((x, i) => {
+        const id = modelId(x), hid = "hm-afit-" + i;
+        fa.append(check("hm-a-" + i, T("hm_dl_label", { name: x.name || id }), SEL.add.has(id), (on) => { if (on) SEL.add.add(id); else SEL.add.delete(id); refreshModal(); },
+          { describedby: hid, hint: h("span", { class: "hint", id: hid }, " " + T("hm_add_info", { size: mb(x.size_mb || 0), licence: x.license || "?" })) }));
+        if (x.limited) fa.append(limits(x, id.slice(id.indexOf(":") + 1), id.startsWith("image:") ? "image" : "", "hm-alim-" + i));
+      });
+      body.append(fa);
+    }
 
     // models
     const inst = (PLAN.models && PLAN.models.installed) || [];
@@ -226,9 +297,32 @@
     const gpuOk = !!PLAN.gpu_available;
     P.llamaHint = h("span", { class: "hint", id: "hm-llama-h" });
     P.gpuHint = h("span", { class: "hint", id: "hm-gpu-h" });
-    body.append(h("fieldset", { class: "hm-fs", id: "hm-fs-opt" }, h("legend", {}, t("hm_options")),
+    const fsOpt = h("fieldset", { class: "hm-fs", id: "hm-fs-opt" }, h("legend", {}, t("hm_options")),
       check("hm-llama", t("hm_llama"), SEL.llama, (on) => { SEL.llama = on; refreshModal(); }, { describedby: "hm-llama-h", hint: P.llamaHint, ref: (cb) => { P.llamaCb = cb; } }),
-      check("hm-gpu", t("hm_gpu"), gpuOk && SEL.gpu, (on) => { SEL.gpu = on; refreshModal(); }, { disabled: !gpuOk, describedby: "hm-gpu-h", hint: P.gpuHint, ref: (cb) => { P.gpuCb = cb; } })));
+      check("hm-gpu", t("hm_gpu"), gpuOk && SEL.gpu, (on) => { SEL.gpu = on; refreshModal(); }, { disabled: !gpuOk, describedby: "hm-gpu-h", hint: P.gpuHint, ref: (cb) => { P.gpuCb = cb; } }));
+    P.speedCb = null;
+    if (PLAN.speed) {
+      P.speedHint = h("span", { class: "hint", id: "hm-speed-h" });
+      fsOpt.append(check("hm-speed", t("hm_speed"), speedOn(), (on) => { SEL.speed = on; refreshModal(); }, { describedby: "hm-speed-h", hint: P.speedHint, ref: (cb) => { P.speedCb = cb; } }));
+    }
+    if (PLAN.checks) fsOpt.append(check("hm-checks", t("hm_checks"), checksOn(), (on) => { SEL.checks = on; refreshModal(); }, { describedby: "hm-checks-h", hint: h("span", { class: "hint", id: "hm-checks-h" }, " " + t("hm_checks_hint")) }));
+    body.append(fsOpt);
+
+    P.delCb = null;
+    if (PLAN.everything || (PLAN.bigger || []).length) fsOpt.append(check("hm-big-del", t("hm_big_del"), delOn(), (on) => { SEL.del = on; refreshModal(); }, { ref: (cb) => { P.delCb = cb; } }));
+
+    // the bigger models: only listed where the memory allows
+    const big = PLAN.bigger || [];
+    if (big.length) {
+      const fs5 = h("fieldset", { class: "hm-fs", id: "hm-fs-big" }, h("legend", {}, t("hm_big")), h("p", { class: "hint" }, t("hm_big_hint")));
+      big.forEach((x, i) => {
+        const id = modelId(x), hid = "hm-bfit-" + i, cut = id.indexOf(":"), kind = id.slice(0, cut), cid = id.slice(cut + 1);
+        const hint = h("span", { class: "hint", id: hid }, " " + T("hm_big_info", { size: mb(x.size_mb || 0), min: x.est_minutes || "?", fit: t("hm_fit_" + (["fits", "tight"].includes(x.fits) ? x.fits : "unknown")), licence: x.license || "?" }));
+        fs5.append(check("hm-b-" + i, T("hm_dl_label", { name: x.name || id }), SEL.bigger.has(id), (on) => { if (on) SEL.bigger.add(id); else SEL.bigger.delete(id); refreshModal(); }, { describedby: hid, hint }));
+        if (x.limited) fs5.append(limits(x, cid, kind, "hm-blim-" + i));
+      });
+      body.append(fs5);
+    }
     applyGgufGate();
 
     // what will happen (steps, with the numbers that depend on the choices) and the warnings
@@ -265,29 +359,41 @@
   function refreshModal() {
     if (!dlg || !PLAN || !P.steps) return;
     applyGgufGate();
+    if (P.speedCb) { // read-only without a small GGUF model; the choice of the user comes back with the model
+      P.speedCb.disabled = !speedCan(); P.speedCb.checked = speedOn();
+      setText(P.speedHint, " " + (speedCan() ? t("hm_speed_hint") : t("hm_need_gguf")));
+    }
+    if (P.delCb) P.delCb.checked = delOn();
     const n = modelCount();
-    const steps = n || !extraCount() ? [t("hm_s_machine"), T("hm_s_models", { n: n - mlxCount() }), t("hm_s_api")] : [t("hm_s_machine")];
+    const steps = n || !(extraCount() || speedOn()) ? [t("hm_s_machine"), T("hm_s_models", { n: n - mlxCount() }), t("hm_s_api")] : [t("hm_s_machine")];
     if (mlxCount()) steps.splice(2, 0, T("hm_s_mlx", { n: mlxCount() }));
     if (n - mlxCount() > 0) steps.splice(2, 0, t("hm_s_tools"));   // a tool call round trip per model whose engine supports tools ("not applicable" for the others)
+    if (SEL.add.size) steps.push(T("hm_s_add", { n: SEL.add.size }));
     if (SEL.clip) steps.push(t("hm_s_clip"));
     if (SEL.images.size) steps.push(T("hm_s_img", { n: SEL.images.size }));
     if (SEL.videos.size) steps.push(T("hm_s_vid", { n: SEL.videos.size }));
+    if (checksOn()) steps.push(t("hm_s_checks"));
     if (SEL.gpu) steps.push(t("hm_s_gpu"));
     if (SEL.llama) steps.push(t("hm_s_llama"));
+    if (speedOn()) steps.push(t("hm_s_speed"));
+    if (SEL.bigger.size) steps.push(T("hm_s_big", { n: SEL.bigger.size }));
     steps.push(t("hm_s_summary"));
     P.steps.replaceChildren(...steps.map((s) => h("li", {}, s)));
     const dmb = downloadMB(), f = freeMB();
     const warn = [];
     warn.push(T("hm_wtime", { min: minutes() }));
     warn.push(t("hm_wslow"));
+    if (speedOn()) warn.push(T(PLAN.speed.measured ? "hm_wspeed_m" : "hm_wspeed", { min: speedMinutes(), s: PLAN.speed.seconds_per_run || 30 }));
     warn.push(PLAN.current_model ? T("hm_wunload", { model: PLAN.current_model }) : t("hm_wunload_any"));
     warn.push(t("hm_wrestore"));
     warn.push(dmb > 0 ? T("hm_wnet", { size: mb(dmb) }) : t("hm_wnet_none"));
-    warn.push(f != null ? T("hm_wdisk", { size: mb(dmb), free: mb(f) }) : T("hm_wdisk_unk", { size: mb(dmb) }));
+    warn.push(f != null ? T("hm_wdisk", { size: mb(needMB()), free: mb(f) }) : T("hm_wdisk_unk", { size: mb(needMB()) }));
     warn.push(t("hm_wstop"));
+    warn.push(t("hm_wpartial"));
     warn.push(t("hm_wsend"));
     P.warn.replaceChildren(...warn.map((s) => h("li", {}, s)));
     setText(P.total, T("hm_total", { n: n + extraCount(), min: minutes(), size: mb(dmb) }));
+    if (P.everySum) { P.everySum.hidden = !EVERY; if (EVERY) setText(P.everySum, T("hm_every_sum", { n: n + extraCount(), min: minutes(), size: mb(dmb) })); }
     const why = whyNot();
     if (why) { P.start.setAttribute("aria-disabled", "true"); setText(P.why, t(why)); }
     else { P.start.removeAttribute("aria-disabled"); setText(P.why, ""); }
@@ -300,6 +406,11 @@
     const body = { models: [...SEL.models], download: [...SEL.download], llama: !!SEL.llama, gpu: !!SEL.gpu };
     if (SEL.mlx.size) body.mlx = [...SEL.mlx];                       // only sent when chosen (macOS)
     if (SEL.mlx_download.size) body.mlx_download = [...SEL.mlx_download];
+    if (speedOn()) body.speed = true;
+    if (checksOn()) body.checks = true;
+    if (SEL.bigger.size) body.bigger = [...SEL.bigger];
+    if (SEL.add.size) body.add = [...SEL.add];
+    if (delOn() && P.delCb) body.delete_after = true;
     if (SEL.clip) body.clip = true;
     if (SEL.images.size) body.images = [...SEL.images];
     if (SEL.videos.size) body.videos = [...SEL.videos];
@@ -348,25 +459,82 @@
       if (LINK.clipboard && REPORT != null) copyText(REPORT).then((ok) => { if (ok) announce(t("hm_issue_copied")); });
     };
     P.note = h("p", { class: "hint", id: "hm-final-note" });
+    P.long = h("p", { class: "hm-err", id: "hm-long", hidden: "" });
     P.cnote = h("p", { class: "hint", id: "hm-copy-note" });
     P.final = h("div", { id: "hm-final", hidden: "" },
       h("p", { class: "hint", "data-i18n": "hm_report_h" }, t("hm_report_h")),
       P.report,
       h("div", { class: "hm-row" }, P.copy, " ", P.dl, " ", P.issue),
-      P.cnote, P.note,
+      P.long, P.cnote, P.note,
       h("p", { class: "hint", "data-i18n": "hm_nothing_sent" }, t("hm_nothing_sent")),
       h("p", { class: "hint", "data-i18n": "hm_not_reloaded" }, t("hm_not_reloaded")));
     return h("div", { id: "hm-panel", class: "card", hidden: "" }, P.title, P.state, P.bar, P.step, P.elapsed,
-      h("div", { class: "hm-row" }, P.stop, " ", P.again), P.stopNote, P.msg, P.models, P.logd, P.final);
+      h("div", { class: "hm-row" }, P.stop, " ", P.again), P.stopNote, P.msg, P.models, P.logd, buildEyes(), P.final);
   }
+
+  // ---------- "Things only you can see": the server says which questions apply to this system; an answer is sent at once and never blocks the battery
+  function buildEyes() {
+    P.eyeList = h("div", { id: "hm-eye-list" });
+    P.eyeMsg = h("p", { id: "hm-eyes-msg", role: "alert", class: "hm-err", hidden: "" });
+    P.eyes = h("div", { id: "hm-eyes", role: "group", "aria-labelledby": "hm-eyes-h", hidden: "" },
+      h("h3", { id: "hm-eyes-h", "data-i18n": "hm_eyes_h" }, t("hm_eyes_h")),
+      h("p", { class: "hint", "data-i18n": "hm_eyes_hint" }, t("hm_eyes_hint")),
+      h("p", { class: "hint", "data-i18n": "hm_eyes_private" }, t("hm_eyes_private")), P.eyeMsg, P.eyeList);
+    return P.eyes;
+  }
+  const VALUES = [["yes", "hm_eyes_yes"], ["no", "hm_eyes_no"], ["not_tried", "hm_eyes_nt"]];
+  function paintEyes() {
+    const ids = (ST && ST.eyes) || [];
+    P.eyes.hidden = !ids.length;
+    // built once for a battery: a repaint while the person types would throw the text and the focus away
+    const sig = ids.join(",") + "|" + (ST.job_id || "");
+    if (sig === EYES_SIG) return;
+    EYES_SIG = sig;
+    ANS = {};
+    for (const a of ST.answers || []) ANS[a.id] = { value: a.value, comment: a.comment || "" };
+    P.eyeList.replaceChildren(...ids.map(eyeRow));
+  }
+  function eyeRow(id) {
+    const max = (ST && ST.comment_max) || 300, key = "hm_eye_" + id, had = ANS[id] || {};
+    const btns = VALUES.map(([v, k]) => {
+      const b = h("button", { class: "fbadge", type: "button", id: "hm-e-" + id + "-" + v, "aria-pressed": String(had.value === v), "data-i18n": k }, t(k));
+      b.onclick = () => save(v);
+      return b;
+    });
+    const cm = h("input", { type: "text", id: "hm-ec-" + id, maxlength: String(max), autocomplete: "off", "data-i18n-aria": "hm_eyes_comment", "aria-label": t("hm_eyes_comment"), "aria-describedby": "hm-eq-" + id });
+    cm.value = had.comment || "";
+    // a comment without an answer is kept with "Not tried" (the button shows it)
+    cm.onchange = () => { if (cm.value.trim() !== ((ANS[id] || {}).comment || "")) return save((ANS[id] || {}).value || "not_tried"); };
+    const ok = h("span", { class: "hint", id: "hm-es-" + id });
+    // one at a time: leaving the comment field by clicking a button makes two of them, and the button must be the last
+    let last = Promise.resolve();
+    const save = (value) => (last = last.then(() => send(value)));
+    async function send(value) {
+      const comment = cm.value.trim();
+      P.eyeMsg.hidden = true;
+      if (comment.length > max) { eyeErr(T("hm_eyes_long", { n: max })); return; }
+      try { await post("/helpme/answer", { id, value, comment }); }
+      catch (e) { if (!isSession(e)) { ok.textContent = ""; eyeErr(errText(e)); } return; }
+      ANS[id] = { value, comment };
+      btns.forEach((b, i) => b.setAttribute("aria-pressed", String(VALUES[i][0] === value)));
+      ok.textContent = t("hm_eyes_saved"); announce(t("hm_eyes_saved"));
+      // the report on the screen (and the one Copy puts on the clipboard) carries the answer
+      if (isTerminal(ST)) { FINAL_FOR = ""; await finish(false); }
+    }
+    return h("div", { class: "hm-eye", role: "group", "aria-labelledby": "hm-eq-" + id },
+      h("p", { id: "hm-eq-" + id, "data-i18n": key }, t(key)), h("div", { class: "hm-row" }, ...btns, cm, ok));
+  }
+  function eyeErr(s) { P.eyeMsg.textContent = s; P.eyeMsg.hidden = false; announce(s); }
   function showPanel(focus) {
     panel.hidden = false;
     paintPanel(true);
     if (focus) P.title.focus();
   }
+  const tooLong = () => REPORT != null && REPORT.length > ISSUE_ROOM;
   const stateKey = (s) => "hm_state_" + (s || "idle");
   function paintPanel(force) {
     if (!panel || !ST) return;
+    paintEyes();
     const s = ST;
     const step = (s.step && s.step.title) || "";
     const done = Number(s.done) || 0, total = Number(s.total) || 0;
@@ -404,6 +572,7 @@
     P.final.hidden = !term;
     if (term) {
       setText(P.note, t("hm_" + s.state + "_msg"));
+      P.long.hidden = !tooLong(); setText(P.long, tooLong() ? t("hm_too_long") : "");
       if (REPORT != null) { if (P.report.value !== REPORT) P.report.value = REPORT; }
     }
     if (LINK) { P.issue.setAttribute("href", LINK.url); P.issue.removeAttribute("aria-disabled"); } else P.issue.setAttribute("aria-disabled", "true");

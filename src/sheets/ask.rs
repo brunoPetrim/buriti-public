@@ -306,6 +306,17 @@ pub fn retry_note(err: &str, t: &Table, tried: Option<&J>) -> String {
 /// Checks a query; when it is refused, tries the repairs of `repair.rs` once and checks again. Returns the query that will run (the repaired JSON),
 /// its typed form and what was changed. When nothing could be repaired, the refusal of the query as written.
 pub fn check_repaired(j: J, t: &Table) -> Result<(J, Query, Vec<String>), String> {
+    let (j, q, mut reps) = check_or_repair(j, t)?;
+    if let Some((shown, said)) = super::repair::show_groups(&j) {
+        if let Ok(q) = sheetq::check(&shown, t) {
+            reps.push(said);
+            return Ok((shown, q, reps));
+        }
+    }
+    Ok((j, q, reps))
+}
+
+fn check_or_repair(j: J, t: &Table) -> Result<(J, Query, Vec<String>), String> {
     match sheetq::check(&j, t) {
         Ok(q) => Ok((j, q, Vec::new())),
         Err(e) => {

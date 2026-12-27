@@ -395,7 +395,10 @@ pub fn bench_adapter(_index: usize, _expect_name: &str, _sizes: &[u64]) -> Adapt
 /// Runs this binary again with `args`, returns its stdout. Kills the child (only this one) at `limit`.
 pub(super) fn run_self(args: &[String], limit: Duration) -> Result<Vec<u8>, String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot locate the executable: {e}"))?;
-    let mut child = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("could not start the child process: {e}"))?;
+    let mut cmd = Command::new(exe);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    crate::hardening::scrub_secrets_std(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("could not start the child process: {e}"))?;
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();

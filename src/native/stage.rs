@@ -140,6 +140,17 @@ pub struct StageIo {
     pub(crate) output: Vec<f32>,
     pub(crate) first: bool,
     pub(crate) last: bool,
+    /// the layers to run, `[lo, hi)`. A `Stage` has placeholders for the others and gives the full range; a model divided between GPU and CPU
+    /// (`gpu_split.rs`) keeps every layer loaded and gives the range of its CPU half
+    pub(crate) lo: usize,
+    pub(crate) hi: usize,
+}
+
+impl StageIo {
+    /// Is layer `i` outside the range of this call?
+    pub(super) fn skips(&self, i: usize) -> bool {
+        i < self.lo || i >= self.hi
+    }
 }
 
 /// What a stage takes.
@@ -257,7 +268,7 @@ impl Stage {
         #[cfg(test)]
         let start = if a22_plant("STAGE") == 2 && !self.span.first { start + 1 } else { start }; // planted bug: wrong position at the later stages
         let want = want_logits && self.span.last;
-        s.stage_io = Some(StageIo { input: hidden_in, output: Vec::new(), first: self.span.first, last: self.span.last });
+        s.stage_io = Some(StageIo { input: hidden_in, output: Vec::new(), first: self.span.first, last: self.span.last, lo: 0, hi: usize::MAX });
         self.model.forward_batch_core(s, tokens, &[], start, want, None);
         let io = s.stage_io.take().ok_or("internal error: the stage state was lost")?;
         if !self.span.last {

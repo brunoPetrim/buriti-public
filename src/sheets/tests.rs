@@ -33,6 +33,8 @@
 //! 34 repairs are made but not reported                      -> repair_order_by_points_at_the_select_item_that_was_meant, flow_repairs_instead_of_refusing_and_says_so
 //! 35 the query shown is the one as written, not the one run -> flow_repairs_instead_of_refusing_and_says_so
 //! 36 the retry note leaves out the names given with as      -> retry_note_lists_the_aliases_the_columns_and_the_shape_of_a_total
+//! 39 the groups of a query are not added to its answer -> a67_the_groups_are_shown_with_their_totals
+//! 37 a total without a column takes the first of several number columns, 38 and that is not said -> a67_a_total_without_a_column_takes_the_only_number_column
 //! Not planted (equivalent or only a message): the texts of the plain-words lines, the eviction of old tables, `answer_text` wording.
 
 use std::{
@@ -957,6 +959,41 @@ fn repair_order_by_points_at_the_select_item_that_was_meant() {
     let inv = json!({"select": [{"agg": "sum", "as": "units_sold", "expr": col("Qty")}], "order_by": [{"by": "total_units"}]});
     let e = ask::check_repaired(inv, &t).unwrap_err();
     assert!(e.contains("\"units_sold\"") && e.contains("exactly"), "{e}");
+}
+
+/// Planted bugs 37 (a table with several number columns gets the first one) and 38 (the change is not said).
+#[test]
+fn a67_a_total_without_a_column_takes_the_only_number_column() {
+    let csv = "city,month,sales\nRecife,Jan,120\nNatal,Jan,80\nRecife,Feb,150\n";
+    let one = open(csv.as_bytes(), "s.csv", None, Some(true), &lim()).unwrap();
+    let j = json!({"select": [{"expr": col("city")}, {"agg": "sum", "as": "total"}], "group_by": [col("city")]});
+    let (fixed, _, reps) = ask::check_repaired(j, &one).unwrap();
+    assert_eq!(fixed["select"][1]["expr"]["col"], "sales");
+    assert!(reps.len() == 1 && reps[0].contains("\"sales\""), "{reps:?}");
+    // two number columns: nothing is guessed (also in the next test)
+    assert!(ask::check_repaired(json!({"select": [{"agg": "avg", "as": "a"}]}), &sales()).is_err());
+    // the largest could be of a date or a text too: not repaired
+    assert!(ask::check_repaired(json!({"select": [{"agg": "max", "as": "a"}]}), &one).is_err());
+}
+
+#[test]
+fn a67_the_groups_are_shown_with_their_totals() {
+    let t = sales();
+    let j = json!({"select": [{"agg": "sum", "as": "total", "expr": col("Qty")}], "group_by": [col("Region")], "order_by": [{"by": "total", "desc": true}]});
+    let bare = sheetq::check(&j, &t).unwrap();
+    let (shown, q, reps) = ask::check_repaired(j, &t).unwrap();
+    assert_eq!((shown["select"][0]["expr"]["col"].as_str(), shown["select"].as_array().unwrap().len()), (Some("Region"), 2));
+    assert!(reps.len() == 1 && reps[0].contains("\"Region\""), "{reps:?}");
+    // the numbers and their order are those of the query as written
+    let (a, b) = (sheetq::run(&bare, &t, &RunLimits::default()).unwrap(), sheetq::run(&q, &t, &RunLimits::default()).unwrap());
+    assert_eq!(a.rows.len(), b.rows.len());
+    for (x, y) in a.rows.iter().zip(&b.rows) {
+        assert_eq!(x[0].show(), y[1].show());
+    }
+    // already shown, or no groups: nothing is added
+    for ok in [json!({"select": [{"expr": col("region")}, {"agg": "count", "as": "n"}], "group_by": [col("Region")]}), json!({"select": [{"agg": "count", "as": "n"}]})] {
+        assert!(ask::check_repaired(ok, &t).unwrap().2.is_empty());
+    }
 }
 
 #[test]

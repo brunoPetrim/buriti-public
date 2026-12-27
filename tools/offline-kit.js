@@ -5,7 +5,7 @@
 // Usage:
 //   node tools/offline-kit.js kit.json                  table of every file (kind, name, file, size, sha256, url)
 //   node tools/offline-kit.js kit.json --format csv     csv | json | sums | urls | table
-//   node tools/offline-kit.js kit.json --kind model     only these kinds (model, model-part, mmproj, whisper-model, mlx-file)
+//   node tools/offline-kit.js kit.json --kind model     only these kinds (model, model-part, mmproj, whisper-model, whisper-vad, mlx-file)
 //   node tools/offline-kit.js kit.json --id qwen3-0.6b  only this catalog id
 //   node tools/offline-kit.js kit.json --verify DIR     hash the files found in DIR and say OK / BAD / MISSING (exit 1 on BAD)
 //   node tools/offline-kit.js --catalog src/catalog.rs  the same table read from the source of catalog.rs (models, mmproj, shards)

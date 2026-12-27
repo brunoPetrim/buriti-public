@@ -1,0 +1,165 @@
+//! The dedicated translation models that are installed (a64: MADLAD-400): three fixed sentences, twice, in the own engine. There is no
+//! recorded reference yet, so the step judges what it can on its own (some text, not cut, the same answer twice), compares two sentences
+//! with the examples printed on the model card, and writes the translations and a hash in the report, to be compared between machines.
+
+use std::path::Path;
+
+use super::{clip, is_stop, machine, Ctx, STOPPED};
+use crate::{
+    catalog::{self, CatalogEntry},
+    helpme::{golden, plan::DOWNLOAD_HARD_MAX_BYTES, report::Status},
+    native::model::seq2seq::{plant, run::Ev, t5::T5},
+};
+
+/// (target code, text, the translation the model card prints; "" = none).
+pub const TEXTS: [(&str, &str, &str); 3] = [
+    ("pt-BR", "I love pizza!", "Eu adoro pizza!"),
+    ("de", "How are you, my friend?", "Wie geht es dir, mein Freund?"),
+    ("en", "O gato dorme no sof\u{e1}. A chuva parou.", ""),
+];
+
+/// Installed catalog models of this kind.
+pub fn installed(models: &Path) -> Vec<&'static CatalogEntry> {
+    catalog::CATALOG.iter().filter(|e| is_one(e) && e.size <= DOWNLOAD_HARD_MAX_BYTES && catalog::is_installed(models, e)).collect()
+}
+
+/// A model that only translates: it cannot answer the chat checks of the battery.
+pub fn is_one(e: &CatalogEntry) -> bool {
+    e.translation && crate::translate::is_seq2seq_id(e.id)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    pub cut: bool,
+}
+
+/// `(status, name, detail)` of the checks. `first` and `second` are the answers to `TEXTS` in two passes.
+pub fn judge(first: &[Answer], second: &[Answer]) -> Vec<(Status, &'static str, String)> {
+    if first.len() != TEXTS.len() || first.iter().any(|a| a.text.trim().is_empty()) {
+        return vec![(Status::Fail, "translation", "a translation came back empty".to_string())];
+    }
+    let cut = first.iter().filter(|a| a.cut).count();
+    let mut out = vec![if cut == 0 { (Status::Pass, "translation", format!("{} texts translated", first.len())) } else { (Status::Finding, "translation", format!("{cut} of {} translations were cut (length limit or repetition)", first.len())) }];
+    let same = plant(15) || first == second; // planted 15: two different answers go unnoticed
+    out.push(if same { (Status::Pass, "repeat", "the same texts gave the same translations twice".to_string()) } else { (Status::Fail, "repeat", "the same texts gave two different translations".to_string()) });
+    let bad: Vec<String> = TEXTS.iter().zip(first).filter(|(t, a)| !t.2.is_empty() && a.text != t.2).map(|(t, a)| format!("\"{}\" instead of \"{}\"", a.text, t.2)).collect();
+    // the card shows the float model; this file is quantized, so a difference is something to read, not a failure
+    out.push(if bad.is_empty() { (Status::Pass, "model card", "the two examples of the model card came out as printed there".to_string()) } else { (Status::Finding, "model card", format!("different from the examples of the model card: {}", bad.join("; "))) });
+    out
+}
+
+/// Free memory the step asks for (MB): the file and the working memory of one sentence; an estimate, not a measurement.
+fn need_mb(size: u64) -> u64 {
+    size / 1_048_576 + 800
+}
+
+pub async fn run(ctx: &Ctx, list: &[&'static CatalogEntry]) {
+    let j = &ctx.job;
+    for &e in list {
+        if j.stopped() {
+            return;
+        }
+        let g = Some(e.name);
+        j.step("translate", &format!("Translation model {}: three short texts, twice", e.name));
+        let free = machine::basic(&ctx.st).ram_free_mb;
+        if free < need_mb(e.size) {
+            j.item("translate", Status::Skipped, "load", &format!("not enough free memory ({free} MB available, about {} MB needed)", need_mb(e.size)), g);
+            j.model_state(e.name, "skipped", "");
+            j.tick();
+            continue;
+        }
+        j.model_state(e.name, "testing", "");
+        let path = ctx.st.paths.models.join(e.file);
+        let job = j.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let t0 = std::time::Instant::now();
+            let model = T5::load(&path)?;
+            let load = t0.elapsed().as_secs_f32();
+            let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| e.to_string())?;
+            let pass = || -> Result<(Vec<Answer>, usize), String> {
+                let (mut all, mut tokens) = (vec![], 0);
+                for (code, text, _) in TEXTS {
+                    let mut out = String::new();
+                    let r = pool.install(|| {
+                        model.translate(code, text, 1, &mut |ev| {
+                            if let Ev::Text(t) = ev {
+                                out.push_str(t);
+                            }
+                            !job.stopped()
+                        })
+                    })?;
+                    if r.stopped {
+                        return Err(STOPPED.to_string());
+                    }
+                    tokens += r.out_tokens;
+                    all.push(Answer { text: out, cut: r.cut });
+                }
+                Ok((all, tokens))
+            };
+            let t1 = std::time::Instant::now();
+            let (first, tokens) = pass()?;
+            let secs = t1.elapsed().as_secs_f32();
+            Ok::<_, String>((first, pass()?.0, load, tokens, secs))
+        })
+        .await
+        .unwrap_or_else(|_| Err("the translation model stopped unexpectedly".to_string()));
+        match res {
+            Err(err) if is_stop(&err) => j.model_state(e.name, "stopped", ""),
+            Err(err) => {
+                j.item("translate", Status::Fail, "load", &clip(&crate::errcode::english(&err), 240), g);
+                j.model_state(e.name, "failed", "");
+            }
+            Ok((first, second, load, tokens, secs)) => {
+                for (status, name, detail) in judge(&first, &second) {
+                    j.item("translate", status, name, &clip(&detail, 400), g);
+                }
+                let joined = first.iter().map(|a| a.text.as_str()).collect::<Vec<_>>().join("\n");
+                for (t, a) in TEXTS.iter().zip(&first) {
+                    j.line("translate", &format!("{} [{}]: {} -> {}", e.name, t.0, t.1, clip(&a.text, 200)));
+                }
+                j.line("translate", &format!("{}: hash {} ({}-{}; no recorded reference); loaded in {load:.1} s, {tokens} tokens in {secs:.1} s (one short run)", e.name, golden::key_of(joined.as_bytes()), std::env::consts::OS, std::env::consts::ARCH));
+                j.model_state(e.name, "done", "");
+            }
+        }
+        j.tick();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answers(texts: [&str; 3]) -> Vec<Answer> {
+        texts.iter().map(|t| Answer { text: t.to_string(), cut: false }).collect()
+    }
+
+    #[test]
+    fn a64_mt_the_battery_judges_the_translations() {
+        let good = answers([TEXTS[0].2, TEXTS[1].2, "The cat sleeps on the sofa. The rain stopped."]);
+        let states = |a: &[Answer], b: &[Answer]| judge(a, b).iter().map(|x| (x.0, x.1)).collect::<Vec<_>>();
+        assert_eq!(states(&good, &good), [(Status::Pass, "translation"), (Status::Pass, "repeat"), (Status::Pass, "model card")]);
+        let other = answers(["Eu amo pizza!", TEXTS[1].2, "x"]);
+        assert_eq!(states(&other, &other)[2], (Status::Finding, "model card"));
+        assert_eq!(states(&good, &other)[1], (Status::Fail, "repeat"));
+        assert_eq!(states(&answers(["", "a", "b"]), &good), [(Status::Fail, "translation")]);
+        let mut cut = good.clone();
+        cut[2].cut = true;
+        assert_eq!(states(&cut, &cut)[0], (Status::Finding, "translation"));
+    }
+
+    #[test]
+    fn a64_mt_the_battery_offers_the_model_and_never_chats_with_it() {
+        let e = catalog::find("madlad400-3b-mt").unwrap();
+        assert!(is_one(e) && !is_one(catalog::find("translategemma-4b").unwrap()));
+        assert!(crate::helpme::plan::battery_candidate(e, 8192), "offered for download");
+        let dir = std::env::temp_dir().join(format!("buriti-mt-battery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(installed(&dir).is_empty());
+        std::fs::write(dir.join(e.file), b"x").unwrap();
+        assert_eq!(installed(&dir).iter().map(|e| e.id).collect::<Vec<_>>(), ["madlad400-3b-mt"]);
+        assert!(!crate::helpme::steps::embed::installed(&dir).iter().any(|x| x.id == e.id), "not an embedding model");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

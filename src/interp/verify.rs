@@ -39,6 +39,7 @@ pub const BUILTINS: &[(&str, usize, usize)] = &[
     ("join", 2, 2),
     ("slice", 3, 3),
     ("keys", 1, 1),
+    ("values", 1, 1),
     ("has", 2, 2),
     ("get", 2, 3),
     ("append", 2, 2),
@@ -50,8 +51,8 @@ pub const BUILTINS: &[(&str, usize, usize)] = &[
     ("min", 1, 1),
     ("max", 1, 1),
     ("count", 1, 1),
-    ("sort", 1, 1),
-    ("sort_desc", 1, 1),
+    ("sort", 1, 2),
+    ("sort_desc", 1, 2),
     // the table
     ("rows", 0, 0),
     ("nrows", 0, 0),
@@ -60,7 +61,7 @@ pub const BUILTINS: &[(&str, usize, usize)] = &[
     ("pluck", 2, 2),
     ("sort_by", 2, 2),
     ("sort_by_desc", 2, 2),
-    ("filter", 4, 4),
+    ("filter", 3, 4),
     ("group_by", 2, 2),
 ];
 

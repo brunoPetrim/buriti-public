@@ -33,6 +33,63 @@ Object.assign(KEYS, {
   hm_vid_nofit: "{name} is not offered: {reason}",
   hm_s_vid: "Make one tiny clip with each of {n} video model(s), check its size, frame count and file, and record time and memory",
   hm_s_tools: "For models whose engine supports tool calling, run one tool call round trip (shown as not applicable for the others).",
+  hm_every: "Everything (for a Mac or another machine we do not have)",
+  hm_every_hint: "Ticks every test that applies to this computer and the small models worth downloading, one of each kind you do not have yet (you do not need to install anything first), and shows the time and the download size before anything starts. The bigger models below are not included. The report is saved after every step, so a battery you stop halfway still gives a useful report.",
+  hm_every_sum: "Everything is ticked: {n} model(s), about {min} minutes, {size} to download. Nothing has started yet: press Start below, or untick what you do not want.",
+  hm_every_miss: "Not tested, because this computer has not enough memory for it now: {list}.",
+  hm_miss_whisper: "a transcription model (Whisper)",
+  hm_miss_voice: "a voice for spoken answers",
+  hm_miss_image: "an image model",
+  hm_miss_embedding: "an embedding model (document search)",
+  hm_checks: "Extra checks: memory, permissions, connections and speech",
+  hm_checks_hint: "Loads and unloads a small model three times and looks at the memory it leaves, times the first and the next loads, looks at the permissions of a new data folder, opens two secure connections (huggingface.co and github.com, nothing of yours is sent), and lets the installed voices speak and the installed Whisper models transcribe.",
+  hm_s_checks: "Check the memory after unloading, the load time, the file permissions, the secure connections and the installed speech models",
+  hm_big: "Bigger models (this computer has the memory for them)",
+  hm_big_hint: "Models our own computers cannot run. None is ticked for you. They are tested last, one at a time, and compared with llama.cpp when that option is ticked. The time shown does not include the download.",
+  hm_big_del: "Delete, after the tests, every model this battery downloads",
+  hm_big_info: "{size}, about {min} minutes, {fit}, licence: {licence}",
+  hm_big_limited: "This licence has limits: read it before using the model for anything else than this test.",
+  hm_s_big: "Download, test and compare {n} bigger model(s), one at a time",
+  hm_wpartial: "The report is saved after every step: if you stop, or if the program closes, what was measured until then is kept and shown here the next time.",
+  hm_state_interrupted: "Interrupted",
+  hm_interrupted_msg: "The program closed before the battery ended. The report below has everything that was measured until then and says where it stopped. It is still useful: please send it.",
+  hm_too_long: "This report is longer than a GitHub issue accepts. Do not paste it: download the .txt file, write one line in the issue and drag the file into the text box.",
+  hm_add: "Small models added by \"Everything\"",
+  hm_add_hint: "One of each kind that is not installed yet: transcription, a voice, pictures and document search.",
+  hm_add_info: "{size}, licence: {licence}",
+  hm_s_add: "Download and test {n} small model(s) of the kinds you do not have",
+  hm_eyes_h: "Things only you can see",
+  hm_eyes_hint: "No program can check these. Answer the ones you tried, now or after the tests: each answer is saved at once and goes into the report. None is required.",
+  hm_eyes_private: "A comment is shown in the report as you type it: please do not write names, addresses or other personal data.",
+  hm_eyes_yes: "Yes",
+  hm_eyes_no: "No",
+  hm_eyes_nt: "Not tried",
+  hm_eyes_comment: "Comment (optional)",
+  hm_eyes_saved: "Saved.",
+  hm_eyes_long: "The comment is longer than {n} characters.",
+  hm_eye_opened: "Did the program you downloaded open? Write in the comment what the system warned, word for word if you can.",
+  hm_eye_menubar: "Look at the menu bar at the top of the screen: is the Buriti icon there?",
+  hm_eye_tray: "Look next to the clock: is the Buriti icon there?",
+  hm_eye_menu: "Click the icon: does its menu open, in the right language, and do its items work?",
+  hm_eye_autostart: "Turn on starting with the system in Settings, log out and in again: was Buriti running?",
+  hm_eye_readable: "Open a few screens: is everything readable, with nothing cut off, overlapping or too small?",
+  hm_eye_language: "Choose another language: does the whole page change at once?",
+  hm_eye_dark: "Switch to the dark theme: is every screen you open readable?",
+  hm_eye_keyboard: "Use only the keyboard: does Esc close the windows and does Tab reach every button?",
+  hm_eye_speech: "Let an answer be spoken: does it sound right (language and accent)?",
+  hm_eye_recording: "Record your voice in the chat: was it transcribed right?",
+  hm_eye_picture: "Create a picture: does it match what you asked for?",
+  hm_eye_files: "Choose a file or a model with the file picker: did it open and work?",
+  hm_eye_phone: "Turn on network access and open the page on a phone or another computer (QR code or address): did it open, and could you chat?",
+  hm_eye_stop: "Press Stop in the middle of an answer: did it stop at once?",
+  hm_eye_reader: "If you use a screen reader: does it read the chat, the buttons and the notices?",
+  err_hm_comment: "The comment is longer than {0} characters.",
+  err_hm_answer: "This question or answer is not one of the list.",
+  hm_speed: "Find the fastest settings of this computer",
+  hm_speed_hint: "One small model runs with several settings (threads, processor instructions, tokens per pass, and the graphics card or llama.cpp when they are ticked above). The report says which one was faster with the same answer. Nothing is changed in your settings.",
+  hm_s_speed: "Measure one small model with several settings, in turns, and say which are the fastest with the same answer",
+  hm_wspeed: "Finding the fastest settings takes about {min} minutes (a rough guess of {s} seconds per run; the first run corrects it). Please do not use the computer during this step: other work changes the numbers.",
+  hm_wspeed_m: "Finding the fastest settings takes about {min} minutes (one run took {s} seconds here the last time). Please do not use the computer during this step: other work changes the numbers.",
 });
 const MLX_PLAN = (supported) => ({
   supported, reason_code: supported ? null : "err_mlx_platform",
@@ -42,6 +99,8 @@ const MLX_PLAN = (supported) => ({
   ],
   downloadable: [{ id: "qwen3-1.7b-4bit", name: "Qwen3-1.7B-4bit", size_mb: 950, has_golden: false, installed: false }],
 });
+// the questions of src/helpme/eyes.rs: each needs its text
+const EYE_IDS = [...fs.readFileSync(path.join(__dirname, "..", "src", "helpme", "eyes.rs"), "utf8").split("pub const EYES")[1].split("\n];")[0].replace(/\r/g, "").matchAll(/(?:all\(|id: )"([a-z_]+)"/g)].map((m) => m[1]);
 const tick = () => new Promise((r) => setImmediate(r));
 async function settle(n = 6) { for (let i = 0; i < n; i++) await tick(); }
 
@@ -135,6 +194,7 @@ function boot(src, opts) {
     if (p === "/helpme/status") return S.failStatus > 0 ? (S.failStatus--, resp(500, "boom")) : resp(200, S.status);
     if (p === "/helpme/stop") { if (S.stopError) return resp(500, S.stopError); S.status = status({ state: "stopping" }); return resp(200, { state: "stopping" }); }
     if (p.startsWith("/helpme/report")) return S.reportError ? resp(500, S.reportError) : resp(200, S.report);
+    if (p === "/helpme/answer") return S.answerError ? resp(400, S.answerError) : resp(200, { ok: true });
     if (p === "/report/link") return resp(200, S.link);
     return resp(404, "no route " + p);
   };
@@ -276,6 +336,131 @@ const SCEN = {
     const b = p.calls("/helpme/start")[0].body;
     assert.deepEqual(b.videos, ["wan2.2-ti2v-5b"]); assert.deepEqual(b.models, []);
   },
+  async speed(src) { // "fastest settings": ticked by default where the plan has it, sent only when on, its time is in the total, the warning says not to use the computer
+    const plan = PLAN(); plan.speed = { available: true, configs: 5, gpu_configs: 2, llama_configs: 1, rounds: 2, seconds_per_run: 30, measured: false, max_minutes: 25 };
+    const p = await boot0(src, { server: { plan } });
+    await p.openModal();
+    assert.ok(p.$("hm-speed").checked && !p.$("hm-speed").disabled, "ticked by default");
+    // 1 + 2 x 6 runs of 30 s = 7 minutes, above the 5 + 2 x 4 of the two models
+    assert.match(p.text("hm-total"), /about 20 minutes/);
+    assert.match(p.text("hm-warn"), /about 7 minutes .*do not use the computer/);
+    assert.match(p.text("hm-steps"), /which are the fastest/);
+    await p.tickBox("hm-gpu", true); await p.tickBox("hm-llama", true);
+    assert.match(p.text("hm-warn"), /about 10 minutes \(a rough guess/, "1 + 2 x 9 runs");
+    await p.tickBox("hm-speed", false);
+    assert.ok(!/fastest settings/.test(p.text("hm-warn")) && !/which are the fastest/.test(p.text("hm-steps")));
+    await p.tickBox("hm-speed", true);
+    await p.click("hm-start");
+    assert.equal(p.calls("/helpme/start")[0].body.speed, true);
+
+    // unticked: not sent; a plan without it (an older server): no box and nothing sent
+    const q = await boot0(src, { server: { plan } });
+    await q.openModal(); await q.tickBox("hm-speed", false); await q.click("hm-start");
+    assert.ok(!("speed" in q.calls("/helpme/start")[0].body));
+    const o = await boot0(src);
+    await o.openModal();
+    assert.equal(o.$("hm-speed"), null);
+    await o.click("hm-start");
+    assert.ok(!("speed" in o.calls("/helpme/start")[0].body));
+
+    // no small model installed: read-only and with the reason until a download is ticked; alone it is enough when one is installed
+    const none = Object.assign(PLAN(), { speed: Object.assign({}, plan.speed, { available: false, seconds_per_run: 1000, measured: true }) });
+    none.models.installed = [];
+    const r = await boot0(src, { server: { plan: none } });
+    await r.openModal();
+    assert.ok(r.$("hm-speed").disabled && !r.$("hm-speed").checked && disabled(r.$("hm-start")));
+    assert.match(r.text("hm-speed-h"), /GGUF/);
+    await r.tickBox("hm-d-0", true);
+    assert.ok(r.$("hm-speed").checked && !r.$("hm-speed").disabled);
+    assert.match(r.text("hm-warn"), /about 25 minutes \(one run took 1000 seconds/, "never above the limit of the step");
+    const a = await boot0(src, { server: { plan } });
+    await a.openModal(); await a.tickBox("hm-m-0", false); await a.tickBox("hm-m-1", false);
+    assert.ok(!disabled(a.$("hm-start")) && !/Test 0 model/.test(a.text("hm-steps")));
+    await a.click("hm-start");
+    assert.deepEqual([a.calls("/helpme/start")[0].body.speed, a.calls("/helpme/start")[0].body.models], [true, []]);
+  },
+  async everything(src) { // one click ticks what applies and shows time and size first; the bigger models are never ticked by it
+    const plan = PLAN();
+    plan.models.downloadable[1].size_mb = 1024;
+    plan.everything = { download: ["qwen2.5-1.5b"], mlx_download: [], missing: ["image"], add: [{ id: "whisper:base", name: "Whisper base", size_mb: 57, license: "MIT", limited: false, est_minutes: 1 }, { id: "voice:v", name: "Voice", size_mb: 41, license: "Own", limited: true, est_minutes: 1 }] };
+    plan.checks = { est_minutes: 7, whisper: 0, voices: 0 };
+    plan.clip = { name: "CLIP", installed: false, size_mb: 578, fits: "fits" };
+    plan.videos = [{ id: "v", name: "V", est_minutes: 500 }];
+    plan.bigger = [{ id: "gguf:gpt-oss-20b", name: "gpt-oss 20B", size_mb: 11000, license: "Apache 2.0", limited: false, fits: "fits", est_minutes: 48 }, { id: "gguf:z", name: "Z", size_mb: 20000, license: "Own licence", limited: true, fits: "tight", est_minutes: 80 }];
+    const p = await boot0(src, { server: { plan } });
+    await p.openModal();
+    assert.ok(p.$("hm-checks").checked, "the extra checks are ticked by default");
+    assert.ok(p.$("hm-every-sum").hidden && !p.$("hm-d-1").checked && !p.$("hm-gpu").checked);
+    assert.match(p.text("hm-every-miss"), /not enough memory.*an image model/);
+    assert.ok(!p.$("hm-big-del").checked && !p.$("hm-fs-add"), "nothing is added or deleted before the choice");
+    await p.click("hm-every");
+    assert.ok(p.$("hm-a-0").checked && p.$("hm-a-1").checked && p.$("hm-big-del").checked, "nothing to install first; what is downloaded is deleted again");
+    assert.match(p.text("hm-afit-0"), /57 MB, licence: MIT/); assert.match(p.text("hm-alim-1"), /limits/); assert.equal(p.$("hm-alim-0"), null);
+    for (const id of ["hm-m-0", "hm-m-1", "hm-d-1", "hm-gpu", "hm-llama", "hm-clip", "hm-checks"]) assert.ok(p.$(id).checked, id);
+    assert.ok(!p.$("hm-m-2").checked && !p.$("hm-d-0").checked && !p.$("hm-v-0").checked, "not what does not fit, is not recommended or takes hours");
+    assert.ok(!p.$("hm-b-0").checked && !p.$("hm-b-1").checked, "the bigger models stay a choice of the person");
+    // 5 + 3 x 4 + 2 (photo) + 10 + 6 + 7 + 2 added; 1024 + 60 + 578 + 98 MB
+    assert.match(p.text("hm-every-sum"), /6 model\(s\), about 44 minutes, 1\.7 GB to download/);
+    assert.ok(!p.$("hm-every-sum").hidden && p.announced.some((m) => /about 44 minutes/.test(m)));
+    assert.equal(p.doc.active, p.$("hm-every"));
+    assert.equal(p.calls("/helpme/start").length, 0, "nothing starts by itself");
+    assert.match(p.text("hm-warn"), /saved after every step/);
+    await p.click("hm-start");
+    assert.deepEqual(p.calls("/helpme/start")[0].body, { models: ["qwen-0.5b.gguf", "llama-1b.gguf"], download: ["qwen2.5-1.5b"], llama: true, gpu: true, checks: true, clip: true, add: ["whisper:base", "voice:v"], delete_after: true });
+
+    // the bigger ones: size, time, licence limit; the disk needs only the biggest when each is deleted
+    plan.machine.free_disk_mb = 25000;
+    const q = await boot0(src, { server: { plan } });
+    await q.openModal();
+    assert.match(q.text("hm-bfit-0"), /10\.7 GB, about 48 minutes/); assert.match(q.text("hm-blim-1"), /licence has limits/); assert.equal(q.$("hm-blim-0"), null);
+    await q.tickBox("hm-b-0", true); await q.tickBox("hm-b-1", true);
+    assert.ok(q.$("hm-big-del").checked, "on by itself with a bigger model");
+    assert.ok(!disabled(q.$("hm-start")));
+    await q.tickBox("hm-big-del", false);
+    assert.ok(disabled(q.$("hm-start"))); assert.match(q.text("hm-start-why"), /not enough free disk/);
+    await q.tickBox("hm-big-del", true); await q.tickBox("hm-checks", false);
+    await q.click("hm-start");
+    const b = q.calls("/helpme/start")[0].body;
+    assert.deepEqual([b.bigger, b.delete_after, "checks" in b], [["gguf:gpt-oss-20b", "gguf:z"], true, false]);
+  },
+  async eyes(src) { // the questions of the server, an answer sent at once with its comment, the text never read as HTML, the report asked for again
+    const EY = { eyes: ["menubar", "dark"], answers: [{ id: "dark", value: "no", comment: '<img src=x onerror="bad()">' }], comment_max: 300, job_id: "j1" };
+    const p = await boot0(src, { server: { status: status(EY) } });
+    assert.ok(!p.$("hm-eyes").hidden && !p.$("hm-eq-reader"));
+    assert.equal(p.$("hm-ec-dark").value, EY.answers[0].comment, "as typed");
+    assert.equal(p.$("hm-eyes").all((n) => n.tag === "img").length, 0);
+    assert.equal(p.$("hm-e-dark-no").getAttribute("aria-pressed"), "true");
+    assert.equal(p.$("hm-ec-dark").getAttribute("maxlength"), "300");
+    const cm = p.$("hm-ec-menubar"); cm.value = "a <b>small</b> icon"; cm.focus();
+    await p.advance();
+    assert.equal(p.$("hm-ec-menubar"), cm, "a new status does not rebuild the field somebody types in");
+    // leaving the field by clicking a button: the button wins
+    cm.onchange(); p.$("hm-e-menubar-yes").onclick(); await settle();
+    const c = p.calls("/helpme/answer").map((x) => x.body);
+    assert.deepEqual(c[c.length - 1], { id: "menubar", value: "yes", comment: "a <b>small</b> icon" });
+    assert.equal(p.$("hm-e-menubar-yes").getAttribute("aria-pressed"), "true"); assert.equal(p.$("hm-e-menubar-not_tried").getAttribute("aria-pressed"), "false");
+    assert.ok(p.announced.includes(KEYS.hm_eyes_saved));
+    // too long: refused here with the reason, not sent
+    const n = c.length; cm.value = "x".repeat(301); await cm.onchange(); await settle();
+    assert.equal(p.calls("/helpme/answer").length, n, "a comment above the limit is not sent"); assert.match(p.text("hm-eyes-msg"), /longer than 300/);
+    // refused by the server: said, and the button does not pretend
+    cm.value = "ok"; p.S.answerError = '{"code":"err_hm_answer","args":[],"en":"not one of the list"}';
+    await p.click("hm-e-menubar-no");
+    assert.match(p.text("hm-eyes-msg"), /not one of the list/); assert.equal(p.$("hm-e-menubar-no").getAttribute("aria-pressed"), "false");
+    p.S.answerError = null;
+    // after the battery the text that Copy uses is fetched again
+    p.S.status = status(Object.assign({}, EY, { state: "done" })); await p.advance();
+    p.S.report = REPORT_TEXT + "Yes | menubar\n";
+    await p.click("hm-e-menubar-yes"); await p.click("hm-copy");
+    assert.deepEqual(p.copied, [p.S.report]); assert.equal(p.$("hm-report").value, p.S.report);
+  },
+  async interrupted(src) { // the program closed in the middle: the saved report is shown; a report too long for an issue says so
+    const p = await boot0(src, { server: { status: status({ state: "interrupted" }), report: "R".repeat(70000) } });
+    assert.equal(p.$("hm-report").value.length, 70000); assert.match(p.text("hm-state"), /Interrupted/); assert.match(p.text("hm-final-note"), /still useful/);
+    assert.ok(!p.$("hm-long").hidden); assert.match(p.text("hm-long"), /drag the file/); assert.equal(p.timers.length, 0);
+    const q = await boot0(src, { server: { status: status({ state: "done" }) } });
+    assert.ok(q.$("hm-long").hidden);
+  },
   async mlxGate(src) { // where the plan says MLX cannot run nothing of it is shown or sent
     const plan = PLAN(); plan.mlx = MLX_PLAN(false);
     const p = await boot0(src, { server: { plan } });
@@ -291,16 +476,28 @@ test("scenarios pass on the real source", async () => { for (const [name, f] of 
 
 function plant(from, to) { assert.ok(SRC.includes(from), "plant target missing: " + from); return SRC.replace(from, () => to); }
 const PLANTS = {
-  noModel: ['if (!modelCount() && !extraCount()) return "hm_why_no_model";', ""],
+  noModel: ['if (!modelCount() && !extraCount() && !speedOn()) return "hm_why_no_model";', ""],
   stopWired: ["P.stop.onclick = stopJob;", ""],
   copyServerText: ["const ok = await copyText(text);", 'const ok = await copyText("");'],
   gpuNeedsAdapter: ["P.gpuCb.disabled = !gpuOk || noGguf;", "P.gpuCb.disabled = noGguf;"],
   needsGguf: ["P.llamaCb.disabled = noGguf;", "P.llamaCb.disabled = false;"],
   extras: ["if (SEL.clip) body.clip = true;", ""],
   videos: ["if (SEL.videos.size) body.videos = [...SEL.videos];", ""],
+  speed: ["if (speedOn()) body.speed = true;", "body.speed = true;"],
   mlxChoices: ["if (SEL.mlx.size) body.mlx = [...SEL.mlx];", ""],
   mlxGate: ["(PLAN && PLAN.mlx && PLAN.mlx.supported ? PLAN.mlx : {})", "(PLAN && PLAN.mlx ? PLAN.mlx : {})"],
 };
+for (const [name, scen, from, to] of [
+  ["everything ticks the bigger models", "everything", "SEL.videos = new Set((PLAN", "SEL.bigger = new Set((PLAN.bigger || []).map(modelId)); SEL.videos = new Set((PLAN"],
+  ["the disk rule adds up models that are deleted", "everything", "delOn() && b.length", "false"],
+  ["the added models are not sent", "everything", "if (SEL.add.size) body.add = [...SEL.add];", ""],
+  ["an answer is not sent", "eyes", 'try { await post("/helpme/answer", { id, value, comment }); }', "try { }"],
+  ["a comment is written as HTML", "eyes", 'cm.value = had.comment || "";', 'cm.value = had.comment || ""; ok0.innerHTML = had.comment || "";'],
+  ["a comment above the limit is sent", "eyes", "if (comment.length > max)", "if (false)"],
+  ["the shown report lacks the answer", "eyes", 'FINAL_FOR = ""; await finish(false);', ""],
+  ["an interrupted battery is not shown", "interrupted", '"failed", "interrupted"]', '"failed"]'],
+  ["a report too long says nothing", "interrupted", "REPORT.length > ISSUE_ROOM", "false"],
+]) test("planted bug is caught: " + name, async () => { await assert.rejects(() => SCEN[scen](plant(from, to).replace("ok0.innerHTML", "document.body.innerHTML"))); });
 for (const [name, [from, to]] of Object.entries(PLANTS)) {
   test("planted bug is caught: " + name, async () => {
     const bad = plant(from, to);
@@ -557,7 +754,7 @@ test("every text key the page uses exists in NEW-I18N-KEYS.json, with its marker
   p.S.status = status({ state: "done" }); await p.advance();
   assert.deepEqual([...p.missing].filter((k) => k !== "cancel"), [], "keys used but not defined (cancel is the page-wide key)");
   const used = new Set(SRC.match(/"hm_[a-z_0-9]*"/g).map((s) => s.slice(1, -1)));
-  const dynamic = ["hm_fit_fits", "hm_fit_tight", "hm_fit_nofit", "hm_fit_unknown", "hm_state_idle", "hm_state_downloading", "hm_state_running", "hm_state_stopping", "hm_state_done", "hm_state_stopped", "hm_state_failed", "hm_done_msg", "hm_stopped_msg", "hm_failed_msg"];
+  const dynamic = ["hm_fit_fits", "hm_fit_tight", "hm_fit_nofit", "hm_fit_unknown", "hm_state_idle", "hm_state_downloading", "hm_state_running", "hm_state_stopping", "hm_state_done", "hm_state_stopped", "hm_state_failed", "hm_done_msg", "hm_stopped_msg", "hm_failed_msg", "hm_state_interrupted", "hm_interrupted_msg", ...EYE_IDS.map((k) => "hm_eye_" + k)];
   for (const k of dynamic) assert.ok(k in KEYS, "dynamic key " + k);
   for (const k of Object.keys(KEYS)) {
     assert.ok(/^(hm_|err_hm_)/.test(k), "bad prefix: " + k);

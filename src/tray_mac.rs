@@ -229,7 +229,7 @@ mod ffi {
     }
 
     struct Ctx {
-        url: String,
+        port: u16,
         paths: crate::config::Paths,
         quit: std::sync::Arc<tokio::sync::Notify>,
     }
@@ -421,7 +421,7 @@ mod ffi {
 
     fn run(ctx: &Ctx, cmd: Option<Command>) {
         match cmd {
-            Some(Command::Open) => crate::cli::boot::open_browser(&ctx.url),
+            Some(Command::Open) => crate::cli::boot::open_page(ctx.port),
             Some(Command::ToggleAutostart) => {
                 let status = crate::autostart::report().map(|r| r.status).unwrap_or(Status::Off);
                 if let Err(e) = crate::autostart::apply_and_save(&ctx.paths, toggle_target(&status)) {
@@ -514,8 +514,8 @@ mod ffi {
         if !should_start(wants_background, no_web, std::env::var_os("BURITI_NO_TRAY").is_some(), LOOP.load(Ordering::SeqCst)) {
             return None;
         }
-        let StartArgs { url, paths, quit } = args;
-        CTX.set(Ctx { url, paths, quit }).ok()?;
+        let StartArgs { port, paths, quit } = args;
+        CTX.set(Ctx { port, paths, quit }).ok()?;
         // the main thread sets DELEGATE just before `run`; give it a moment
         for _ in 0..100 {
             if DELEGATE.load(Ordering::SeqCst) != 0 {

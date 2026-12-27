@@ -5,15 +5,20 @@
 //! stmt      = "let" IDENT "=" expr ";" | "fn" IDENT "(" [IDENT {"," IDENT}] ")" block   (top level only)
 //!           | "if" expr block {"else" "if" expr block} ["else" block] | "while" expr block | "for" IDENT "in" expr block
 //!           | "return" [expr] ";" | "break" ";" | "continue" ";"
+//!           (`=` can also be `+=` or `-=`: `x += e` is read as `x = x + e`)
 //!           | IDENT "=" expr ";" | IDENT "[" expr "]" "=" expr ";" | IDENT "." IDENT "=" expr ";" | expr ";"
 //! block     = "{" stmt* "}"            (the `;` before a `}` or at the very end may be left out)
 //! expr      = or ; or = and {"or" and} ; and = not {"and" not} ; not = "not" not | cmp
-//! cmp       = add [("==" | "!=" | "<" | "<=" | ">" | ">=") add]      (one comparison, no chains)
+//! cmp       = add [("==" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "not" "in") add]      (one comparison, no chains;
+//!             `a in b` is read as `contains(b, a)`)
 //! add       = mul {("+" | "-") mul} ; mul = unary {("*" | "/" | "//" | "%") unary} ; unary = "-" unary | postfix
-//! postfix   = primary {"[" expr "]" | "." IDENT}
+//! postfix   = primary {"[" expr "]" | "." IDENT | "." IDENT "(" [expr {"," expr}] ")"}     (`x.f(y)` is read as `f(x, y)`)
 //! primary   = INT | FLOAT | STRING | "true" | "false" | "null" | IDENT | IDENT "(" [expr {"," expr}] ")"
 //!           | "(" expr ")" | "[" [expr {"," expr}] "]" | "{" [(IDENT | STRING) ":" expr {"," (IDENT | STRING) ":" expr}] "}"
 //! ```
+//!
+//! The three forms "read as" add no power: small models write them out of habit (seen on real files, D524), and each has one meaning only. A list
+//! method that changes the list in place in other languages (`x.sort();`) would do nothing here without a word, so as a statement it is refused.
 
 use super::{
     err_syntax,
@@ -94,10 +99,12 @@ struct P {
     i: usize,
     depth: usize,
     nodes: usize,
+    /// The token after the last `x.f(...)`: tells a statement that is only such a call.
+    method_end: usize,
 }
 
 pub fn parse(tokens: Vec<Token>) -> Result<Program, String> {
-    let mut p = P { t: tokens, i: 0, depth: 0, nodes: 0 };
+    let mut p = P { t: tokens, i: 0, depth: 0, nodes: 0, method_end: usize::MAX };
     let mut stmts = Vec::new();
     while *p.peek() != Tok::Eof {
         stmts.push(p.stmt(true)?);
@@ -281,8 +288,21 @@ impl P {
             }
             _ => {
                 let e = self.expr()?;
-                if self.eat(&Tok::Assign) {
-                    let v = self.expr()?;
+                let step = match self.peek() {
+                    Tok::AddAssign => Some(BinOp::Add),
+                    Tok::SubAssign if super::plant(21) => Some(BinOp::Add), // planted: `-=` adds
+                    Tok::SubAssign => Some(BinOp::Sub),
+                    _ => None,
+                };
+                if step.is_some() {
+                    self.adv();
+                }
+                if step.is_some() || self.eat(&Tok::Assign) {
+                    let mut v = self.expr()?;
+                    if let Some(op) = step {
+                        self.node()?;
+                        v = Expr::Bin(op, Box::new(e.clone()), Box::new(v));
+                    }
                     self.end_simple()?;
                     match e {
                         Expr::Var(n) => StmtKind::Assign(n, v),
@@ -297,6 +317,11 @@ impl P {
                         _ => return Err(err_syntax(line, "the left side of `=` must be a variable, `name[index]` or `name.field`")),
                     }
                 } else {
+                    if let Expr::Call(n, _) = &e {
+                        if self.method_end == self.i && matches!(n.as_str(), "sort" | "sort_desc" | "reverse") && !super::plant(23) {
+                            return Err(err_syntax(line, &format!("`x.{n}()` does not change x, it gives a new list: write `x = {n}(x);`")));
+                        }
+                    }
                     self.end_simple()?;
                     StmtKind::Expr(e)
                 }
@@ -356,6 +381,21 @@ impl P {
             Tok::Le => BinOp::Le,
             Tok::Gt => BinOp::Gt,
             Tok::Ge => BinOp::Ge,
+            Tok::In => {
+                self.adv();
+                let r = self.add()?;
+                self.node()?;
+                return Ok(Expr::Call("contains".to_string(), vec![r, l]));
+            }
+            Tok::Not if self.t.get(self.i + 1).is_some_and(|t| t.tok == Tok::In) => {
+                self.adv();
+                self.adv();
+                let r = self.add()?;
+                self.node()?;
+                let has = Expr::Call("contains".to_string(), vec![r, l]);
+                // planted 22: `not in` is read as `in`
+                return Ok(if super::plant(22) { has } else { Expr::Un(UnOp::Not, Box::new(has)) });
+            }
             _ => return Ok(l),
         };
         self.adv();
@@ -423,12 +463,37 @@ impl P {
                     self.adv();
                     let name = self.ident()?;
                     self.node()?;
-                    e = Expr::Field(Box::new(e), name);
+                    if self.eat(&Tok::LParen) {
+                        let mut args = vec![e];
+                        args.extend(self.args()?);
+                        e = Expr::Call(name, args);
+                        self.method_end = self.i;
+                    } else {
+                        e = Expr::Field(Box::new(e), name);
+                    }
                 }
                 Tok::LParen => return self.err("only a function name can be called"),
                 _ => return Ok(e),
             }
         }
+    }
+
+    /// The arguments of a call, after its `(`, up to and with the `)`.
+    fn args(&mut self) -> Result<Vec<Expr>, String> {
+        let mut args = Vec::new();
+        if !self.eat(&Tok::RParen) {
+            loop {
+                args.push(self.expr()?);
+                if self.eat(&Tok::RParen) {
+                    break;
+                }
+                self.expect(&Tok::Comma)?;
+            }
+        }
+        if args.len() > 16 {
+            return self.err("a call can have at most 16 arguments");
+        }
+        Ok(args)
     }
 
     fn primary(&mut self) -> Result<Expr, String> {
@@ -444,20 +509,7 @@ impl P {
             Tok::Ident(name) => {
                 if *self.peek() == Tok::LParen {
                     self.adv();
-                    let mut args = Vec::new();
-                    if !self.eat(&Tok::RParen) {
-                        loop {
-                            args.push(self.expr()?);
-                            if self.eat(&Tok::RParen) {
-                                break;
-                            }
-                            self.expect(&Tok::Comma)?;
-                        }
-                    }
-                    if args.len() > 16 {
-                        return self.err("a call can have at most 16 arguments");
-                    }
-                    Ok(Expr::Call(name, args))
+                    Ok(Expr::Call(name, self.args()?))
                 } else {
                     Ok(Expr::Var(name))
                 }

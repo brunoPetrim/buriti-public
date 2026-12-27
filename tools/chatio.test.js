@@ -81,6 +81,24 @@ test("the export file has the format the server reads", () => {
   assert.ok(read("src", "import_chats.rs").includes('pub const BURITI_FORMAT: &str = "buriti-chats";'));
 });
 
+// a text that came with an imported file ("note"): labelled on the screen and in the exported text, never in what is sent to the model
+test("a63: notes of an imported file are shown with a label and never sent", () => {
+  const idx = read("web", "index.html");
+  const rule = idx.match(/const isNote = (.*);\n/);
+  assert.ok(rule, "the rule is in the page");
+  const isNote = vm.runInNewContext(rule[1]);
+  assert.deepStrictEqual(["user", "assistant", "note", "system", "tool", ""].map((role) => isNote({ role })), [false, false, true, true, true, true]);
+  const send = idx.split("\n").find((l) => l.includes('post("/chat", convBody('));
+  assert.ok(send.includes("return o; }).filter((o) => !isNote(o)) })"), "the request leaves the notes out");
+  const add = idx.slice(idx.indexOf("function addMsg("), idx.indexOf("// ---- end of chat message modes"));
+  assert.ok(add.indexOf("isNote({ role })") > 0 && add.indexOf("isNote({ role })") < add.indexOf('"chat_you"'), "a note is never drawn as the person's message");
+  assert.ok(add.includes('"data-i18n": "imp_note_label"'));
+  assert.ok(idx.includes(': t("imp_note_label")), "", m.content'), "the exported text says it too");
+  // out and in again: the role is what carries it, no label is written into the text
+  const e = L.buildExport([{ title: "x", messages: [{ role: "note", content: "rules" }, { role: "user", content: "hi" }] }]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(e.chats[0].messages)), [{ role: "note", content: "rules" }, { role: "user", content: "hi" }]);
+});
+
 test("wiring: script tag, route, web-dir list, buttons and server routes", () => {
   const idx = read("web", "index.html");
   assert.ok(idx.includes('<script src="/chatio.js"></script>'));

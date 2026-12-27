@@ -95,6 +95,62 @@ fn a39_all_metadata_arrays_together_have_an_element_budget() {
     assert_eq!(h.meta["a1"].as_arr().map(<[_]>::len), Some(1000));
 }
 
+/// A long numeric array keeps the size it has in the file (`BURITI_PLANT_A63_SEC=8`: every element is a `Value` again); its readers get the
+/// same numbers as from a short one.
+#[test]
+fn a63_long_number_arrays_are_kept_compact() {
+    use super::gguf::{Value, COMPACT_FROM};
+    let n = COMPACT_FROM;
+    let mut f32s = Vec::new();
+    let mut i32s = Vec::new();
+    let mut u8s = Vec::new();
+    for i in 0..n {
+        f32s.extend((i as f32 * -0.5).to_le_bytes());
+        i32s.extend((i as i32 - 7).to_le_bytes());
+        u8s.push((i % 251) as u8);
+    }
+    let read = |et: u32, count: usize, raw: &[u8]| parse_header(&header_with_array(et, count as u64, raw)).unwrap().meta.remove("arr").unwrap();
+    let f = read(6, n, &f32s);
+    assert!(matches!(&f, Value::N(a) if a.len() == n), "kept as bytes: {f:?}");
+    assert_eq!(f.map_arr(|v| v.as_f64().unwrap() as f32).unwrap(), (0..n).map(|i| i as f32 * -0.5).collect::<Vec<_>>());
+    assert_eq!(read(5, n, &i32s).map_arr(|v| v.as_u64()).unwrap()[6..9], [None, Some(0), Some(1)]);
+    assert_eq!(read(0, n, &u8s).map_arr(|v| v.as_u64().unwrap() as u8).unwrap(), u8s);
+    // a short array is a list of values, as its readers expect, and gives the same through `map_arr`
+    let s = read(6, n - 1, &f32s[..4 * (n - 1)]);
+    assert_eq!(s.as_arr().map(<[_]>::len), Some(n - 1));
+    assert_eq!(s.map_arr(|v| v.as_f64()).unwrap().len(), n - 1);
+    assert!(Value::U(1).map_arr(|v| v.as_u64()).is_none());
+    // what comes after a long array is still read from the right place
+    let h = parse_header(&header_with_two_arrays(n)).unwrap();
+    assert!(h.meta.contains_key("a1") && h.meta.contains_key("a2"));
+}
+
+/// SUP-17 (`BURITI_PLANT_A63_SEC=18`): a tensor whose size does not fit in the address space is refused when the header is read.
+#[test]
+fn a63_a_tensor_of_an_impossible_size_is_refused() {
+    let header = |dims: &[u64], off: u64| {
+        let mut b = Vec::new();
+        b.extend(b"GGUF");
+        b.extend(3u32.to_le_bytes());
+        b.extend(1u64.to_le_bytes());
+        b.extend(0u64.to_le_bytes());
+        b.extend(1u64.to_le_bytes());
+        b.extend(b"t");
+        b.extend((dims.len() as u32).to_le_bytes());
+        for d in dims {
+            b.extend(d.to_le_bytes());
+        }
+        b.extend(0u32.to_le_bytes()); // F32
+        b.extend(off.to_le_bytes());
+        b
+    };
+    assert!(parse_header(&header(&[1 << 20, 1 << 12], 0)).is_ok(), "a big but possible tensor");
+    for (dims, off) in [(vec![1u64 << 33, 1 << 33], 0u64), (vec![u64::MAX], 0), (vec![1 << 62], 0), (vec![4], u64::MAX - 7)] {
+        let e = header_error(&header(&dims, off));
+        assert!(e.contains("impossible size"), "{e}");
+    }
+}
+
 // PARSE-04, planted defect 32: `BURITI_PLANT_A39_PARSE=32`.
 #[test]
 fn a39_a_layer_matrix_with_the_wrong_input_width_is_a_load_error() {

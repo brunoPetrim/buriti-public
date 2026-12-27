@@ -17,6 +17,10 @@ pub const TILE: u32 = 64;
 
 #[derive(Clone)]
 pub struct GemmKernel {
+    /// Weight rows per workgroup (the grid divides the rows of a chunk by it): `TILE`, or 128 for the wide kernels of `fast`.
+    pub tile_rows: u32,
+    /// Let wgpu clear the shared memory before every workgroup (the plain kernels); `fast` turns it off.
+    pub zero_init: bool,
     pub dtype: Dtype,
     pub key: String,
     pub wgsl: String,
@@ -41,16 +45,16 @@ impl GemmKernel {
         // four consecutive weights per call: Q8_0, Q4_K and Q6_K have a specialized decoder, the other formats decode one by one
         let section = &all[start..end];
         let generic = if section.contains("fn weight4(") { "" } else { "fn weight4(lrow: u32, c: u32) -> vec4<f32> {\n    return vec4<f32>(weight(lrow, c), weight(lrow, c + 1u), weight(lrow, c + 2u), weight(lrow, c + 3u));\n}\n" };
-        Ok(GemmKernel { dtype, key: format!("gemm_{}", pack::name(dtype)), wgsl: format!("{}\n{}\n{}", section, generic, main) })
+        Ok(GemmKernel { tile_rows: TILE, zero_init: true, dtype, key: format!("gemm_{}", pack::name(dtype)), wgsl: format!("{}\n{}\n{}", section, generic, main) })
     }
 
     /// A broken variant for the planted-bug tests.
     pub fn with_wgsl(&self, tag: &str, wgsl: String) -> GemmKernel {
-        GemmKernel { dtype: self.dtype, key: format!("{}_{tag}", self.key), wgsl }
+        GemmKernel { tile_rows: self.tile_rows, zero_init: self.zero_init, dtype: self.dtype, key: format!("{}_{tag}", self.key), wgsl }
     }
 
     pub fn pipeline(&self, dev: &GpuDevice) -> Result<Arc<wgpu::ComputePipeline>, String> {
-        dev.pipeline(&self.key, &self.wgsl, "main")
+        dev.pipeline_opts(&self.key, &self.wgsl, "main", self.zero_init)
     }
 }
 
@@ -86,6 +90,15 @@ pub fn set_tokens(dev: &GpuDevice, tp: &GpuBuffer, t: u32) -> Result<(), String>
 /// The dispatches of `Y = W X` for a batch of up to `t_cap` tokens (one per chunk of the matrix). `x`: t_cap * cols floats,
 /// `y`: t_cap * rows floats.
 pub fn gemm_steps<'a>(dev: &GpuDevice, pipeline: &'a wgpu::ComputePipeline, m: &'a GpuMatrix, gp: &'a GemmParams, x: &'a GpuBuffer, y: &'a GpuBuffer, tp: &'a GpuBuffer, t_cap: u32) -> Result<Vec<Step<'a>>, String> {
+    gemm_steps_tiled(dev, pipeline, TILE, m, gp, x, y, tp, t_cap)
+}
+
+/// `gemm_steps` for a kernel whose workgroup covers `tile_rows` weight rows (`GemmKernel::tile_rows`).
+#[allow(clippy::too_many_arguments)]
+pub fn gemm_steps_tiled<'a>(dev: &GpuDevice, pipeline: &'a wgpu::ComputePipeline, tile_rows: u32, m: &'a GpuMatrix, gp: &'a GemmParams, x: &'a GpuBuffer, y: &'a GpuBuffer, tp: &'a GpuBuffer, t_cap: u32) -> Result<Vec<Step<'a>>, String> {
+    if tile_rows == 0 {
+        return Err("gemm: a tile without rows".into());
+    }
     if t_cap == 0 {
         return Err("gemm: empty batch".into());
     }
@@ -95,7 +108,7 @@ pub fn gemm_steps<'a>(dev: &GpuDevice, pipeline: &'a wgpu::ComputePipeline, m: &
     let maxg = dev.caps.max_compute_workgroups_per_dimension as u64;
     let mut out = Vec::new();
     for (c, p) in m.chunks.iter().zip(&gp.chunks) {
-        let (gx, gy) = (c.rows.div_ceil(TILE as u64), (t_cap as u64).div_ceil(TILE as u64));
+        let (gx, gy) = (c.rows.div_ceil(tile_rows as u64), (t_cap as u64).div_ceil(TILE as u64));
         if gx > maxg || gy > maxg {
             return Err(format!("gemm: a {gx} x {gy} grid does not fit this adapter"));
         }

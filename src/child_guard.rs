@@ -1,9 +1,33 @@
 //! Ends a long-lived child (llama-server) when Buriti itself dies, even if it is force-killed:
 //! `kill_on_drop` only runs when Buriti gets to run code.
 //! Windows: a job object closed by the system together with this process. Linux: parent-death
-//! signal (set before `exec`). Other systems: nothing (the child may stay behind).
+//! signal (set before `exec`). Other systems (macOS): only a child that is this program itself, started with [`PARENT_ENV`],
+//! notices it (`watch_parent`); any other child may stay behind.
 
 use tokio::process::{Child, Command};
+
+/// Set for a child that is this program and must not outlive the one that started it.
+pub const PARENT_ENV: &str = "BURITI_DIE_WITH_PARENT";
+
+/// Called at the start of the program: on a Unix without a parent-death signal, a child started with [`PARENT_ENV`] ends within about two seconds
+/// of its parent (a process whose parent is gone gets another parent).
+pub fn watch_parent() {
+    #[cfg(all(unix, not(target_os = "linux")))]
+    if std::env::var_os(PARENT_ENV).is_some() {
+        extern "C" {
+            fn getppid() -> i32;
+        }
+        // SAFETY: a plain system call without arguments that cannot fail.
+        let first = unsafe { getppid() };
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            // SAFETY: as above.
+            if first <= 1 || unsafe { getppid() } != first {
+                std::process::exit(0);
+            }
+        });
+    }
+}
 
 /// To be called before `spawn`.
 pub fn before_spawn(cmd: &mut Command) {
@@ -74,6 +98,65 @@ pub fn after_spawn(child: &Child) {
     let _ = child;
 }
 
+/// A child together with every program it starts (an MCP server that is a package runner starts another program and may leave it behind). `kill` ends
+/// them all; dropping it does the same. Windows: a job object of its own inside the one of the whole program. Unix: a process group.
+pub struct Tree {
+    #[cfg(windows)]
+    job: Option<usize>,
+    #[cfg(unix)]
+    group: Option<i32>,
+}
+
+impl Tree {
+    /// To be called before `spawn`.
+    pub fn prepare(cmd: &mut Command) {
+        #[cfg(unix)]
+        cmd.process_group(0);
+        #[cfg(not(unix))]
+        let _ = cmd;
+    }
+
+    /// To be called after `spawn` (and after `after_spawn`: the job of the whole program must be the outer one).
+    pub fn of(child: &Child) -> Tree {
+        #[cfg(windows)]
+        {
+            Tree { job: child.raw_handle().and_then(|h| job::own(h)) }
+        }
+        #[cfg(unix)]
+        {
+            Tree { group: child.id().map(|p| p as i32).filter(|p| *p > 1) }
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            let _ = child;
+            Tree {}
+        }
+    }
+
+    pub fn kill(&mut self) {
+        #[cfg(windows)]
+        if let Some(j) = self.job.take() {
+            job::end(j);
+        }
+        #[cfg(unix)]
+        if let Some(g) = self.group.take() {
+            extern "C" {
+                fn kill(pid: i32, sig: i32) -> i32;
+            }
+            // SAFETY: a plain system call; a negative number names the group that `prepare` made for this child alone.
+            unsafe {
+                kill(-g, 9);
+            }
+        }
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
 #[cfg(windows)]
 mod job {
     use std::ffi::c_void;
@@ -114,6 +197,7 @@ mod job {
         fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> Handle;
         fn SetInformationJobObject(job: Handle, class: i32, info: *const c_void, len: u32) -> i32;
         fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
     }
 
     // One job for the whole run, never closed by us: the system closes it when Buriti ends.
@@ -137,6 +221,25 @@ mod job {
         let Some(job) = *JOB.get_or_init(create) else { return false };
         // SAFETY: the job handle is valid for the whole run and the caller owns the process handle.
         unsafe { AssignProcessToJobObject(job as Handle, process) != 0 }
+    }
+
+    /// A job for one child alone; the system ends everything in it when the job is closed.
+    pub fn own(process: Handle) -> Option<usize> {
+        let job = create()?;
+        // SAFETY: the job was just created and the caller owns the process handle.
+        if unsafe { AssignProcessToJobObject(job as Handle, process) } != 0 {
+            return Some(job);
+        }
+        end(job);
+        None
+    }
+
+    /// Closes a job of `own`: KILL_ON_JOB_CLOSE ends what is still in it.
+    pub fn end(job: usize) {
+        // SAFETY: `job` came from `own` and is closed once (`Tree` takes it out before calling this).
+        unsafe {
+            CloseHandle(job as Handle);
+        }
     }
 
     #[cfg(test)]

@@ -15,6 +15,7 @@ use std::cell::Cell;
 use super::uni::{self, CatSet};
 
 const MAX_STEPS: u64 = 20_000_000;
+const STEPS_PER_CHAR: u64 = 1_000;
 const MAX_DEPTH: usize = 1200;
 const MAX_NEST: usize = 64;
 
@@ -519,7 +520,10 @@ impl Regex {
 
     /// The leftmost match starting at or after `from`: `(start, end)` in characters. `Err` when the work bound is exceeded.
     pub fn find_at(&self, s: &[char], from: usize) -> Result<Option<(usize, usize)>, String> {
-        let m = Matcher { steps: Cell::new(0), depth: Cell::new(0), exceeded: Cell::new(false) };
+        self.find_with(&Matcher::new(MAX_STEPS), s, from)
+    }
+
+    fn find_with(&self, m: &Matcher, s: &[char], from: usize) -> Result<Option<(usize, usize)>, String> {
         let mut start = from;
         while start <= s.len() {
             let mut end = None;
@@ -538,12 +542,16 @@ impl Regex {
         Ok(None)
     }
 
-    /// Every non-overlapping match, left to right; an empty match is skipped (the scan moves one character on).
+    /// Every non-overlapping match, left to right; an empty match is skipped (the scan moves one character on). The step budget is for the
+    /// whole text (`STEPS_PER_CHAR` for each character, at least `MAX_STEPS`): with a budget per match, a tokenizer file with a slow expression
+    /// could hold a core for as long as there are matches.
     pub fn find_all(&self, s: &[char]) -> Result<Vec<(usize, usize)>, String> {
         let mut out = Vec::new();
         let mut pos = 0;
+        let whole = Matcher::new(MAX_STEPS.max(STEPS_PER_CHAR.saturating_mul(s.len() as u64)));
         while pos <= s.len() {
-            match self.find_at(s, pos)? {
+            let found = if crate::hardening::plant_a63(15) { self.find_at(s, pos)? } else { self.find_with(&whole, s, pos)? };
+            match found {
                 Some((a, b)) if b > a => {
                     out.push((a, b));
                     pos = b;
@@ -561,6 +569,8 @@ impl Regex {
 // ---------------------------------------------------------------------------------------------------------------------
 
 struct Matcher {
+    /// the most steps this search may take
+    budget: u64,
     steps: Cell<u64>,
     depth: Cell<usize>,
     exceeded: Cell<bool>,
@@ -569,10 +579,14 @@ struct Matcher {
 type Cont<'a> = &'a mut dyn FnMut(usize) -> bool;
 
 impl Matcher {
+    fn new(budget: u64) -> Self {
+        Matcher { budget, steps: Cell::new(0), depth: Cell::new(0), exceeded: Cell::new(false) }
+    }
+
     fn tick(&self) -> bool {
         let n = self.steps.get() + 1;
         self.steps.set(n);
-        if n > MAX_STEPS {
+        if n > self.budget {
             self.exceeded.set(true);
         }
         !self.exceeded.get()
@@ -623,7 +637,7 @@ impl Matcher {
                         n += 1;
                     }
                     self.steps.set(self.steps.get() + n as u64);
-                    if self.steps.get() > MAX_STEPS {
+                    if self.steps.get() > self.budget {
                         self.exceeded.set(true);
                         return false;
                     }

@@ -923,7 +923,7 @@ pub fn write_crash(dir: &Path, rec: &Value) -> std::io::Result<()> {
         }
         n += 1;
     };
-    std::fs::write(&file, text)?;
+    crate::fsafe::write_atomic_with(&file, text.as_bytes(), true)?;
     let mut all = crash_files(dir);
     while all.len() > CRASH_KEEP {
         let _ = std::fs::remove_file(all.remove(0));

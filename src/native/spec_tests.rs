@@ -250,7 +250,10 @@ fn median(v: &mut [f32]) -> f32 {
 #[test]
 #[ignore]
 fn spec_bench() {
+    // the time budget is part of what is measured (A68); `BURITI_TEST_NO_CLOCK=1` shows the acceptance without it
+    spec::test_real_clock(std::env::var_os("BURITI_TEST_NO_CLOCK").is_none());
     for_each_real(|_, m| bench_one(m));
+    spec::test_real_clock(false);
 }
 
 /// Document-like prompts for the benchmark (ROADMAP 120): one that asks to copy from the document and one that asks for new text.

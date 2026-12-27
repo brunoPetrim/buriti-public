@@ -7,7 +7,7 @@
 #   - the keys: typing, Left/Right/Home/End/Backspace/Delete, Up/Down through a history with the typed draft kept, Ctrl+A/E/U/K/W, UTF-8 cut
 #     in the middle, other encodings of Home/End/Up, Ctrl+Right ignored, a multi-line paste in one write (LF, CR LF), Ctrl+D (deletes a
 #     character, or exits on an empty line), Ctrl+C on a partly typed line (the code restores the terminal and raises SIGINT)
-#   - what is stored in cli-history.txt: bounded at 500 lines, mode 0600, never a line with the API key, a bearer token, a leading space or a
+#   - what is stored in cli-history.bin: encrypted, bounded at 500 lines, mode 0600, never a line with the API key, a bearer token, a leading space or a
 #     secret `config set`; off with BURITI_CLI_HISTORY=off and with `history --off`; `history --clear`
 #   - `chat <model>` with the tiny model: /set, one short question, a non-empty answer that is not an error (its wording is NEVER checked),
 #     Up recalls the question, and the question is not in the history file

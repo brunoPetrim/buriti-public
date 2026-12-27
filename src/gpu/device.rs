@@ -32,7 +32,9 @@ pub struct Caps {
     pub max_compute_workgroups_per_dimension: u32,
     pub max_compute_invocations_per_workgroup: u32,
     pub max_compute_workgroup_size_x: u32,
+    pub max_compute_workgroup_size_y: u32,
     pub max_compute_workgroup_storage_size: u32,
+    pub max_storage_buffers_per_shader_stage: u32,
 }
 
 #[derive(Default)]
@@ -280,7 +282,9 @@ impl GpuDevice {
             max_compute_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension,
             max_compute_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup,
             max_compute_workgroup_size_x: limits.max_compute_workgroup_size_x,
+            max_compute_workgroup_size_y: limits.max_compute_workgroup_size_y,
             max_compute_workgroup_storage_size: limits.max_compute_workgroup_storage_size,
+            max_storage_buffers_per_shader_stage: limits.max_storage_buffers_per_shader_stage,
         };
         Ok(GpuDevice {
             _instance: instance,
@@ -541,7 +545,14 @@ impl GpuDevice {
     /// key comes with different source text it is recompiled. Compile and validation errors (with the
     /// compiler message) are returned as `Err`.
     pub fn pipeline(&self, key: &str, wgsl: &str, entry: &str) -> Result<Arc<wgpu::ComputePipeline>, String> {
-        let h = hash_text(wgsl) ^ hash_text(entry).rotate_left(17);
+        self.pipeline_opts(key, wgsl, entry, true)
+    }
+
+    /// `pipeline` with the choice of clearing the workgroup (shared) memory at the start of every workgroup. wgpu clears it by default;
+    /// `zero_init = false` is a safe option for a kernel that writes every shared value before it reads it, and saves the clear plus a
+    /// barrier per workgroup (naga emits both on Metal, `msl/writer.rs`). Callers that differ only in this flag must use different keys.
+    pub fn pipeline_opts(&self, key: &str, wgsl: &str, entry: &str, zero_init: bool) -> Result<Arc<wgpu::ComputePipeline>, String> {
+        let h = hash_text(wgsl) ^ hash_text(entry).rotate_left(17) ^ zero_init as u64;
         if let Ok(m) = self.pipelines.lock() {
             if let Some((sh, p)) = m.get(key) {
                 if *sh == h {
@@ -557,7 +568,7 @@ impl GpuDevice {
             layout: None,
             module: &module,
             entry_point: Some(entry),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions { zero_initialize_workgroup_memory: zero_init, ..Default::default() },
             cache: None,
         });
         let internal = pollster::block_on(s2.pop());

@@ -45,7 +45,7 @@ impl DraftModel {
     /// Wraps an already loaded model: vocabulary check, architecture check, a session of context `ctx` (the chat model's).
     pub(crate) fn new(model: Model, target: &Model, ctx: usize) -> Result<DraftModel, String> {
         compatible(target, &model)?;
-        if !model.spec_supported() {
+        if !model.cut_supported() {
             return Err("this architecture cannot be a draft model (its state cannot be cut back after a rejected draft)".into());
         }
         if model.cfg.n_embd >= target.cfg.n_embd && model.cfg.n_layer >= target.cfg.n_layer {

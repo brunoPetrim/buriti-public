@@ -640,6 +640,8 @@ fn sampling_of(chat: &Value) -> SamplingOpts {
         enable_thinking: chat.get("enable_thinking").and_then(Value::as_bool),
         truncate_history_thinking: None, // A19: Ollama's API has no template variables (only `think`)
         reasoning_effort: crate::reasoning_effort::parse_request(chat).ok().flatten(), // A21: set from the `think` level
+        think_limit: None,
+        answer_now: None,
     }
 }
 
@@ -1334,7 +1336,10 @@ async fn show(State(st): State<Shared>, raw: Bytes) -> Response {
     let Some(l) = found else { return err(StatusCode::NOT_FOUND, format!("model '{n}' not found")) };
     let mut caps: Vec<&str> = Vec::new();
     if l.entry.is_some_and(|e| e.embedding) {
-        caps.push("embedding");
+        // a model that only translates (a64) neither chats nor makes vectors
+        if l.entry.is_some_and(|e| !e.translation) {
+            caps.push("embedding");
+        }
     } else {
         caps.push("completion");
         if l.entry.is_some_and(|e| e.thinking) {

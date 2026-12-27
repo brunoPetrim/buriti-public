@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
+globalThis.RecSteps = require("../web/recipes-steps.js"); // recipes.js uses it as a global of the page
 const LF = (s) => s.split(String.fromCharCode(13, 10)).join(String.fromCharCode(10));
 const SRC = LF(fs.readFileSync(path.join(ROOT, "web", "recipes.js"), "utf8"));
 const INDEX = LF(fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8"));
@@ -147,7 +148,7 @@ test("the ready-made recipes pass the same validation as the editor", () => {
   assert.ok(BUILTIN.length >= 4 && new Set(BUILTIN.map((r) => r.id)).size === BUILTIN.length, "at least the first four, with different ids");
   for (const r of BUILTIN) {
     assert.deepEqual(L.validate(r), [], r.id);
-    assert.ok(r.steps.every((s) => ["input", "ask", "translate", "save"].includes(s.kind)), r.id);
+    assert.ok(r.steps.every((s) => ["input", "ask", "translate", "save", "describe", "speak", "transcribe", "join", "image"].includes(s.kind)), r.id);
     assert.equal(r.steps[0].kind, "input");
   }
 });
@@ -234,10 +235,10 @@ test("the limits of the page match the Rust constants", () => {
 
 test("wiring: the menu button, the screen, the script, the route and the language hook", () => {
   assert.ok(INDEX.includes('<button id="t-rec" class="btn sec sm navicon" type="button" data-i18n-aria="rec_tab"'), "an icon button with a tooltip");
-  assert.ok(INDEX.indexOf('id="t-cli"') < INDEX.indexOf('id="t-rec"') && INDEX.indexOf('id="t-rec"') < INDEX.indexOf('id="t-lora"'), "after Buriti CLI, before Customize");
+  assert.ok(INDEX.indexOf('id="t-cmp"') < INDEX.indexOf('id="t-rec"') && INDEX.indexOf('id="t-rec"') < INDEX.indexOf('id="t-lora"'), "after Compare, before Customize");
   assert.ok(INDEX.includes('<section id="s-rec"') && INDEX.includes('<div id="rec-screen"></div>'));
-  assert.ok(INDEX.includes('<script src="/recipes.js"></script>'));
-  assert.equal((INDEX.match(/\["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3);
+  assert.ok(INDEX.includes('<script src="/recipes-steps.js"></script>\n<script src="/recipes.js"></script>'), "the table of steps is loaded first");
+  assert.equal((INDEX.match(/\["chat", "img", "vid", "aud", "rec", "agent", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3);
   assert.ok(INDEX.includes('if (typeof recRelang === "function") recRelang();'));
   const server = LF(fs.readFileSync(path.join(ROOT, "src", "server.rs"), "utf8"));
   assert.ok(server.includes('.route("/recipes.js", get(|| async { js(web!("recipes.js")) }))'));

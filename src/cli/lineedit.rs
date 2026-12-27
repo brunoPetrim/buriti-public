@@ -12,12 +12,12 @@
 //!   gives several `Enter`s; keys typed ahead are kept for the next line.
 //! * `Editor`: the buffer, the cursor and the history position (pure state, no output); `render` draws it.
 //! * `run_edit`: one line, generic over the input and the output (the tests script it; the real terminal is `termraw`).
-//! * The history file: `cli-history.txt` in the data folder, at most `MAX_ENTRIES` lines of `MAX_LEN` characters, written with the
-//!   permissions of the other private files. It never holds the API key (a line that contains the key is not stored), the `key`
+//! * The history file: `cli-history.bin` in the data folder, at most `MAX_ENTRIES` lines of `MAX_LEN` characters, encrypted with the key of the
+//!   conversations and written with the permissions of the other private files (when the key cannot be read nothing is stored). A plain-text
+//!   `cli-history.txt` of an earlier version is read into it once and deleted. It never holds the API key (a line that contains the key is not stored), the `key`
 //!   command, a `config set` of anything that looks like a secret, a bearer token, or a line that starts with a space (the usual
 //!   way to say "do not remember this"). Only the lines of the command prompt are stored; what is typed to the model in `chat`
-//!   is kept in memory for the session only (the conversations of the app are encrypted on disk, so a plain-text file of them
-//!   would be a step back). It is off with `buriti history --off`, or with `BURITI_CLI_HISTORY=off`.
+//!   is kept in memory for the session only. It is off with `buriti history --off`, or with `BURITI_CLI_HISTORY=off`.
 //!
 //! A19 (item 12 of 0.8.6), all in this file and its helpers:
 //! * Word moves: Ctrl+Left / Ctrl+Right (`ESC [ 1 ; 5 D` / `ESC [ 1 ; 5 C`, also `ESC [ 5 D` / `ESC [ 5 C` and `ESC O d` / `ESC O c` of rxvt),
@@ -39,6 +39,11 @@ use std::{
     collections::VecDeque,
     io::{Read, Write},
     path::{Path, PathBuf},
+};
+
+use chacha20poly1305::{
+    aead::{Aead, Payload},
+    ChaCha20Poly1305, Nonce,
 };
 
 use super::{
@@ -809,12 +814,65 @@ pub(crate) fn planted_a19(_n: u32) -> bool {
 
 /// The installed model names for Tab (a read of the models folder; nothing from the network).
 pub fn installed_models(home: &Path) -> Vec<String> {
-    let paths = crate::config::Paths { home: home.to_path_buf(), models: home.join("models"), engine_dir: home.join("engine"), history: home.join("history"), settings_file: home.join("settings.json") };
-    crate::v1_swap::installed_ids(&paths)
+    crate::v1_swap::installed_ids(&paths_of(home))
 }
 
 pub fn history_path(home: &Path) -> PathBuf {
+    home.join("cli-history.bin")
+}
+
+/// The plain-text file of earlier versions.
+pub(super) fn legacy_path(home: &Path) -> PathBuf {
     home.join("cli-history.txt")
+}
+
+const SEAL_MAGIC: &[u8; 4] = b"BRL1";
+const SEAL_AAD: &[u8] = b"cli-history";
+
+/// The cipher of the conversations. The tests keep their key beside the test folder, never in the profile of the person who runs them.
+fn cipher(home: &Path) -> Option<ChaCha20Poly1305> {
+    let paths = paths_of(home);
+    let key = if cfg!(test) { home.join("cli-test-key.bin") } else { paths.key_file() };
+    crate::history::HistoryStore::open(paths.history, &key).ok().map(|s| s.cipher())
+}
+
+/// Writes the lines, encrypted. `false` when there is no key or the disk refuses.
+fn store(home: &Path, lines: &[String]) -> bool {
+    let body = lines.join("\n");
+    if crate::hardening::plant_a63(9) {
+        return crate::config::write_private(&history_path(home), body.as_bytes()).is_ok(); // planted: plain text on the disk
+    }
+    let Some(c) = cipher(home) else { return false };
+    let mut nonce = [0u8; 12];
+    if getrandom::fill(&mut nonce).is_err() {
+        return false;
+    }
+    let Ok(ct) = c.encrypt(Nonce::from_slice(&nonce), Payload { msg: body.as_bytes(), aad: SEAL_AAD }) else { return false };
+    let mut out = Vec::with_capacity(16 + ct.len());
+    out.extend_from_slice(SEAL_MAGIC);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    crate::config::write_private(&history_path(home), &out).is_ok()
+}
+
+fn read_sealed(home: &Path) -> Option<String> {
+    let data = std::fs::read(history_path(home)).ok()?;
+    if data.len() < 32 || &data[..4] != SEAL_MAGIC {
+        return None;
+    }
+    let plain = cipher(home)?.decrypt(Nonce::from_slice(&data[4..16]), Payload { msg: &data[16..], aad: SEAL_AAD }).ok()?;
+    String::from_utf8(plain).ok()
+}
+
+/// The last `MAX_ENTRIES` lines that are not blank.
+fn newest(text: &str) -> Vec<String> {
+    let all: Vec<String> = text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect();
+    let skip = all.len().saturating_sub(MAX_ENTRIES);
+    all.into_iter().skip(skip).collect()
+}
+
+fn paths_of(home: &Path) -> crate::config::Paths {
+    crate::config::Paths { home: home.to_path_buf(), models: home.join("models"), engine_dir: home.join("engine"), history: home.join("history"), settings_file: home.join("settings.json") }
 }
 
 fn off_marker(home: &Path) -> PathBuf {
@@ -843,18 +901,27 @@ pub fn set_enabled(home: &Path, on: bool) -> std::io::Result<()> {
 }
 
 pub fn clear(home: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(history_path(home)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    for f in [history_path(home), legacy_path(home)] {
+        match std::fs::remove_file(f) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 /// The stored lines, oldest first (at most `MAX_ENTRIES`, even if the file was edited by hand).
 pub fn load(home: &Path) -> Vec<String> {
-    let text = std::fs::read_to_string(history_path(home)).unwrap_or_default();
-    let all: Vec<String> = text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect();
-    let skip = all.len().saturating_sub(MAX_ENTRIES);
-    all.into_iter().skip(skip).collect()
+    let mut text = read_sealed(home).unwrap_or_default();
+    let old = legacy_path(home);
+    let Ok(plain) = std::fs::read(&old) else { return newest(&text) };
+    text.push('\n');
+    text.push_str(&String::from_utf8_lossy(&plain));
+    let all = newest(&text);
+    if store(home, &all) && !crate::hardening::plant_a63(10) {
+        let _ = std::fs::remove_file(&old); // the plain-text file goes only when its lines are safe in the encrypted one
+    }
+    all
 }
 
 /// May this line be written to the history file?
@@ -891,9 +958,7 @@ pub fn remember(home: &Path, line: &str, secret: Option<&str>) -> bool {
     }
     all.push(line.to_string());
     let skip = all.len().saturating_sub(MAX_ENTRIES);
-    let mut body = all[skip..].join("\n");
-    body.push('\n');
-    crate::config::write_private(&history_path(home), body.as_bytes()).is_ok()
+    store(home, &all[skip..])
 }
 
 // ------------------------------------------------------------------------------------------------ the reading thread

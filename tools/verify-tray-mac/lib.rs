@@ -27,7 +27,7 @@ pub mod config {
     pub struct Settings { pub ui_lang: String }
     impl Paths { pub fn load_settings(&self) -> Settings { Settings { ui_lang: String::new() } } }
 }
-pub mod cli { pub mod boot { pub fn open_browser(_u: &str) {} } }
+pub mod cli { pub mod boot { pub fn open_page(_p: u16) {} } }
 pub mod autostart {
     use std::path::PathBuf;
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub mod tray {
     pub fn menu_items(_on: bool, _tx: &Texts) -> Vec<(u32, &'static str, bool)> { Vec::new() }
     pub fn resolve_lang(_t: &str) -> Option<&'static str> { None }
     pub fn texts_for(_l: &str) -> Texts { Texts { open: "", autostart: "", quit: "", tooltip: "" } }
-    pub struct StartArgs { pub url: String, pub paths: super::config::Paths, pub quit: std::sync::Arc<super::sync::Notify> }
+    pub struct StartArgs { pub port: u16, pub paths: super::config::Paths, pub quit: std::sync::Arc<super::sync::Notify> }
     pub struct Handle(Option<Box<dyn FnOnce() + Send>>);
     impl Handle { pub(crate) fn new(f: Box<dyn FnOnce() + Send>) -> Handle { Handle(Some(f)) } }
 }

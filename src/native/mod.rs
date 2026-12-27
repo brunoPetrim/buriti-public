@@ -5,13 +5,15 @@
 //! É experimental e mais lento que o llama.cpp.
 
 mod audio;
-mod threadtune; // autotuned thread count behind BURITI_AUTOTUNE_THREADS=1, off by default (P22, a55)
+mod readahead; // the model file is read in order before the load (a68)
+pub(crate) mod threadtune; // autotuned thread count behind BURITI_AUTOTUNE_THREADS=1, off by default (P22, a55)
 mod armperf; // ARM64 performance candidates behind default-off switches (a37, docs/CI.md perf-arm)
 pub(crate) mod f16;
 pub(crate) mod kvq8;
 pub(crate) mod ggml_tables; // the IQ tables are also read by the tests of the IQ quantizers (src/quantize/tests_iq.rs)
 pub(crate) mod gguf;
 mod gguf_split;
+mod gpu_run; // the GPU passes of a request, whole model or divided with the CPU (a68)
 pub(crate) mod hidden_tap;
 mod splitmap;
 #[cfg(test)]
@@ -30,6 +32,12 @@ pub(crate) mod model;
 pub(crate) mod quant;
 mod repack;
 mod repack_ik;
+#[cfg(target_arch = "x86_64")]
+mod repack_vnni; // the same repacked kernels with the VNNI instructions (a67)
+#[cfg(target_arch = "x86_64")]
+mod repack_avx512; // the same repacked kernels with 512-bit registers (a68)
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod x512; // the 512-bit operations, their emulation and the decision to use them (a68)
 pub(crate) mod repack_iq; // the IQ formats in 8-row interleaved blocks, adaptive (A38)
 mod loadmem;
 mod slots;
@@ -52,6 +60,7 @@ mod warm_tests;
 mod tool_real_tests;
 mod batch;
 mod draft;
+pub(crate) mod think_limit; // the thinking of a reasoning model, cut short on request (A64)
 #[cfg(test)]
 mod draft_tests;
 #[cfg(test)]
@@ -62,7 +71,9 @@ mod lastskip_tests;
 mod prefill_bench;
 #[cfg(test)]
 mod noise_probe;
-mod spec;
+pub(crate) mod spec; // `last_report()` is read by the "Help us" battery (A68)
+#[cfg(test)]
+pub(crate) mod spec_state_tests;
 #[cfg(test)]
 mod slots_tests;
 #[cfg(test)]
@@ -91,6 +102,7 @@ mod tekken;
 mod tokenizer;
 mod laguna;
 mod nemotron_h;
+mod nemochonk;
 mod glm;
 // DeepSeek-V4.1 (`deepseek41`), experimental, never run on real weights (ROADMAP item 51).
 mod dsv41;
@@ -371,6 +383,39 @@ fn resident_split_mib() -> Option<(u64, u64)> {
     None
 }
 
+/// What malloc says on macOS: `(bytes in use, bytes held)` summed over every zone. A big "in use" after an unload is memory the program still
+/// references; a big "held" with a small "in use" is memory malloc keeps for itself.
+#[cfg(target_os = "macos")]
+fn malloc_in_use() -> Option<(u64, u64)> {
+    #[repr(C)]
+    #[derive(Default)]
+    #[allow(dead_code)] // the layout needs all four
+    struct MallocStatistics {
+        blocks_in_use: core::ffi::c_uint,
+        size_in_use: usize,
+        max_size_in_use: usize,
+        size_allocated: usize,
+    }
+    extern "C" {
+        fn malloc_zone_statistics(zone: *mut core::ffi::c_void, stats: *mut MallocStatistics);
+    }
+    let mut s = MallocStatistics::default();
+    // SAFETY: a null zone asks for the sum of all zones (malloc/malloc.h); the struct is the one of that header and is only written to.
+    unsafe { malloc_zone_statistics(core::ptr::null_mut(), &mut s) };
+    Some((s.size_in_use as u64, s.size_allocated as u64))
+}
+#[cfg(not(target_os = "macos"))]
+fn malloc_in_use() -> Option<(u64, u64)> {
+    None
+}
+
+/// The memory line of `BURITI_DIAG=1` (the step "memory" of the battery reads it out of the log of its child: keep the words).
+fn memory_line(when: &str) -> Option<String> {
+    let v = vm_info_now()?;
+    let m = malloc_in_use().map_or(String::new(), |(u, a)| format!(", malloc in use {} MiB of {} MiB held", u >> 20, a >> 20));
+    Some(format!("[native] memory {when}: {}{m}", v.describe()))
+}
+
 /// Called after a model is unloaded (stop, idle unload, swap): hands the free heap back to the system and, with
 /// `BURITI_DIAG=1`, logs the resident memory split before and after.
 fn release_heap_after_unload() {
@@ -387,8 +432,15 @@ fn release_heap_after_unload() {
         let fmt = |r: Option<(u64, u64)>| r.map_or("n/a".to_string(), |(a, f)| format!("anon {a} MiB + file {f} MiB"));
         let how = if off { "off by BURITI_NO_TRIM" } else if trimmed { "released memory" } else { "nothing released or not available" };
         eprintln!("[native] resident after unload: {} -> {} (malloc_trim: {how})", fmt(before), fmt(resident_split_mib()));
-        if let Some(v) = vm_info_now() {
-            eprintln!("[native] {}", v.describe());
+        if let Some(l) = memory_line("after unload") {
+            eprintln!("{l}");
+            // the system takes pages back with a delay: the same line again later
+            let _ = std::thread::Builder::new().name("buriti-memory-line".into()).spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(25));
+                if let Some(l) = memory_line("25 s after unload") {
+                    eprintln!("{l}");
+                }
+            });
         }
     }
 }
@@ -487,7 +539,7 @@ fn setup_fim(slot: &Arc<FimSlot>, epoch: &Arc<AtomicU64>, my_epoch: u64, chat: &
         ram_total_mb,
         ram_available_mb,
         vram_mb,
-        chat_on_gpu: chat.gpu.is_some(),
+        chat_on_gpu: chat.gpu.is_some() && gpu_run::split_of(chat.gpu.as_ref()).is_none(), // a divided model still takes RAM: the plan counts it as on the CPU
         chat_bytes: crate::hfmodel::folder::bytes_of(chat_path),
         fim_bytes: path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()),
         ctx: ctx as u32,
@@ -528,6 +580,7 @@ impl NativeEngine {
                 pool.install(|| {
                     let _draft = draft::enter(loaded.draft.clone()); // the draft model of this engine for the requests run on this thread
                     let _conv = crate::convstate::enter(conv);
+                    let _think = think_limit::enter(Some(think_limit::Ask { limit: req.sampling.think_limit.map(|n| n as usize), now: req.sampling.answer_now.clone() }));
                     // saída restrita (D82): a máscara de tokens sai da gramática e da trie do vocabulário
                     let constraint = match &req.constraint {
                         None => None,
@@ -569,6 +622,7 @@ impl Engine for NativeEngine {
         crate::hfmodel::gate::check_engine_start(s, "native", &self.paths)?; // MLX/HF: macOS gate
         let path = s.model_file(&self.paths)?;
         // a split model (`name-00001-of-0000N.gguf`): the reader (`gguf_split.rs`) opens every shard and says which one is missing
+        let threads_auto = s.threads == 0;
         let threads = if s.threads > 0 {
             s.threads as usize
         } else {
@@ -599,6 +653,7 @@ impl Engine for NativeEngine {
         spec::set_enabled(spec::setting_is_on(&s.speculative));
         model::layer_stream::set_setting(&s.stream_layers); // P12: read when the model loads
         let plan = if mode == "cpu" { None } else { Some(gpu_plan().await) };
+        let gpu_layers = s.native_gpu_layers as usize; // a68: 0 = automatic
         let my_epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
         *self.state.lock().unwrap() = State::Loading;
 
@@ -611,10 +666,21 @@ impl Engine for NativeEngine {
             let res = (|| -> Result<Loaded, String> {
                 // com a GPU em jogo o reempacotamento da CPU não é necessário (e duplicaria os pesos na RAM): carrega sem ele e só refaz
                 // com ele se a CPU for a escolhida
+                let (seen, mine) = (epoch.clone(), my_epoch);
+                readahead::before_load(&path, move || seen.load(Ordering::SeqCst) == mine);
                 let model = if mode == "cpu" { Model::load(&path)? } else { Model::load_with(&path, false)? };
                 let ctx = want_ctx.min(model.cfg.n_ctx_train).max(256);
-                let (gpu, note) = pick_backend(&model, &path, ctx, &mode, &device, plan.as_ref());
-                let mut model = if gpu.is_none() && mode != "cpu" { Model::load(&path)? } else { model };
+                let (gpu, note) = pick_backend(&model, &path, ctx, &mode, &device, gpu_layers, plan.as_ref());
+                // divided (a68): the CPU half is loaded again with its layers repacked; the pages of the first mapping, read for the upload, go with it
+                let split = gpu_run::split_of(gpu.as_ref());
+                let mut model = if let Some(from) = split {
+                    drop(model);
+                    Model::load_tail(&path, from)?
+                } else if gpu.is_none() && mode != "cpu" {
+                    Model::load(&path)?
+                } else {
+                    model
+                };
                 let mut note = note;
                 if !lora_entries.is_empty() {
                     // the adapters are read and checked here, once; the files are not kept open or mapped
@@ -652,11 +718,17 @@ impl Engine for NativeEngine {
                 } else if kvq8::is_q8(&kv_type) {
                     eprintln!("[native] KV cache: this model cannot use q8_0; keeping f16");
                 }
-                let session = Mutex::new(model.new_session(ctx));
+                let mut session = model.new_session(ctx);
+                if let Some(from) = split {
+                    session.drop_kv_below(from); // the KV cache of those layers is in video memory
+                }
+                let session = Mutex::new(session);
                 let pool = rayon::ThreadPoolBuilder::new()
                     .num_threads(threads)
                     .build()
                     .map_err(|e| format!("pool de threads: {e}"))?;
+                // a processor with two kinds of cores: the model itself says whether the slow ones help
+                let (pool, threads) = if threads_auto && gpu.is_none() { threadtune::settle(&model, pool, threads) } else { (pool, threads) };
                 // the draft model (own session, CPU, text only); the chat model is already usable without it
                 let mut draft = None;
                 let draft_why = match &draft_cfg {
@@ -802,6 +874,13 @@ impl Engine for NativeEngine {
         }
     }
 
+    fn thinking_limit(&self) -> bool {
+        match &*self.state.lock().unwrap() {
+            State::Ready(l) => l.model.tok.can_think(),
+            _ => false,
+        }
+    }
+
     fn audio(&self) -> Option<crate::audio::AudioCaps> {
         match &*self.state.lock().unwrap() {
             State::Ready(l) if l.g4audio.is_some() => l.g4audio.as_ref().map(audio::g4::caps),
@@ -871,37 +950,65 @@ async fn gpu_plan() -> GpuPlan {
 /// Decide e prepara o backend de GPU: `(Some(gpu), aviso)` ou `(None, aviso)`. Qualquer falha cai na CPU com o motivo no aviso.
 /// Os avisos são erros com código (`errcode`, D83): a interface os traduz pelo código.
 #[cfg(feature = "gpu")]
-fn pick_backend(model: &Model, path: &std::path::Path, ctx: usize, mode: &str, device: &str, plan: Option<&GpuPlan>) -> (Option<Gpu>, String) {
-    use crate::gpu::choose::{choose, need_bytes, Choice, CpuReason};
+fn pick_backend(model: &Model, path: &std::path::Path, ctx: usize, mode: &str, device: &str, wanted: usize, plan: Option<&GpuPlan>) -> (Option<Gpu>, String) {
+    use crate::gpu::choose::{choose_split, need_bytes, CpuReason, Plan};
     let Some(plan) = plan else { return (None, String::new()) };
     let weights = crate::hfmodel::folder::bytes_of(path);
     let need = need_bytes(weights, model.cfg.n_layer, model.cfg.n_kv * model.cfg.head_dim, ctx);
     let memory = |a: &crate::gpu::discovery::AdapterReport| plan.infos.iter().find(|i| crate::gpu::same_gpu(&i.name, &a.name)).and_then(|i| i.vram_mb);
     let off = |why: &str| crate::errcode::coded("err_gpu_off", &[why], format!("GPU not used ({}); computing on the CPU.", crate::errcode::english(why)));
-    match choose(mode, device, &plan.adapters, &memory, need) {
-        Choice::Cpu(CpuReason::DoesNotFit) => (None, crate::errcode::coded("err_gpu_nofit", &[], "The model does not fit in the GPU memory; computing on the CPU.")),
+    // a68: a model that does not fit whole can have its first layers on the GPU, when this model can be divided
+    let t_cap = 64.min(ctx);
+    let costs = match model.split_support() {
+        Ok(()) if model::gpu_split::enabled() && (wanted > 0 || model::gpu_split::automatic()) => Some(model.layer_costs(ctx, t_cap)),
+        Ok(()) => None,
+        Err(e) => {
+            if wanted > 0 && mode != "cpu" {
+                eprintln!("[native] layers on the GPU: {wanted} asked for, but this model cannot be divided: {}", crate::errcode::english(&e));
+            }
+            None
+        }
+    };
+    let choice = choose_split(mode, device, &plan.adapters, &memory, need, wanted, costs.as_ref());
+    let layers = match &choice {
+        Plan::Split { layers, .. } => Some(*layers),
+        _ => None,
+    };
+    match choice {
+        Plan::Cpu(CpuReason::DoesNotFit) => (None, crate::errcode::coded("err_gpu_nofit", &[], "The model does not fit in the GPU memory; computing on the CPU.")),
         // a real adapter that automatic mode leaves alone is said (mC); "no GPU at all" stays silent
-        Choice::Cpu(CpuReason::NotDiscrete) if mode == "auto" => (None, crate::errcode::coded("err_gpu_auto_integrated", &[], "Computing on the CPU: the chosen GPU is an integrated one, which automatic mode does not use. Choose GPU in Settings to try it.")),
-        Choice::Cpu(CpuReason::UnknownMemory) if mode == "auto" => (None, crate::errcode::coded("err_gpu_auto_nomem", &[], "Computing on the CPU: the video memory of the GPU is unknown, so automatic mode does not use it. Choose GPU in Settings to try it.")),
+        Plan::Cpu(CpuReason::NotDiscrete) if mode == "auto" => (None, crate::errcode::coded("err_gpu_auto_integrated", &[], "Computing on the CPU: the chosen GPU is an integrated one, which automatic mode does not use. Choose GPU in Settings to try it.")),
+        Plan::Cpu(CpuReason::UnknownMemory) if mode == "auto" => (None, crate::errcode::coded("err_gpu_auto_nomem", &[], "Computing on the CPU: the video memory of the GPU is unknown, so automatic mode does not use it. Choose GPU in Settings to try it.")),
         // no modo automático a ausência de uma GPU adequada é o caso comum e não merece aviso
-        Choice::Cpu(r) if mode == "auto" || r == CpuReason::Requested => {
+        Plan::Cpu(r) if mode == "auto" || r == CpuReason::Requested => {
             let _ = r;
             (None, String::new())
         }
-        Choice::Cpu(CpuReason::SoftwareOnly) => (None, off(&crate::errcode::coded("err_gpu_sw_only", &[], "only a software renderer was found"))),
-        Choice::Cpu(_) => (None, off(&crate::errcode::coded("err_gpu_none", &[], "no GPU was found"))),
-        Choice::Gpu { index, name } => {
+        Plan::Cpu(CpuReason::SoftwareOnly) => (None, off(&crate::errcode::coded("err_gpu_sw_only", &[], "only a software renderer was found"))),
+        Plan::Cpu(_) => (None, off(&crate::errcode::coded("err_gpu_none", &[], "no GPU was found"))),
+        Plan::Whole { index, name } | Plan::Split { index, name, .. } => {
             // a verificação roda num processo filho: o driver da Intel HD 620 em Vulkan, por exemplo, derruba o processo ao abrir o dispositivo (D64)
             let probe = tokio::runtime::Handle::current().block_on(crate::gpu::probe_isolated(&index.to_string(), std::time::Duration::from_secs(45)));
             if let Err(e) = probe {
                 eprintln!("[native] GPU {name}: the check failed: {e}");
                 return (None, off(&e));
             }
-            let opened = crate::gpu::model::GpuModel::open(model, &crate::gpu::select::AdapterSelector::Index(index), ctx).and_then(|mut g| {
-                g.enable_prefill(64.min(ctx))?;
+            let sel = crate::gpu::select::AdapterSelector::Index(index);
+            let opened = match layers {
+                Some(n) => crate::gpu::model::GpuModel::open_layers(model, &sel, ctx, n),
+                None => crate::gpu::model::GpuModel::open(model, &sel, ctx),
+            };
+            let opened = opened.and_then(|mut g| {
+                g.enable_prefill(t_cap)?;
                 Ok(g)
             });
             match opened {
+                Ok(g) if g.split_at().is_some() => {
+                    let (on, all) = (g.split_at().unwrap_or(0).to_string(), model.cfg.n_layer.to_string());
+                    eprintln!("[native] computing on the GPU: {name}, {on} of {all} layers ({:.0} MiB of weights, {:.0} MiB of KV cache); the other layers on the CPU", g.weight_bytes as f64 / 1048576.0, g.kv_bytes as f64 / 1048576.0);
+                    let note = crate::errcode::coded("err_gpu_split", &[&name, &on, &all], format!("Computing on the GPU ({name}) and on the CPU: {on} of {all} layers on the GPU."));
+                    (Some(g), note)
+                }
                 Ok(g) => {
                     eprintln!("[native] computing on the GPU: {name} ({:.0} MiB of weights)", g.weight_bytes as f64 / 1048576.0);
                     (Some(g), crate::errcode::coded("err_gpu_on", &[&name], format!("Computing on the GPU: {name}.")))
@@ -916,7 +1023,7 @@ fn pick_backend(model: &Model, path: &std::path::Path, ctx: usize, mode: &str, d
 }
 
 #[cfg(not(feature = "gpu"))]
-fn pick_backend(_model: &Model, _path: &std::path::Path, _ctx: usize, _mode: &str, _device: &str, _plan: Option<&GpuPlan>) -> (Option<Gpu>, String) {
+fn pick_backend(_model: &Model, _path: &std::path::Path, _ctx: usize, _mode: &str, _device: &str, _wanted: usize, _plan: Option<&GpuPlan>) -> (Option<Gpu>, String) {
     (None, String::new())
 }
 
@@ -1025,6 +1132,7 @@ fn sse_error(kind: Kind, code: &str, args: &[&str], en: &str, finish: Option<&st
 pub(crate) fn kernel_state_lines() -> Vec<String> {
     let mut v = kernels::state_lines();
     v.push(vmath::attention_state());
+    v.push(model::blas::state_line());
     // the diagnostic switches that are set (names and short values only; never a path, a key or a folder)
     let mut set: Vec<String> = std::env::vars()
         .filter(|(k, _)| k.starts_with("BURITI_") && !["KEY", "HOME", "ENGINE", "DIR", "PATH", "TOKEN", "FILE", "PORT", "TEST", "PLANT", "HF_BASE"].iter().any(|w| k.contains(w)))
@@ -1048,7 +1156,7 @@ pub(crate) fn force_generic() -> bool {
 /// desempenho: o resultado numérico não muda com o tamanho do lote, os kernels de 1, 4 e 8 ativações são idênticos).
 fn prefill_batch() -> usize {
     static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("BURITI_PREFILL_BATCH").ok().and_then(|s| s.parse::<usize>().ok()).filter(|&n| (1..=1024).contains(&n)).unwrap_or(32))
+    *V.get_or_init(|| std::env::var("BURITI_PREFILL_BATCH").ok().and_then(|s| s.parse::<usize>().ok()).filter(|&n| (1..=1024).contains(&n)).unwrap_or_else(model::blas::default_batch))
 }
 
 /// Amostragem, na ordem padrão do llama.cpp: penalidades (repetição, frequência, presença) → top-k → top-p →
@@ -1586,6 +1694,12 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         }
     }
     let common = reusable_prefix(sess, &prompt, gpu.is_some(), image_limit);
+    // A68: a Qwen3.5 file with its own multi-token-prediction block (CPU, text only)
+    let q35_head = spec::enabled() && gpu.is_none() && media.is_none() && model.spec_supported() && model.q35_head_on();
+    let head_from = model::Model::q35_head_from(prompt.len());
+    if q35_head {
+        model.q35_head_begin(sess, &prompt, common);
+    }
     // 3D positions of this sequence (Qwen3-VL); the reused prefix has the same ones, as it needs the same images
     sess.spans = media.as_ref().map_or_else(Vec::new, |m| m.spans().to_vec());
     // vetores de imagem ou áudio só são calculados (a torre custa segundos por bloco) se alguma posição deles for recalculada
@@ -1634,21 +1748,15 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         // GPU (D69): o lote vai para a placa (as GEMMs processam o lote inteiro de uma vez); só o último lote calcula os logits
         #[cfg(feature = "gpu")]
         if let Some(g) = gpu {
-            let end = (i + g.prefill_capacity()).min(prompt.len());
-            match g.prefill_part(&prompt[i..end], i, end == prompt.len()) {
-                Ok(l) => {
-                    if let Some(l) = l {
-                        sess.logits.copy_from_slice(&l);
-                    }
-                }
+            // whole model: one batch; divided with the CPU (a68): the rest of the prompt, unless the client leaves
+            match gpu_run::prefill(model, g, sess, &prompt, i, true, &|| tx.is_closed()) {
+                Ok(end) => i = end,
                 Err(e) => {
                     sess.tokens.clear(); // o KV da GPU pode estar pela metade: nada dele é reaproveitado
                     let _ = tx.blocking_send(sse_error(kind, "err_gpu_fail", &[&e], &format!("GPU failure: {e}"), Some("stop"), Some((0, 0))));
                     return;
                 }
             }
-            sess.tokens.extend_from_slice(&prompt[i..end]);
-            i = end;
             continue;
         }
         let mut end = (i + prefill_batch()).min(prompt.len());
@@ -1665,7 +1773,16 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             }
             _ => Vec::new(),
         };
+        // A68: the multi-token-prediction block reads the hidden rows of the end of the prompt
+        let tap = q35_head && end > head_from;
+        if tap {
+            sess.all_hidden = Some(Vec::with_capacity((end - i) * model.cfg.n_embd));
+        }
         model.forward_batch_embd(sess, &prompt[i..end], &ev, i, end == prompt.len());
+        if let Some(rows) = if tap { sess.all_hidden.take() } else { None } {
+            let skip = head_from.saturating_sub(i);
+            model.q35_head_note(sess, i + skip, &rows[skip * model.cfg.n_embd..]);
+        }
         sess.tokens.extend_from_slice(&prompt[i..end]);
         i = end;
         if let Some(r) = sess.rec.as_mut() {
@@ -1683,6 +1800,12 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         let mv: f64 = model::MV_NS.iter().map(|p| p.load(Ordering::Relaxed) as f64 / 1e9).sum();
         let ph: Vec<f64> = model::PH_NS.iter().map(|p| p.swap(0, Ordering::Relaxed) as f64 / 1e9).collect();
         eprintln!("[native] diag prefill {prefill:.2}s: multiplications {mv:.2}s (inside: quantize activation {:.2}s, transpose {:.2}s) | attention {:.2}s | silu {:.2}s | rest {:.2}s", ph[4], ph[5], ph[1], ph[2], prefill as f64 - mv - ph[1] - ph[2]);
+    }
+    if std::env::var_os("BURITI_DIAG").is_some() {
+        let z = model::nc::zero_counts();
+        if z[0] > 0 {
+            eprintln!("[native] diag expert activations: {:.1}% zero ({:.1}% in all-zero groups of 8, {:.1}% in groups of 32)", 100.0 * z[1] as f64 / z[0] as f64, 100.0 * z[2] as f64 / z[0] as f64, 100.0 * z[3] as f64 / z[0] as f64);
+        }
     }
     let n_prefill = prompt.len() - common;
 
@@ -1718,10 +1841,13 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     // prompt-lookup speculative decoding (spec.rs): CPU, text only, plain transformer path. The output is identical to the plain loop.
     // Gemma 4 only speculates with its MTP assistant (a20): the cache ring and the hidden rows are served for that source alone
     let mtp_on = model.is_g4() && draft::current().is_some_and(|d| d.is_mtp());
-    // DeepSeek-V2 family: the model's own multi-token-prediction head is a third draft source (A56 DS-5; `spec_supported()` is true for it)
+    // DeepSeek-V2 family: the model's own multi-token-prediction head is a third draft source (A56 DS-5; `spec_supported()` is true for it), as the block of a Qwen3.5 file is (A68)
     let dsm_on = model.ds_mtp_on();
     let spec_on = spec::enabled() && gpu.is_none() && media.is_none() && (model.spec_supported() || mtp_on);
-    let mut gov = spec::Governor::default();
+    let mut gov = spec::Governor::default().budgeted(spec::clock_on());
+    // the multi-token-prediction block of the file, when it has one
+    let mut hgov = spec::Governor::for_head().budgeted(spec::clock_on());
+    let batch_cap = model.spec_batch_cap(sess);
     // the draft model of this request (draft.rs), when the engine has one: its proposal is preferred, the lookup is the fallback
     let drafter = if spec_on { draft::current() } else { None };
     // the draft model is also judged by the clock (P25): it stops when it costs more than it saves; the output is the same
@@ -1729,6 +1855,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let mut pend: Option<spec::Pending> = None;
     // continuous batching (batch.rs): the plain one-token forward below may be computed together with other requests of this model
     let mut bt = batch::Member::join(model, gpu.is_none() && media.is_none());
+    // A64: a limit on the thinking, or the "answer now" button; a grammar decides every token itself, so it is not used with one
+    let mut limiter = if kind == Kind::Chat && constraint.is_none() { think_limit::Limiter::here(&model.tok, &prompt, max_new) } else { None };
 
     while generated < max_new && sess.tokens.len() < ctx {
         if tx.is_closed() {
@@ -1748,7 +1876,10 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             }
         }
         let ts = Instant::now();
-        let next = sample(&mut sess.logits, &sess.tokens[recent_from..], sampling, &mut rng);
+        let next = match limiter.as_mut().and_then(|l| l.forced(utf8.pending() > 0)) {
+            Some(t) => t,
+            None => sample(&mut sess.logits, &sess.tokens[recent_from..], sampling, &mut rng),
+        };
         model::PH_NS[3].fetch_add(ts.elapsed().as_nanos() as u64, Ordering::Relaxed);
         if model.tok.eos.contains(&next) || stops.ids.contains(&next) {
             // gpt-oss: `<|call|>` is a stop id and closes a tool-call message: let the splitter release the call it holds
@@ -1765,6 +1896,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             break;
         }
         generated += 1;
+        if let Some(l) = limiter.as_mut() {
+            l.saw(next, &model.tok.token_bytes(next));
+        }
         if let Some(c) = constraint.as_mut() {
             c.accept(&model.tok.token_bytes(next));
         }
@@ -1852,15 +1986,20 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                 sess.tokens.push(next);
                 p.a += 1;
                 let n_embd = model.cfg.n_embd;
+                let t = Instant::now();
                 model.logits_from_hidden(sess, &p.rows[p.a * n_embd..(p.a + 1) * n_embd]);
+                p.secs += t.elapsed().as_secs_f64();
                 continue;
             }
             // wrong guess (or the draft ran out): this token is the one the plain loop would have, forward it normally
-            let g = if p.by_model { &mut dgov } else { &mut gov };
+            let g = match p.src {
+                spec::Src::Model => &mut dgov,
+                spec::Src::Lookup => &mut gov,
+                spec::Src::Head => &mut hgov,
+            };
+            let back = end_draft(model, sess, p, q35_head);
             g.outcome(p.draft.len(), p.a);
-            if p.by_model {
-                dgov.draft_pass(p.secs, 1 + p.a);
-            }
+            g.draft_pass(p.secs + back, 1 + p.a);
             pend = None;
         }
         // look for a draft (from the draft model, else in the text so far: the prompt and what was generated), verify it in ONE batched pass
@@ -1869,27 +2008,40 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             // while the clock still times plain passes for the draft model, nothing drafts (a few tokens at the start of a request)
             let gov_wants = !(drafter.is_some() && dgov.calibrating()) && gov.want_draft();
             let try_lookup = gov_wants && !mtp_on;
-            let try_mtp = gov_wants && dsm_on;
-            let room = ctx.saturating_sub(pos + 1).min(max_new.saturating_sub(generated));
-            if room > 0 && (try_model || try_lookup || try_mtp) {
+            let try_mtp = (dsm_on || q35_head) && !(drafter.is_some() && dgov.calibrating()) && hgov.want_draft();
+            let room = ctx.saturating_sub(pos + 1).min(max_new.saturating_sub(generated)).min(batch_cap - 1);
+            #[cfg(test)]
+            let scripted = spec::test_script_on();
+            #[cfg(not(test))]
+            let scripted = false;
+            if room > 0 && (try_model || try_lookup || try_mtp || scripted) {
                 let mut seq: Vec<u32> = Vec::with_capacity(pos + 1);
                 seq.extend_from_slice(&sess.tokens);
                 seq.push(next);
-                let mut by_model = false;
+                let mut src = spec::Src::Model;
                 let mut draft = Vec::new();
                 let t_draft = Instant::now();
                 if let (true, Some(d)) = (try_model, drafter.as_ref()) {
                     draft = d.propose_with(model, sess, &seq, dgov.max_draft().min(room));
-                    by_model = !draft.is_empty();
-                    if !by_model {
+                    if draft.is_empty() {
                         dgov.draft_pass(t_draft.elapsed().as_secs_f64(), 0);
                     }
                 }
                 if draft.is_empty() && try_lookup {
+                    src = spec::Src::Lookup;
                     draft = spec::lookup(&seq, gov.min_ngram(), gov.max_draft().min(room));
                 }
                 if draft.is_empty() && try_mtp {
-                    draft = model.ds_mtp_draft(sess, &seq, gov.max_draft().min(room));
+                    src = spec::Src::Head;
+                    let max = hgov.max_draft().min(room);
+                    draft = if q35_head { model.q35_head_run(sess, &seq, max).map(|r| r.0).unwrap_or_default() } else { model.ds_mtp_draft(sess, &seq, max) };
+                    if draft.is_empty() {
+                        hgov.draft_pass(t_draft.elapsed().as_secs_f64(), 0); // it worked for nothing
+                    }
+                }
+                #[cfg(test)]
+                if let Some(d) = spec::scripted(&seq, room) {
+                    (draft, src) = (d, spec::Src::Lookup);
                 }
                 if !draft.is_empty() {
                     let mut batch = Vec::with_capacity(draft.len() + 1);
@@ -1900,15 +2052,15 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                     model.forward_spec_rows(sess, &batch, pos, &mut rows).expect("speculative pass");
                     sess.tokens.push(next);
                     model.logits_from_hidden(sess, &rows[..model.cfg.n_embd]);
-                    pend = Some(spec::Pending { draft, rows, a: 0, by_model, secs: t_draft.elapsed().as_secs_f64() });
+                    pend = Some(spec::Pending { draft, rows, a: 0, src, secs: t_draft.elapsed().as_secs_f64(), start: pos });
                     continue;
                 }
             }
         }
         #[cfg(feature = "gpu")]
         if let Some(g) = gpu {
-            match g.forward(next, pos) {
-                Ok(l) => sess.logits.copy_from_slice(&l),
+            match gpu_run::decode(model, g, sess, next, pos) {
+                Ok(()) => {}
                 Err(e) => {
                     sess.tokens.clear();
                     let _ = tx.blocking_send(sse_error(kind, "err_gpu_fail", &[&e], &format!("GPU failure: {e}"), None, None));
@@ -1921,14 +2073,28 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         }
         let t_plain = Instant::now();
         bt.decode(model, sess, next, pos); // = model.forward(sess, next, pos, true), possibly shared with other requests
-        if drafter.is_some() {
-            dgov.plain_pass(t_plain.elapsed().as_secs_f64());
+        if spec_on {
+            let t = t_plain.elapsed().as_secs_f64();
+            for g in [&mut gov, &mut hgov, &mut dgov] {
+                g.plain_pass(t);
+            }
+            if q35_head {
+                model.q35_head_note_last(sess, pos);
+            }
         }
         sess.tokens.push(next);
     }
     if let Some(p) = pend.take() {
-        let g = if p.by_model { &mut dgov } else { &mut gov };
+        end_draft(model, sess, &p, q35_head);
+        let g = match p.src {
+            spec::Src::Model => &mut dgov,
+            spec::Src::Lookup => &mut gov,
+            spec::Src::Head => &mut hgov,
+        };
         g.outcome(p.draft.len(), p.a); // the request ended inside a draft: positions past `sess.tokens` are simply not valid
+    }
+    if q35_head {
+        model.q35_head_finish(sess);
     }
     let gen = t1.elapsed().as_secs_f32();
     // Diagnóstico por tipo de quantização (só com BURITI_DIAG=1); sempre zera os contadores.
@@ -1975,8 +2141,10 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         common,
         generated as f32 / gen.max(0.001)
     );
+    let rep = spec::report(&gov, &hgov, &dgov, mtp_on, spec_on, gen, generated);
+    spec::publish(rep);
     #[cfg(test)]
-    spec::record(&gov, gen, generated);
+    spec::record(&gov, &hgov, gen, generated);
     #[cfg(test)]
     spec::record_draft(&dgov);
     if dgov.drafts > 0 {
@@ -1986,6 +2154,25 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     if gov.drafts > 0 {
         eprintln!("[native] speculative: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", gov.drafts, gov.proposed, gov.accepted, 100.0 * gov.accepted as f32 / gov.proposed.max(1) as f32);
     }
+    if hgov.drafts > 0 {
+        eprintln!("[native] multi-token prediction: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", hgov.drafts, hgov.proposed, hgov.accepted, 100.0 * hgov.accepted as f32 / hgov.proposed.max(1) as f32);
+    }
+    if rep.stopped == "clock" && !dgov.too_slow {
+        eprintln!("[native] speculative: held back by the clock, drafting cost more than it saved");
+    }
+}
+
+/// A verified draft is over (a wrong guess, its end, or the end of the request): the state of the session goes back to the committed tokens and the
+/// multi-token-prediction block gets the hidden rows of the committed ones. Returns the seconds it took.
+fn end_draft(model: &Model, sess: &mut Session, p: &spec::Pending, q35_head: bool) -> f64 {
+    let t = Instant::now();
+    let to = sess.tokens.len();
+    model.spec_rewind(sess, to);
+    if q35_head {
+        let rows = model::qwen35::mtp::committed_rows(p.a, p.draft.len() + 1);
+        model.q35_head_note(sess, p.start, &p.rows[..rows * model.cfg.n_embd]);
+    }
+    t.elapsed().as_secs_f64()
 }
 
 // ---------------------------------------------------------------- amostragem
@@ -2158,7 +2345,7 @@ mod sampling_tests {
 
     #[test]
     fn request_options_override_defaults() {
-        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9), logprobs: None, enable_thinking: None, truncate_history_thinking: None, reasoning_effort: None };
+        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9), logprobs: None, enable_thinking: None, truncate_history_thinking: None, reasoning_effort: None, think_limit: None, answer_now: None };
         let s = base().with(&o);
         assert_eq!((s.top_p, s.top_k, s.min_p, s.repeat_penalty, s.seed), (0.5, 7, 0.1, 1.3, Some(9)));
         assert_eq!((s.frequency_penalty, s.presence_penalty), (0.2, 0.1));

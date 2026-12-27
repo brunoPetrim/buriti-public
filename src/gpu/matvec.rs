@@ -63,6 +63,8 @@ pub struct MvKernel {
     pub wg: u32,
     /// Rows computed by one workgroup (the quantized kernels share the x loads between them).
     pub rows_per_group: u32,
+    /// Let wgpu clear the shared memory before every workgroup (the plain kernels); `fast` turns it off.
+    pub zero_init: bool,
 }
 
 impl MvKernel {
@@ -89,7 +91,7 @@ impl MvKernel {
             }
             wgsl = wgsl.replace(ROWS_LINE, &format!("const ROWS: u32 = {rows_per_group}u;"));
         }
-        Ok(MvKernel { dtype, key: format!("mv_{}_wg{wg}_r{rows_per_group}", pack::name(dtype)), wgsl, wg, rows_per_group })
+        Ok(MvKernel { dtype, key: format!("mv_{}_wg{wg}_r{rows_per_group}", pack::name(dtype)), wgsl, wg, rows_per_group, zero_init: true })
     }
 
     /// The short-row kernel of `dtype`, if it has one (see `LANES_MAX_COLS`).
@@ -102,11 +104,11 @@ impl MvKernel {
             return Some(Err("internal error: the lanes shader has no workgroup-size line".into()));
         }
         let wgsl = wgsl.replace(WG_LINE, &format!("const WG: u32 = {wg}u;"));
-        Some(Ok(MvKernel { dtype, key: format!("mvl_{}_wg{wg}_r{rows}", pack::name(dtype)), wgsl, wg, rows_per_group: rows }))
+        Some(Ok(MvKernel { dtype, key: format!("mvl_{}_wg{wg}_r{rows}", pack::name(dtype)), wgsl, wg, rows_per_group: rows, zero_init: true }))
     }
 
     pub fn with_wgsl(&self, tag: &str, wgsl: String) -> MvKernel {
-        MvKernel { dtype: self.dtype, key: format!("{}_{tag}", self.key), wgsl, wg: self.wg, rows_per_group: self.rows_per_group }
+        MvKernel { dtype: self.dtype, key: format!("{}_{tag}", self.key), wgsl, wg: self.wg, rows_per_group: self.rows_per_group, zero_init: self.zero_init }
     }
 
     /// A kernel from WGSL text (experiments: the text keeps the two const lines and gets the same replacement as `config`).
@@ -121,14 +123,14 @@ impl MvKernel {
         if wgsl.matches(ROWS_LINE).count() == 1 {
             wgsl = wgsl.replace(ROWS_LINE, &format!("const ROWS: u32 = {rows_per_group}u;"));
         }
-        Ok(MvKernel { dtype, key: format!("mv_{}_{tag}_wg{wg}_r{rows_per_group}", pack::name(dtype)), wgsl, wg, rows_per_group })
+        Ok(MvKernel { dtype, key: format!("mv_{}_{tag}_wg{wg}_r{rows_per_group}", pack::name(dtype)), wgsl, wg, rows_per_group, zero_init: true })
     }
 
     pub fn pipeline(&self, dev: &GpuDevice) -> Result<Arc<wgpu::ComputePipeline>, String> {
         if self.wg > dev.caps.max_compute_invocations_per_workgroup || self.wg > dev.caps.max_compute_workgroup_size_x {
             return Err(format!("workgroup size {} is above this adapter's limits", self.wg));
         }
-        dev.pipeline(&self.key, &self.wgsl, "main")
+        dev.pipeline_opts(&self.key, &self.wgsl, "main", self.zero_init)
     }
 }
 

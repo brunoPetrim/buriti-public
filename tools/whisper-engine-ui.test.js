@@ -43,3 +43,32 @@ test("the new interface keys are all written in NEW-I18N-KEYS.json form: every d
   // when the key exists, so the test only checks the names are the ones announced in the round's key list
   assert.deepStrictEqual(used.sort(), ["wh_engine_auto", "wh_engine_hint", "wh_engine_label", "wh_engine_native", "wh_engine_server"]);
 });
+
+// ---- skipping the silent parts (a63, ROADMAP 93)
+test("the silent-parts option is a labelled checkbox inside the Whisper card, loaded and saved with the form", () => {
+  const card = between(HTML, '<div id="whisper-detail"', '<p class="hint" id="mem">');
+  assert.ok(card.includes('<label for="whvad"><input id="whvad" type="checkbox" aria-describedby="whvadhint whvadstate"> <span data-i18n="wh_vad"></span></label>'));
+  assert.ok(card.includes('id="whvadhint" data-i18n="wh_vad_hint"') && card.includes('id="whvadstate"'));
+  assert.ok(card.includes('<button class="btn sec sm" type="button" id="whvaddl" data-i18n="wh_vad_dl">'));
+  assert.ok(HTML.includes('$("whvad").checked = !!s.whisper_vad;') && HTML.includes('whisper_vad: $("whvad").checked,'));
+});
+
+test("the state of the silent-parts option: server engine, detector installed or not, download running", () => {
+  const src = between(HTML, "async function loadWhisper()", '$("txeng").addEventListener("change", () => { renderWhisper();');
+  const run = (engine, installed, dl) => {
+    const els = {}, said = [];
+    const $ = (id) => (els[id] = els[id] || { value: "", textContent: "", hidden: false, disabled: false, dataset: {}, replaceChildren() {} });
+    $("txeng").value = "whisper"; $("whengine").value = engine;
+    const WH = { models: [{ id: "tiny", size: 1, installed: true }], server_supported: true, installed: true, vad: { size: 885098, installed } };
+    const body = src.slice(src.indexOf("function renderWhisper()"));
+    const f = new Function("$", "WH", "DL", "SETTINGS", "LANG", "t", "tm", "fmt", "fmtSize", "Option", "announce", "whPrev", body + "\nrenderWhisper();");
+    f($, WH, dl || {}, {}, "en", (k) => k, (m) => m, (s) => s, String, class {}, (m) => said.push(m), dl ? { "whisper:vad": "running" } : {});
+    return { state: els.whvadstate.textContent, off: els.whvad.disabled, noButton: els.whvaddl.hidden, busy: els.whvaddl.disabled, bar: !els.whbar.hidden, said };
+  };
+  assert.deepStrictEqual(run("server", false), { state: "wh_vad_server", off: true, noButton: true, busy: false, bar: false, said: [] });
+  assert.deepStrictEqual(run("auto", false), { state: "wh_vad_none", off: false, noButton: false, busy: false, bar: false, said: [] });
+  assert.deepStrictEqual(run("native", true), { state: "wh_vad_have", off: false, noButton: true, busy: false, bar: false, said: [] });
+  const going = run("auto", false, { "whisper:vad": { id: "whisper:vad", state: "running", done: 1, total: 2 } });
+  assert.ok(going.busy && going.bar);
+  assert.deepStrictEqual(run("auto", true, { "whisper:vad": { id: "whisper:vad", state: "done" } }).said, ["wh_done"], "the end of the download is announced once");
+});

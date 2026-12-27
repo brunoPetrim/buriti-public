@@ -873,10 +873,10 @@ mod tests {
         let cfg_vocab = g.meta["tokenizer.ggml.tokens"].as_arr().unwrap().len();
         let meta = tokenizer_meta(&dir, "qwen2", cfg_vocab).unwrap();
         for k in ["tokenizer.ggml.tokens", "tokenizer.ggml.merges", "tokenizer.ggml.token_type"] {
-            let (a, b) = (get(&meta, k).unwrap().as_arr().unwrap(), g.meta[k].as_arr().unwrap());
+            let (a, b) = (get(&meta, k).unwrap().as_arr().unwrap(), g.meta[k].map_arr(|v| v.clone()).unwrap());
             assert_eq!(a.len(), b.len(), "{k} length");
             let mut diffs = 0;
-            for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            for (i, (x, y)) in a.iter().zip(&b).enumerate() {
                 let same = match (x.as_str(), y.as_str()) {
                     (Some(p), Some(q)) => p == q,
                     _ => x.as_u64() == y.as_u64(),
@@ -1040,7 +1040,7 @@ mod tests {
         let meta = tokenizer_meta(&dir, &arch, vocab).unwrap();
         // the keys, entry by entry (scores are NOT compared: only their order matters, checked through the ids below)
         for k in ["tokenizer.ggml.tokens", "tokenizer.ggml.token_type"] {
-            let (a, b) = (get(&meta, k).unwrap().as_arr().unwrap(), g.meta.get(k).unwrap().as_arr().unwrap());
+            let (a, b) = (get(&meta, k).unwrap().as_arr().unwrap(), g.meta.get(k).unwrap().map_arr(|v| v.clone()).unwrap());
             assert_eq!(a.len(), b.len(), "{k} length");
             let mut diffs = Vec::new();
             for i in 0..a.len() {

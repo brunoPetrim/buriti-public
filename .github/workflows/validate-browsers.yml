@@ -55,16 +55,15 @@ jobs:
     # same condition as ci.yml (D120): only in the public repository
     if: github.event.repository.private == false
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.limit }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "Chrome on Linux x86-64", os: ubuntu-latest, browser: chrome }
-          - { name: "Firefox on Linux x86-64", os: ubuntu-latest, browser: firefox }
-          - { name: "Chrome on macOS ARM64", os: macos-15, browser: chrome }
-          - { name: "Firefox on macOS ARM64", os: macos-15, browser: firefox }
-          - { name: "Safari on macOS ARM64", os: macos-15, browser: safari }
+          - { name: "Chrome on Linux x86-64", os: ubuntu-latest, browsers: "chrome", limit: 90 }
+          - { name: "Firefox on Linux x86-64", os: ubuntu-latest, browsers: "firefox", limit: 90 }
+          # one Mac for the three (one build, a step with its own limit per browser): free Macs are few, and a job that waits too long for one is cancelled by GitHub
+          - { name: "Chrome, Firefox and Safari on macOS ARM64", os: macos-15, browsers: "chrome firefox safari", limit: 240 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cargo registry cache (dependency sources only, not target)
@@ -92,25 +91,46 @@ jobs:
         shell: bash
         run: node tools/ci-report.js run build -- cargo build --locked
       - name: Safari remote automation (only when asked; may fail without a password, which is then reported)
-        if: matrix.browser == 'safari' && inputs.safari_enable_sudo
+        if: contains(matrix.browsers, 'safari') && inputs.safari_enable_sudo
         continue-on-error: true
         timeout-minutes: 5
         shell: bash
         run: |
           mkdir -p ci-out
           if sudo -n /usr/bin/safaridriver --enable; then echo "safaridriver enabled"; else echo "safaridriver --enable failed (a password is needed?)"; fi
-      - name: Browser checks (preinstalled browser only; our own script)
-        if: always()
+      - name: Chrome checks (preinstalled browser only; our own script)
+        if: always() && contains(matrix.browsers, 'chrome')
         continue-on-error: true
         timeout-minutes: 45
         shell: bash
         env:
           BURITI_BIN: target/debug/buriti
-          BROWSER: ${{ matrix.browser }}
           LANGS: ${{ inputs.langs }}
           SUITES: ${{ inputs.suites }}
         run: |
-          node tools/ci-report.js run "browser_$BROWSER" -- node tools/browser-check.js --browser "$BROWSER" --langs "$LANGS" --suites "${SUITES:-ui,kbd,site,a11y,report}" --out ci-out
+          node tools/ci-report.js run browser_chrome -- node tools/browser-check.js --browser chrome --langs "$LANGS" --suites "${SUITES:-ui,kbd,site,a11y,report}" --out ci-out
+      - name: Firefox checks (preinstalled browser only; our own script)
+        if: always() && contains(matrix.browsers, 'firefox')
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        env:
+          BURITI_BIN: target/debug/buriti
+          LANGS: ${{ inputs.langs }}
+          SUITES: ${{ inputs.suites }}
+        run: |
+          node tools/ci-report.js run browser_firefox -- node tools/browser-check.js --browser firefox --langs "$LANGS" --suites "${SUITES:-ui,kbd,site,a11y,report}" --out ci-out
+      - name: Safari checks (preinstalled browser only; our own script)
+        if: always() && contains(matrix.browsers, 'safari')
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        env:
+          BURITI_BIN: target/debug/buriti
+          LANGS: ${{ inputs.langs }}
+          SUITES: ${{ inputs.suites }}
+        run: |
+          node tools/ci-report.js run browser_safari -- node tools/browser-check.js --browser safari --langs "$LANGS" --suites "${SUITES:-ui,kbd,site,a11y,report}" --out ci-out
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash

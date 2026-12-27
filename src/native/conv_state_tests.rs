@@ -103,6 +103,22 @@ fn a_reopened_conversation_equals_one_computed_from_scratch() {
     }
 }
 
+/// A64: the state waits some seconds before it is written; a conversation that is read back before that finds it all the same.
+#[test]
+fn a_state_that_is_still_waiting_is_written_before_it_is_read() {
+    let f = fix("qwen2");
+    let cipher = ChaCha20Poly1305::new_from_slice(&[1; 32]).unwrap();
+    let t = Ticket::new(dirs(&f), false, ID, cipher, 1 << 30).unwrap().thresholds(8, 4).waiting(std::time::Duration::from_secs(600));
+    let a = Arc::new(Active::new(Arc::new(t), "m|1".to_string()));
+    let mut first = f.model.new_session(128);
+    let guard = cs::enter(Some(a.clone()));
+    go(&f.model, &mut first, &prompt(), 6);
+    drop(guard);
+    let p = next_prompt(&first);
+    let mut probe = f.model.new_session(128);
+    assert_eq!(cs::restore(&a, &mut probe, &p, f.model.lora_key(), &f.model.prefix_arch()), first.tokens.len());
+}
+
 /// An edited message: only the part before it is reused, and the answer is still the one computed from nothing.
 #[test]
 fn an_edited_history_reuses_only_the_shared_start() {

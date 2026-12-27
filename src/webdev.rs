@@ -6,11 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// The only names that can come from the folder: the same files that are compiled in.
+/// The only names that can come from the folder (with the files of `page_files::LANG`): the same files that are compiled in.
 pub const NAMES: &[&str] = &[
-    "index.html", "i18n.js", "i18n2.js", "i18n3.js", "i18n4.js", "i18n5.js", "search.js", "photos.js", "report.js", "organize.js", "markdown.js", "licence.js", "memory.js", "speak.js", "quantize.js", "qr.js", "linktest.js", "lan.js", "dev.js",
-    "named-models.js", "helpme.js", "imagegen.js", "audiogen.js", "imgtools.js","videogen.js", "videogen-create.js", "recipes.js", "compare.js", "machines.js", "chatio.js", "sheets.js", "lora.js", "autostart.js", "connect.js", "json-answer.js",
-    "advisor.js", "transcribe-chat.js", "runlog.js", "fit-speed.js",
+    "index.html", "search.js", "photos.js", "report.js", "organize.js", "markdown.js",
+    "licence.js", "scores.js", "memory.js", "speak.js", "quantize.js", "qr.js", "linktest.js", "lan.js", "dev.js", "named-models.js", "helpme.js",
+    "imagegen.js", "audiogen.js", "imgtools.js", "videogen.js", "videogen-create.js", "recipes-steps.js", "recipes.js", "compare.js", "machines.js",
+    "chatio.js", "sheets.js", "interp.js", "lora.js", "autostart.js", "connect.js", "json-answer.js", "advisor.js", "transcribe-chat.js", "runlog.js",
+    "fit-speed.js", "remember.js", "mcp.js", "agent.js", "translate-models.js", "batchjob.js", "distill.js", "grpo.js", "guard.js", "teach.js",
 ];
 
 /// The folder of the variable (read once; it must exist). A line on the console says that the mode is on.
@@ -33,7 +35,7 @@ pub fn dir() -> Option<&'static Path> {
 /// The text of the file `name`: from `dir` when it is given, the name is one of `NAMES` and the file can be read; else the embedded copy.
 pub fn from_dir(dir: Option<&Path>, name: &str, embedded: &'static str) -> String {
     if let Some(d) = dir {
-        if plant(1) || NAMES.contains(&name) {
+        if plant(1) || NAMES.contains(&name) || crate::page_files::LANG.iter().any(|(n, _)| *n == name) {
             if let Ok(s) = std::fs::read_to_string(d.join(name)) {
                 return s;
             }

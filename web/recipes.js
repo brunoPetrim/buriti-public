@@ -8,13 +8,14 @@
   "use strict";
 
   // ============================================================================================ pure logic
-  const KINDS = ["ask", "translate", "sheet", "search", "if", "save"];
-  const SOURCES = ["any", "text", "file", "table"];
+  const ST = RecSteps; // web/recipes-steps.js: what each step takes and gives, the model of a step, the new steps
+  const KINDS = ["ask", "translate", "describe", "transcribe", "image", "speak", "sheet", "search", "find_photos", "rank", "if", "for_each", "join", "ask_person", "save"];
+  const SOURCES = ["any", "text", "file", "table", "image", "audio", "folder"];
   const TESTS = ["contains", "not_contains", "longer_than", "shorter_than"];
   const MAX_TEST = 200, MAX_QUESTION = 1000, MIN_EVERY = 15, MAX_EVERY = 10080, MAX_IMPORT_BYTES = 64 * 1024;
   const LANGUAGES = ["English", "Portuguese", "Spanish", "French", "German", "Italian", "Dutch", "Russian", "Chinese", "Japanese", "Korean", "Arabic", "Hindi", "Turkish", "Polish", "Ukrainian", "Vietnamese", "Indonesian", "Swahili", "Greek"];
-  const DEFAULT_LIMITS = { max_steps: 12, max_prompt: 4000, max_title: 80, max_desc: 400, max_filename: 100, extensions: ["txt", "md", "csv", "json", "html"], max_recipes: 200 };
-  const RESERVED_IDS = ["run", "new", "schedules", "import"];
+  const DEFAULT_LIMITS = { max_steps: 12, max_prompt: 4000, max_title: 80, max_desc: 400, max_filename: 100, extensions: ["txt", "md", "csv", "json", "html", "png", "webp", "wav"], max_recipes: 200 };
+  const RESERVED_IDS = ["run", "new", "schedules", "import", "check", "models"];
   const DEVICE_NAMES = ["con", "prn", "aux", "nul"];
 
   // an id for a new recipe from its title: a-z, 0-9 and "-", unique among `taken`
@@ -52,6 +53,8 @@
     if (kind === "if") return { kind: "if", test: "contains", text: "", chars: 100 };
     if (kind === "sheet") return { kind: "sheet", question: "" };
     if (kind === "search") return { kind: "search", query: "{input}" };
+    const more = ST.newStep(kind);
+    if (more) return more;
     throw new Error("unknown step kind " + kind);
   }
   function blankRecipe(id, title) {
@@ -70,7 +73,8 @@
   function canAdd(steps, max) { return steps.length < (max || DEFAULT_LIMITS.max_steps); }
   function addStep(steps, kind, max) {
     if (!KINDS.includes(kind) || !canAdd(steps, max)) return steps;
-    return steps.concat([newStep(kind)]);
+    const before = ST.flow(steps).kinds;
+    return steps.concat([ST.fitted(newStep(kind), before[before.length - 1], (steps[0] || {}).source)]);
   }
   // step 0 is the input: it cannot be removed and nothing moves above it
   function removeStep(steps, i) {
@@ -96,6 +100,7 @@
     if (source === "table" && !steps.some((s) => s.kind === "sheet")) out.push({ key: "rec_p_table", vars: {} });
     steps.forEach((s, i) => {
       const n = i + 1;
+      out.push(...ST.stepProblems(s, n, L));
       if (s.kind === "if") {
         if (i + 1 >= steps.length || steps[i + 1].kind === "if") out.push({ key: "rec_p_if_next", vars: { n } });
         if (s.test === "contains" || s.test === "not_contains") {
@@ -127,16 +132,18 @@
         if (!validFilename(s.name, L.extensions, L.max_filename)) out.push({ key: "rec_p_file", vars: { n } });
       }
     });
+    // the steps have to fit together; a file name that is wrong anyway is not reported twice
+    if (steps.length) out.push(...ST.flow(steps).problems.filter((p) => p.key !== "rec_p_ext" || !out.some((x) => x.key === "rec_p_file" && x.vars.n === p.vars.n)));
     return out;
   }
 
   // why the Start button is off ("" = it can start); `st` = { input: {mode, text, file}, outDir, engineReady, running }
   function whyNotRun(recipe, st) {
     if (st.running) return "rec_why_busy";
-    if (st.engineReady === false) return "rec_why_engine";
+    if (st.engineReady === false && ST.needsLoaded(recipe)) return "rec_why_engine";
     const src = (recipe.steps[0] && recipe.steps[0].source) || "any";
     const hasFile = !!(st.input && st.input.file), hasText = !!(st.input && String(st.input.text || "").trim());
-    const ok = src === "text" ? hasText : src === "file" || src === "table" ? hasFile : (hasFile || hasText);
+    const ok = src === "text" ? hasText : ["file", "table", "image", "audio", "folder"].includes(src) ? hasFile : (hasFile || hasText);
     if (!ok) return "rec_why_input";
     if (recipe.steps.some((s) => s.kind === "search") && !st.indexId) return "rec_why_index";
     if (recipe.steps.some((s) => s.kind === "save") && !st.outDir) return "rec_why_folder";
@@ -150,6 +157,8 @@
     const fresh = !prev || prev.run !== next.run;
     if (next.status === "running") {
       if (fresh) return { key: "rec_a_start", vars: {} };
+      const news = ST.loopNews(prev, next); // the steps that are repeated for each file are not announced one by one
+      if (news !== undefined) return news;
       if (prev.current !== next.current || prev.status !== "running") return { key: "rec_a_step", vars: { n: next.current + 1, total, kind: next.steps[next.current] ? next.steps[next.current].kind : "" } };
       return null;
     }
@@ -157,13 +166,14 @@
     if (next.status === "done") return { key: "rec_a_done", vars: {} };
     if (next.status === "failed") return { key: "rec_a_failed", vars: { n: next.current + 1 } };
     if (next.status === "cancelled") return { key: "rec_a_cancelled", vars: {} };
+    if (next.status === "waiting") return { key: "rec_a_waiting", vars: {} };
     return null;
   }
 
   // everything that is painted in the progress list: when it does not change the list is not rebuilt
   function viewSig(v) {
     if (!v) return "";
-    return [v.run, v.status, v.current, v.error || "", v.saved || ""].join("|") + "#" + (v.steps || []).map((s) => [s.status, s.piece, s.pieces, s.result_chars, s.detail || "", s.error || ""].join(",")).join(";");
+    return [v.run, v.status, v.current, v.error || "", v.saved || ""].join("|") + "#" + (v.steps || []).map((s) => [s.status, s.piece, s.pieces, s.result_chars, s.detail || "", s.error || ""].join(",")).join(";") + "#" + ST.sig(v);
   }
 
   // the key of the ready-made recipe's own text (the file only has English), falling back to the English from the server
@@ -178,6 +188,8 @@
   // the plain-language preview of an imported recipe: per step a sentence (key + values) and, when there is one, the exact text it carries
   function previewOf(recipe) {
     return recipe.steps.map((s) => {
+      const more = ST.preview(s);
+      if (more) return more;
       if (s.kind === "input") return { kind: s.kind, key: `rec_pv_input_${s.source}`, vars: {}, text: s.label || "" };
       if (s.kind === "ask") return { kind: s.kind, key: s.map ? "rec_pv_ask_map" : "rec_pv_ask", vars: {}, text: s.prompt };
       if (s.kind === "translate") return { kind: s.kind, key: "rec_pv_translate", vars: { language: s.language }, text: "" };
@@ -210,8 +222,8 @@
     recipes: null,       // [{id, title, description, steps, builtin}]
     loadErr: "",
     draft: null, isNew: false, problems: [], saveErr: "",
-    runRecipe: null, in: { mode: "text", text: "", file: "" }, outDir: "", run: null, runErr: "", sig: "", open: {}, engineReady: true, polling: 0,
-    modelName: "", snap: "", notice: "",
+    inFor: "any", runRecipe: null, in: { mode: "text", text: "", file: "" }, outDir: "", run: null, runErr: "", sig: "", open: {}, engineReady: true, polling: 0,
+    modelName: "", snap: "", notice: "", offer: null, plan: null, planErr: "", planSeq: 0, answer: "", importCheck: null,
     indexes: [], indexId: "", sched: null, schedErr: "", imported: null, importErr: "", form: { mode: "every", minutes: "60", at: "08:00" },
   };
   let root = null, built = false, progressBox = null, actionsBox = null, whyEl = null, startBtn = null;
@@ -254,6 +266,7 @@
       :root[data-theme="dark"] #rec-screen .rec-card.rec-st-done { background:#1d3526; border-color:#2f6a46; }
       :root[data-theme="dark"] #rec-screen .rec-card.rec-st-failed { background:#3b201e; border-color:#7a3a35; }
       #rec-leave .mi { padding:16px 20px; overflow-wrap:anywhere; }
+      ${ST.CSS}
       @media (max-width:600px) { #rec-screen .row .btn { flex:1 1 auto; } #rec-screen .rec-card { padding:10px 12px; } #rec-screen .rec-actions .btn { flex:1 1 auto; } }
     `));
   }
@@ -291,6 +304,13 @@
       } catch (e) { /* the name is only a courtesy */ }
     }
   }
+
+  // the installed models that the editor offers (asked again each time the editor opens)
+  async function loadOffer() {
+    try { S.offer = await (await api("/recipes/models")).json(); }
+    catch (e) { if (!isSession(e)) S.offer = null; }
+  }
+  const kit = () => ({ T, field, errText, LIM });
 
   // ---------------------------------------------------------------------------------------- views
   function render() {
@@ -339,8 +359,8 @@
       sect("rec-mine-h", "rec_list_h", mine, T("rec_none")), sect("rec-ready-h", "rec_ready_h", ready, ""));
   }
 
-  function recipeCard(r, ok) {
-    const name = recName(r);
+  function recipeCard(r, ready) {
+    const name = recName(r), ok = ready || !ST.needsLoaded(r); // a recipe that never asks the loaded model runs without one
     const guard = (b, go) => { b.setAttribute("aria-disabled", ok ? "false" : "true"); b.onclick = () => { if (!ok) { announce(T("rec_model_none")); return; } go(); }; return b; };
     const run = guard(h("button", { type: "button", class: "btn sm", "aria-label": T("rec_run_aria", { name }) }, T("rec_run")), () => openRun(r));
     const copy = guard(h("button", { type: "button", class: "btn sec sm", "aria-label": T("rec_copy_aria", { name }) }, T("rec_copy")), () => openEditor(copyOf(Object.assign({}, r, { title: name }), ids(), T("rec_copy_suffix")), true));
@@ -386,7 +406,7 @@
       if (f.size > MAX_IMPORT_BYTES) throw new Error(T("rec_import_big"));
       const text = await f.text();
       const j = await (await post("/recipes/import", { text })).json();
-      S.imported = j.recipe; S.view = "import"; render(); announce(T("rec_import_h"));
+      S.imported = j.recipe; S.importCheck = j.check || null; S.view = "import"; render(); announce(T("rec_import_h"));
       const head = document.getElementById("rec-imp-h"); if (head) head.focus();
     } catch (e) {
       if (isSession(e)) return;
@@ -399,7 +419,13 @@
     const r = S.imported;
     const items = previewOf(r).map((p, i) => h("li", { class: "rec-card" },
       h("h4", {}, T("rec_step_n", { n: i + 1, total: r.steps.length }) + ": " + T("rec_s_" + p.kind)),
-      h("p", {}, T(p.key, p.vars)), p.text ? h("pre", { class: "rec-out" }, p.text) : null));
+      h("p", {}, T(p.key, p.vars)), p.text ? h("pre", { class: "rec-out" }, p.text) : null,
+      ST.namedModel(r.steps[i]) ? h("p", { class: "hint" }, T("rec_pv_model", { name: ST.namedModel(r.steps[i]) })) : null));
+    const far = ST.reach(r);
+    const use = [T(far.reads)];
+    if (far.many) use.push(T("rec_use_many"));
+    if (far.photos) use.push(T("rec_use_photos"));
+    use.push(far.writes.length ? T("rec_use_writes", { names: far.writes.join(" - ") }) : T("rec_use_no_file"));
     const accept = h("button", { type: "button", class: "btn", id: "rec-imp-accept" }, T("rec_import_accept"));
     accept.onclick = async () => {
       try {
@@ -414,6 +440,7 @@
     return h("div", {},
       h("div", { class: "card" }, h("h4", { id: "rec-imp-h", tabindex: "-1" }, T("rec_import_h")), h("p", { class: "hint" }, T("rec_import_note")),
         h("p", {}, h("strong", {}, r.title)), r.description ? h("p", { class: "hint" }, r.description) : null),
+      h("div", { class: "card", role: "group", "aria-labelledby": "rec-use-h" }, h("h4", { id: "rec-use-h" }, T("rec_use_h")), h("ul", { class: "rec-kinds" }, ...use.map((x) => h("li", {}, x))), ...(S.importCheck ? ST.planBox(S.importCheck, kit()) : [])),
       h("ol", { class: "rec-steps" }, ...items), h("div", { class: "rec-actions" }, accept, cancel));
   }
 
@@ -488,6 +515,15 @@
     S.snap = JSON.stringify(S.draft); // what "no changes yet" looks like: leaving with a different draft asks first
     S.view = "edit"; render();
     const f = document.getElementById("rec-f-title"); if (f) f.focus();
+    // the models arrive a moment later: painted again only while nothing was typed, so the focus and the text are never lost
+    loadOffer().then(() => { if (S.view === "edit" && S.offer) repaintEdit(); });
+  }
+  // paints the editor again from the draft and gives the focus back to the same field
+  function repaintEdit(focusId) {
+    const a = document.activeElement, id = focusId || (a && root.contains(a) ? a.id : ""), at = a && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
+    render();
+    const el = id && document.getElementById(id);
+    if (el) { el.focus(); if (at && !focusId && el.setSelectionRange && el.type !== "number") el.setSelectionRange(at[0], at[1]); }
   }
 
   function field(id, labelText, control, hint) {
@@ -500,7 +536,7 @@
     const idp = "rec-s" + i;
     if (kind === "input") {
       const sel = h("select", { id: idp + "-src", "aria-describedby": idp + "-src-hint" }, ...SOURCES.map((v) => h("option", { value: v }, T("rec_src_" + v))));
-      sel.value = s.source; sel.onchange = () => { s.source = sel.value; };
+      sel.value = s.source; sel.onchange = () => { s.source = sel.value; repaintEdit(idp + "-src"); };
       const lab = h("input", { type: "text", id: idp + "-label", maxlength: "120", autocomplete: "off", value: s.label || "" });
       lab.oninput = () => { s.label = lab.value; };
       ctl.push(field(idp + "-src", T("rec_f_source"), sel, T("rec_src_hint")), field(idp + "-label", T("rec_f_label"), lab, T("rec_label_hint")));
@@ -511,12 +547,12 @@
       insert.onclick = () => { const a = ta.selectionStart == null ? ta.value.length : ta.selectionStart, b = ta.selectionEnd == null ? a : ta.selectionEnd; ta.setRangeText("{previous}", a, b, "end"); s.prompt = ta.value; ta.focus(); };
       const map = h("input", { type: "checkbox", id: idp + "-map", "aria-describedby": idp + "-map-hint" });
       map.checked = !!s.map; map.onchange = () => { s.map = map.checked; };
-      ctl.push(field(idp + "-prompt", T("rec_f_prompt"), ta, T("rec_prompt_hint")), h("div", { class: "row" }, insert),
+      ctl.push(field(idp + "-prompt", T("rec_f_prompt"), ta, T("rec_prompt_hint")), h("div", { class: "row" }, insert), ...ST.modelField(s, idp, S.offer, kit()),
         h("div", { class: "rec-field" }, h("label", { class: "check", for: idp + "-map" }, map, " ", T("rec_f_map")), h("div", { class: "hint", id: idp + "-map-hint" }, T("rec_map_hint"))));
     } else if (kind === "translate") {
       const sel = h("select", { id: idp + "-lang" }, ...LANGUAGES.concat(LANGUAGES.includes(s.language) ? [] : [s.language]).map((v) => h("option", { value: v }, v)));
       sel.value = s.language; sel.onchange = () => { s.language = sel.value; };
-      ctl.push(field(idp + "-lang", T("rec_f_language"), sel, T("rec_translate_hint")));
+      ctl.push(field(idp + "-lang", T("rec_f_language"), sel, T("rec_translate_hint")), ...ST.modelField(s, idp, S.offer, kit()));
     } else if (kind === "if") {
       const sel = h("select", { id: idp + "-test" }, ...TESTS.map((v) => h("option", { value: v }, T("rec_test_" + v))));
       sel.value = s.test;
@@ -534,11 +570,16 @@
       const ta = h("textarea", { id: idp + "-q", rows: "3", maxlength: String(kind === "sheet" ? MAX_QUESTION : LIM.max_prompt), "aria-describedby": idp + "-q-hint" });
       ta.value = s[key] || ""; ta.oninput = () => { s[key] = ta.value; };
       ctl.push(field(idp + "-q", T("rec_f_question"), ta, T(kind === "sheet" ? "rec_sheet_hint" : "rec_search_hint")));
+      if (kind === "sheet") ctl.push(...ST.modelField(s, idp, S.offer, kit()));
     } else if (kind === "save") {
       const inp = h("input", { type: "text", id: idp + "-name", maxlength: String(LIM.max_filename), autocomplete: "off", spellcheck: "false", "aria-describedby": idp + "-name-hint", value: s.name || "" });
       inp.oninput = () => { s.name = inp.value; };
       ctl.push(field(idp + "-name", T("rec_f_filename"), inp, T("rec_filename_hint")));
-    }
+    } else ctl.push(...(ST.fields(s, idp, S.offer, kit(), repaintEdit) || []));
+    // what goes from this step to the next one, in words, and why it does not fit the step before
+    const f = ST.flow(S.draft.steps), bad = f.problems.find((p) => p.vars.n === n);
+    ctl.push(h("p", { class: "rec-flow" }, T("rec_gives", { kind: T("rec_k_" + f.kinds[i]) })));
+    if (bad) ctl.push(h("p", { class: "rec-err" }, T(bad.key, inWords(bad.vars))));
     const acts = [];
     if (i > 0) {
       const up = h("button", { type: "button", class: "btn sec sm", id: idp + "-up", "aria-label": T("rec_move_up_aria", { n, name }) }, T("rec_move_up"));
@@ -556,6 +597,9 @@
       h("p", { class: "hint" }, T("rec_d_" + kind)), ...ctl, acts.length ? h("div", { class: "row" }, ...acts) : null);
   }
 
+  // the kind of a result in a problem is shown in words
+  const inWords = (vars) => (vars && vars.kind ? Object.assign({}, vars, { kind: T("rec_k_" + vars.kind) }) : vars);
+
   function changeSteps(steps, focusId, say) {
     if (steps === S.draft.steps) return;
     S.draft.steps = steps; S.problems = [];
@@ -571,7 +615,8 @@
     const desc = h("textarea", { id: "rec-f-desc", rows: "2", maxlength: String(LIM.max_desc) });
     desc.value = d.description || ""; desc.oninput = () => { d.description = desc.value; };
     const cards = d.steps.map((s, i) => stepCard(s, i, d.steps.length));
-    const adds = KINDS.map((k) => {
+    const last = ST.flow(d.steps).kinds.slice(-1)[0];
+    const adds = ST.compatible(d.steps, KINDS, newStep).map((k) => {
       const b = h("button", { type: "button", class: "btn sec", id: "rec-add-" + k }, T("rec_add_" + k));
       b.setAttribute("aria-disabled", canAdd(d.steps, LIM.max_steps) ? "false" : "true");
       b.onclick = () => { if (!canAdd(d.steps, LIM.max_steps)) return; changeSteps(addStep(d.steps, k, LIM.max_steps), "rec-s" + d.steps.length + "-" + (k === "ask" ? "prompt" : k === "translate" ? "lang" : k === "if" ? "test" : k === "save" ? "name" : "q"), T("rec_a_added", { name: T("rec_s_" + k) })); };
@@ -591,7 +636,7 @@
     return h("div", {},
       h("div", { class: "card" }, h("h4", {}, T(S.isNew ? "rec_ed_new" : "rec_ed_edit")), field("rec-f-title", T("rec_f_title"), title), field("rec-f-desc", T("rec_f_desc"), desc)),
       h("h4", { id: "rec-steps-h", class: "rec-h" }, T("rec_steps_h")), h("ol", { class: "rec-steps", "aria-labelledby": "rec-steps-h" }, ...cards),
-      h("div", { class: "card", id: "rec-add-card" }, h("h4", { id: "rec-add-h", tabindex: "-1" }, T("rec_add_h")), h("div", { class: "rec-addbar" }, ...adds)),
+      h("div", { class: "card", id: "rec-add-card" }, h("h4", { id: "rec-add-h", tabindex: "-1" }, T("rec_add_h")), h("p", { class: "hint" }, T("rec_add_fit", { kind: T("rec_k_" + last) })), h("div", { class: "rec-addbar" }, ...adds)),
       probs, h("div", { class: "rec-actions" }, save, back));
   }
 
@@ -613,7 +658,7 @@
   }
 
   function paintProblems(box) {
-    const items = S.problems.map((p) => T(p.key, p.vars));
+    const items = S.problems.map((p) => T(p.key, inWords(p.vars)));
     if (S.saveErr) items.push(S.saveErr);
     box.replaceChildren(...(items.length ? [h("ul", { class: "rec-err" }, ...items.map((x) => h("li", {}, x)))] : []));
   }
@@ -623,7 +668,7 @@
     if (S.isNew && !d.id) d.id = slugify(d.title, ids());
     S.problems = validate(d, LIM); S.saveErr = "";
     const box = document.getElementById("rec-problems");
-    if (S.problems.length) { if (box) paintProblems(box); announce(S.problems.map((p) => T(p.key, p.vars)).join(" ")); return; }
+    if (S.problems.length) { if (box) paintProblems(box); announce(S.problems.map((p) => T(p.key, inWords(p.vars))).join(" ")); return; }
     d.title = d.title.trim();
     try {
       await api("/recipes/" + encodeURIComponent(d.id), { method: "PUT", body: JSON.stringify(d) });
@@ -639,7 +684,9 @@
 
   // ---------------------------------------------------------------------------------------- running
   async function openRun(r) {
-    S.runRecipe = r; S.view = "run"; S.runErr = ""; S.notice = ""; S.schedErr = "";
+    S.runRecipe = r; S.view = "run"; S.runErr = ""; S.notice = ""; S.schedErr = ""; S.plan = null; S.planErr = ""; S.answer = "";
+    // a file chosen for another recipe may be of another kind
+    if (S.inFor !== ((r.steps[0] && r.steps[0].source) || "any")) { S.in.file = ""; S.in.mode = "text"; S.inFor = (r.steps[0] && r.steps[0].source) || "any"; }
     if (r.steps.some((s) => s.kind === "search")) {
       try { S.indexes = (await (await api("/search")).json()).indexes || []; }
       catch (e) { if (isSession(e)) return; S.indexes = []; S.runErr = errText(e); }
@@ -651,7 +698,26 @@
     await refreshEngine();
     render(); paintProgress(); paintActions();
     if (S.run && S.run.status === "running") poll();
+    checkRun();
     const f = document.getElementById("rec-in-text") || document.getElementById("rec-start"); if (f) f.focus();
+  }
+
+  // What the run would use, asked again when the file changes. The answer of an older question is dropped.
+  let planBoxEl = null;
+  async function checkRun() {
+    const seq = ++S.planSeq, r = S.runRecipe;
+    if (!r) return;
+    try {
+      const j = await (await post("/recipes/check", runBody({ recipe_id: r.id }))).json();
+      if (seq !== S.planSeq || S.runRecipe !== r) return;
+      S.plan = j; S.planErr = "";
+      if ((j.problems || []).length) announce(typeof tm === "function" ? tm(j.problems[0]) : j.problems[0]);
+    } catch (e) { if (isSession(e) || seq !== S.planSeq) return; S.plan = null; S.planErr = errText(e); }
+    paintPlan();
+  }
+  function paintPlan() {
+    if (!planBoxEl) return;
+    planBoxEl.replaceChildren(...(S.planErr ? [h("p", { class: "rec-err" }, S.planErr)] : S.plan ? ST.planBox(S.plan, kit()) : [h("p", { class: "hint" }, T("rec_plan_wait"))]));
   }
 
   function running() { return !!S.run && S.run.status === "running"; }
@@ -669,15 +735,18 @@
     text.value = S.in.text; text.oninput = () => { S.in.text = text.value; S.in.mode = "text"; paintActions(); };
     const choose = h("button", { type: "button", class: "btn sec", id: "rec-in-choose" }, T("rec_in_choose"));
     const chosen = h("p", { class: "hint", id: "rec-in-chosen" }, S.in.file ? T("rec_in_chosen", { name: baseName(S.in.file) }) : "");
-    const picked = (p) => { S.in.file = p; S.in.mode = "file"; clear.hidden = false; chosen.textContent = T("rec_in_chosen", { name: baseName(p) }); announce(chosen.textContent); paintActions(); };
+    const picked = (p) => { S.in.file = p; S.in.mode = "file"; clear.hidden = false; chosen.textContent = T("rec_in_chosen", { name: baseName(p) }); announce(chosen.textContent); paintActions(); checkRun(); };
     if (src === "table") picked.kind = "table"; // the file browser then lists spreadsheets
-    choose.onclick = () => browseDocs(picked);
+    if (src === "image") picked.kind = "images";
+    if (src === "audio") picked.kind = "audio";
+    if (["image", "audio", "folder"].includes(src)) choose.textContent = T("rec_in_choose_" + src);
+    choose.onclick = () => (src === "folder" ? pickDir(picked) : browseDocs(picked));
     const clear = h("button", { type: "button", class: "btn sec sm", id: "rec-in-clear" }, T("rec_in_clear"));
     clear.hidden = !S.in.file;
     clear.onclick = () => { S.in.file = ""; S.in.mode = "text"; chosen.textContent = ""; clear.hidden = true; paintActions(); text.focus(); };
     setup.append(h("h4", { id: "rec-in-h" }, label || T("rec_input_h")));
-    if (src !== "file" && src !== "table") setup.append(field("rec-in-text", T("rec_in_type"), text));
-    if (src !== "text") setup.append(h("div", { class: "row" }, choose, clear), chosen, h("p", { class: "hint" }, T(src === "table" ? "rec_in_table_hint" : "rec_in_hint")));
+    if (src === "any" || src === "text") setup.append(field("rec-in-text", T("rec_in_type"), text));
+    if (src !== "text") setup.append(h("div", { class: "row" }, choose, clear), chosen, h("p", { class: "hint" }, T(src === "table" ? "rec_in_table_hint" : ["image", "audio", "folder"].includes(src) ? "rec_in_" + src + "_hint" : "rec_in_hint")));
     if (r.steps.some((s) => s.kind === "search")) {
       const sel = h("select", { id: "rec-in-index" }, ...S.indexes.map((x) => h("option", { value: x.id }, x.path)));
       sel.value = S.indexId; sel.onchange = () => { S.indexId = sel.value; paintActions(); };
@@ -689,6 +758,9 @@
       folder.onclick = () => pickDir((p) => { S.outDir = p; out.textContent = T("rec_out_chosen", { path: p }); announce(out.textContent); paintActions(); });
       setup.append(h("h4", { id: "rec-out-h" }, T("rec_out_h")), h("div", { class: "row" }, folder), out, h("p", { class: "hint" }, T("rec_out_hint")));
     }
+    planBoxEl = h("div", { id: "rec-plan" });
+    setup.append(h("h4", { id: "rec-plan-h" }, T("rec_plan_h")), planBoxEl);
+    paintPlan();
     setup.hidden = !liveSetup();
     parts.push(setup);
     // the steps with their progress (rebuilt only when the signature of the run changes)
@@ -716,7 +788,7 @@
     actionsBox.dataset.key = key;
     const hadFocus = actionsBox.contains(document.activeElement);
     const btns = [];
-    if (run && run.status === "running") {
+    if (run && (run.status === "running" || run.status === "waiting")) {
       const c = h("button", { type: "button", class: "btn", id: "rec-cancel" }, T("rec_cancel_run"));
       c.onclick = () => cancelRun();
       btns.push(c);
@@ -747,6 +819,8 @@
       const body = [h("p", {}, ...bits)];
       if (st.error) body.push(h("p", { class: "rec-err" }, typeof tm === "function" ? tm(st.error) : st.error));
       if (st.detail) body.push(h("p", { class: "hint" }, T("rec_saved_to", { path: st.detail })));
+      if (st.model && !["input", "save"].includes(kind)) body.push(h("p", { class: "hint" }, T("rec_step_model", { name: baseName(st.model) })));
+      if (st.media && kind !== "save" && st.status === "done") body.push(ST.mediaBox(run, i, kit()));
       // the file manager opens with the saved file selected (the server does it on this computer; nothing is downloaded and the page names no path)
       if (kind === "save" && st.status === "done" && st.detail) {
         const show = h("button", { type: "button", class: "btn sec sm", id: "rec-show-" + i, "aria-label": T("rec_show_folder_aria", { path: st.detail }) }, T("rec_show_folder"));
@@ -754,7 +828,7 @@
         body.push(h("div", { class: "row" }, show));
       }
       if (kind !== "input" && kind !== "save" && st.status === "done" && st.pieces > 1) body.push(h("p", { class: "hint" }, T("rec_joined_note", { n: st.pieces })));
-      if (st.result && kind !== "save" && kind !== "if") {
+      if (st.result && !st.media && kind !== "save" && kind !== "if") {
         const det = h("details", {}, h("summary", {}, T("rec_result_show", { n: st.result_chars })), h("pre", { class: "rec-out" }, st.result), st.result_cut ? h("p", { class: "hint" }, T("rec_result_cut", { n: st.result.length })) : null);
         if (S.open[i]) det.open = true;
         det.addEventListener("toggle", () => { if (det.open) S.open[i] = true; else delete S.open[i]; });
@@ -765,8 +839,9 @@
     const end = [];
     if (run.status === "done") end.push(h("p", { class: "rec-state" }, T("rec_run_done")));
     if (run.status === "failed") end.push(h("p", { class: "rec-err" }, T("rec_run_failed", { n: run.current + 1, why: typeof tm === "function" ? tm(run.error || "") : run.error || "" })));
+    if (run.status === "waiting") end.push(ST.answerForm(run, S, kit(), sendAnswer));
     if (run.status === "cancelled") end.push(h("p", { class: "rec-state" }, T("rec_run_cancelled", { n: run.current + 1 })));
-    progressBox.replaceChildren(h("ol", { class: "rec-steps", "aria-labelledby": "rec-prog-h" }, ...items), ...end);
+    progressBox.replaceChildren(...ST.runLines(run, kit()), h("ol", { class: "rec-steps", "aria-labelledby": "rec-prog-h" }, ...items), ...end);
   }
 
   function setRun(run) {
@@ -776,6 +851,7 @@
     if (say) announce(T(say.key, Object.assign({}, say.vars, { name: say.vars && say.vars.kind ? T("rec_s_" + say.vars.kind) : "" })));
     const setup = document.getElementById("rec-setup"); if (setup) setup.hidden = !liveSetup();
     paintProgress(); paintActions();
+    if (run && run.status === "waiting" && (!prev || prev.status !== "waiting")) { const f = document.getElementById("rec-answer"); if (f) f.focus(); }
     if (running()) poll();
   }
 
@@ -814,6 +890,14 @@
     } catch (e) { if (!isSession(e)) { S.runErr = errText(e); render(); paintProgress(); paintActions(); announce(S.runErr); } }
   }
 
+  async function sendAnswer(text) {
+    S.runErr = "";
+    try {
+      const j = await (await post("/recipes/run/answer", { text })).json();
+      S.answer = ""; S.sig = ""; setRun(j.run);
+    } catch (e) { if (!isSession(e)) { S.runErr = errText(e); render(); paintProgress(); paintActions(); announce(S.runErr); } }
+  }
+
   async function revealSaved() {
     try { await post("/recipes/run/reveal", {}); announce(T("rec_show_opened")); }
     catch (e) { if (!isSession(e)) announce(errText(e)); }
@@ -835,7 +919,7 @@
     // a run that is still going (the page was reloaded): follow it
     if (S.view === "list") {
       const run = await fetchRun();
-      if (run && run.status === "running" && S.recipes) {
+      if (run && (run.status === "running" || run.status === "waiting") && S.recipes) {
         const r = S.recipes.find((x) => x.id === run.recipe);
         if (r) { S.runRecipe = r; S.view = "run"; S.run = run; S.sig = ""; await refreshEngine(); render(); paintProgress(); paintActions(); poll(); return; }
       }

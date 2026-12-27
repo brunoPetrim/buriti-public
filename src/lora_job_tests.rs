@@ -552,3 +552,18 @@ fn datasets_wait_between_the_preview_and_the_start_and_are_kept_per_server() {
     assert_eq!((t.len(), v.len()), (27, 3));
     assert_eq!(split(&d, 3).1, v, "deterministic");
 }
+
+/// The conversations of a training and its job file are for the person who runs Buriti only.
+#[cfg(unix)]
+#[test]
+fn a63_the_job_files_are_for_this_person_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp_home("a63mode");
+    let f = home.join("data.json");
+    std::fs::write(&f, "old").unwrap();
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+    write_json(&f, &serde_json::json!({ "train": ["x"] })).unwrap();
+    assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(read_json(&f).unwrap()["train"][0], "x", "the file is replaced whole");
+    let _ = std::fs::remove_dir_all(&home);
+}

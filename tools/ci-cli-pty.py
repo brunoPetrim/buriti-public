@@ -766,7 +766,8 @@ class Lab(object):
         self.server = None
         self.server_log = os.path.join(self.root, "server.log")
         self.key = ""
-        self.history = os.path.join(self.home, "cli-history.txt")
+        self.history = os.path.join(self.home, "cli-history.bin")  # encrypted: read it with `buriti history --json`
+        self.old_history = os.path.join(self.home, "cli-history.txt")  # the plain-text file of earlier versions
 
     def env(self, **extra):
         e = {k: v for k, v in os.environ.items() if not k.startswith("BURITI_")}
@@ -787,10 +788,12 @@ class Lab(object):
         return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
 
     def read_history(self):
+        if not os.path.exists(self.history) and not os.path.exists(self.old_history):
+            return None
+        rc, out, err = self.run_cli(["history", "--json"], 60)
         try:
-            with open(self.history, encoding="utf-8", errors="replace") as f:
-                return f.read().splitlines()
-        except IOError:
+            return json.loads(out)["entries"] if rc == 0 else None
+        except (ValueError, KeyError):
             return None
 
     def start_server(self):
@@ -1082,7 +1085,7 @@ def run_all(args, rep, lab, scen, prompt):
     # ---------------------------------------------------------------- history
     rep.section("history", "the history file: bounded, private, without the API key, off by variable and by command, cleared by command")
     seed = ["h%04d" % i for i in range(520)]
-    with open(lab.history, "w", encoding="utf-8") as f:
+    with open(lab.old_history, "w", encoding="utf-8") as f:  # the program takes these lines over and deletes the file
         f.write("\n".join(seed) + "\n")
     t0 = time.monotonic()
     sess = lab.spawn()
@@ -1096,6 +1099,9 @@ def run_all(args, rep, lab, scen, prompt):
     exp = (seed + ["e25 last"])[-500:]
     rep.step("520 stored lines plus one new line: the file keeps the newest 500 (h0021 ... e25 last)", lines == exp, "found %d line(s), first %r, last %r; expected 500, first %r" % (len(lines), lines[:1], lines[-1:], exp[0]), t0)
     try:
+        with open(lab.history, "rb") as f:
+            raw = f.read()
+        rep.step("the history file is encrypted and the plain-text one is gone", b"h0100" not in raw and not os.path.exists(lab.old_history), "")
         mode = stat.S_IMODE(os.stat(lab.history).st_mode)
         rep.step("the history file has mode 0600 (written by the program)", mode == 0o600, "mode %o" % mode)
     except OSError as e:

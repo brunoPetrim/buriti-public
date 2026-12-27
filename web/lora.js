@@ -297,7 +297,10 @@
       #cust-screen progress { width:min(420px, 100%); height:14px; }
       #cust-screen .cust-curve { width:100%; max-width:520px; height:auto; border:1px solid var(--line); border-radius:6px; background:var(--card); }
       #cust-screen .cust-field { display:flex; flex-direction:column; gap:2px; min-width:8em; }
-      #cust-screen .cust-fields { display:flex; flex-wrap:wrap; gap:10px 16px; margin-top:8px; }
+      #cust-screen .cust-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(12rem,1fr)); gap:0 16px; }
+      #cust-screen .cust-fields > .cust-field { display:grid; grid-template-rows:subgrid; grid-row:span 4; row-gap:4px; margin-top:12px; min-width:0; }
+      #cust-screen .cust-fields > .cust-field > label { align-self:end; margin:0; }
+      #cust-screen .cust-fields > .cust-field > input { width:100%; box-sizing:border-box; }
       #cust-screen textarea, #cust-screen input[type=text] { max-width:100%; }
       #cust-screen code { direction:ltr; unicode-bidi:isolate; }
       @media (max-width:600px) { #cust-screen .cust-row .btn { flex:1 1 100%; } #cust-screen ol.cust-steps { flex-direction:column; } #cust-screen ol.cust-steps button { width:100%; text-align:start; } }

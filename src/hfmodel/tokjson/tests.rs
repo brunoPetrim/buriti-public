@@ -137,6 +137,13 @@ fn regex_refusals_and_limits() {
     let text: Vec<char> = "a".repeat(60).chars().collect();
     let e = re.find_at(&text, 0).unwrap_err();
     assert!(e.contains("too expensive"), "{e}");
+    // the budget is for the text, not for each match: here each match costs some 2^17 steps, so one passes and 400 are too many
+    let slow = Regex::new(r"(?:a|a)+b|a{16}c").unwrap();
+    let block = format!("{}c", "a".repeat(16));
+    let one: Vec<char> = block.chars().collect();
+    assert_eq!(slow.find_all(&one).unwrap(), vec![(0, 17)]);
+    let many: Vec<char> = block.repeat(400).chars().collect();
+    assert!(slow.find_all(&many).is_err(), "a slow expression must be cut on the whole text");
     // a very long run does not recurse
     let long: Vec<char> = "a".repeat(300_000).chars().collect();
     assert_eq!(Regex::new(r"\p{L}+").unwrap().find_all(&long).unwrap(), vec![(0, 300_000)]);

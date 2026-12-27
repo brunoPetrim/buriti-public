@@ -286,7 +286,7 @@ test("the diagnostic candidates run only when named, are judged like the others,
 // ------------------------------------------------------------------ a47: the model input and the named-only switch candidates
 test("switch candidates: named only, every variable is in SWITCH_VARS and exists in the Rust source, bit-changing ones are informational", () => {
   const ids = P.SWITCH_CANDIDATES.map((c) => c.id);
-  assert.deepStrictEqual(ids, ["repack_all", "no_repack", "no_neon_attn", "neon_attn_on", "no_q41_blocked", "no_iq_wide", "no_repack_iq4nl", "prefill_batch1"]);
+  assert.deepStrictEqual(ids, ["repack_all", "no_repack", "no_neon_attn", "neon_attn_on", "no_q41_blocked", "no_iq_wide", "no_repack_iq4nl", "prefill_batch1", "accelerate", "accelerate_b128", "accelerate_b512", "threads_minus1", "threads_half"]);
   for (const id of ids) assert.ok(!P.pickCandidates("all").some((c) => c.id === id), id + " must not run with candidates=all");
   assert.deepStrictEqual(P.planConfigs(P.pickCandidates("prefill_batch1,no_iq_wide")).map((c) => c.id), ["baseline", "baseline_b", "no_iq_wide", "prefill_batch1"]);
   const bases = new Set(P.BASELINES.map((b) => b.id));
@@ -375,6 +375,25 @@ test("a setting of one configuration never stays on for the next one (the progra
     for (const k of Object.keys(c.settings || {})) assert.ok(k in P.DEFAULT_SETTINGS, c.id + ": the setting " + k + " needs a default, or it leaks into the next configuration");
   }
   assert.ok(all.some((c) => c.id === "kvq8"), "the case that leaked is still in the list");
+});
+
+test("thread candidates: their own number, never the job's, and no other configuration changes it", () => {
+  const all = P.BASELINES.concat(P.CANDIDATES, P.DIAG_CANDIDATES, P.SWITCH_CANDIDATES);
+  const by = (id) => all.find((c) => c.id === id);
+  assert.deepStrictEqual([4, 3, 1].map((n) => P.threadsOf(by("threads_minus1"), n)), [3, 2, 1]);
+  assert.deepStrictEqual([4, 3, 1].map((n) => P.threadsOf(by("threads_half"), n)), [2, 1, 1]);
+  for (const c of all) if (!c.id.startsWith("threads_")) assert.strictEqual(P.threadsOf(c, 4), 4, c.id);
+  const src = fs.readFileSync(path.join(__dirname, "ci-perf-arm.js"), "utf8");
+  assert.ok(src.includes("threads: threadsOf(cfg, threads), env:"), "the program is started with the number of the configuration");
+});
+
+test("every candidate can be named in the workflow input (its text check once refused the underscore)", () => {
+  const p = path.join(__dirname, "..", ".github", "workflows", "perf-arm.yml");
+  if (!fs.existsSync(p)) return;
+  const m = /case "\$CANDIDATES" in \*\[!([^\]]+)\]\*\)/.exec(fs.readFileSync(p, "utf8"));
+  assert.ok(m, "the check of the input");
+  const ok = new RegExp("^[" + m[1] + "]+$");
+  for (const c of P.CANDIDATES.concat(P.DIAG_CANDIDATES, P.SWITCH_CANDIDATES)) assert.match(c.id, ok);
 });
 
 test("the report names the back ends of llama.cpp and compares its prefill with small batches", () => {

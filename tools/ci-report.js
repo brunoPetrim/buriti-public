@@ -88,6 +88,8 @@ const EXTRA_PHASE_NAMES = {
   build_tests: "cargo test --locked --bin buriti --no-run: the test target, built once, that provides the ignored test dump_tokens (the token ids of the own tokenizer)",
   // a37: the manual perf-arm workflow (tools/ci-perf-arm.js writes perf_arm.json; the result is the section arm_perf)
   perf_arm: "ARM64 performance candidates against the pinned llama.cpp, A/B inside the job (tools/ci-perf-arm.js); the result is the section arm_perf",
+  bench_kernels_vnni: "ignored test bench_kernels_vnni (x86-64: the repacked kernels with AVX2 and with VNNI, one thread; no rows when the processor has no VNNI)",
+  bench_kernels_avx512: "ignored test bench_kernels_avx512 (x86-64: the repacked kernels and the attention with AVX2, VNNI and AVX-512, one thread; no rows when the processor has no AVX-512 VNNI)",
   bench_repack_base: "ignored test bench_repack with no experimental switch (the repacked sdot kernels, one thread; the base of the A/B in arm_perf)",
   bench_repack_cand: "ignored test bench_repack with BURITI_ARM_PREFETCH=2, BURITI_ARM_DECODE_ILP=1 and BURITI_M1_TILE=1 (the candidate kernels; compared with bench_repack_base in arm_perf)",
   bench_repack_prefetch2: "ignored test bench_repack with only BURITI_ARM_PREFETCH=2 (one switch of the candidate kernels; compared with bench_repack_base in arm_perf)",
@@ -234,6 +236,39 @@ function parseBench(text, suffix = "") {
     } else if ((m = /^(\w+) x(\d+) com (\d+) thread\(s\): ([\d.]+) GMAC\/s no total \(([\d.]+) por thread\)/.exec(l))) {
       rows.push({ test: "bench_kernels_mt" + suffix, format: m[1], variant: `${m[2]} activations`, threads: +m[3], value: +m[4], unit: "Gmac/s total" });
       rows.push({ test: "bench_kernels_mt" + suffix, format: m[1], variant: `${m[2]} activations`, threads: +m[3], value: +m[5], unit: "Gmac/s per thread" });
+    }
+  }
+  return rows;
+}
+
+// ---------- bench_kernels_vnni (a67): "vnni Q4_K: x8 AVX2 a, VNNI b Gmac/s (r x); x1 AVX2 c, VNNI d Gmac/s (r x)"; without the instruction the test says so and measures nothing
+function parseBenchVnni(text) {
+  const rows = [];
+  for (const l of text.split(/\r?\n/)) {
+    const m = /vnni (\S+): x8 AVX2 ([\d.]+), VNNI ([\d.]+) Gmac\/s \([\d.]+x\); x1 AVX2 ([\d.]+), VNNI ([\d.]+) Gmac\/s/.exec(l);
+    if (!m) continue;
+    const row = (variant, v) => rows.push({ test: "bench_kernels_vnni", format: m[1], variant, threads: 1, value: +v, unit: "Gmac/s" });
+    row("8 activations, AVX2", m[2]);
+    row("8 activations, VNNI", m[3]);
+    row("1 activation, AVX2", m[4]);
+    row("1 activation, VNNI", m[5]);
+  }
+  return rows;
+}
+
+// ---------- bench_kernels_avx512 (a68): "avx512 Q4K: x8 AVX2 a, VNNI b, AVX512 c Gmac/s (r x of VNNI); x1 AVX2 d, VNNI e, AVX512 f Gmac/s (r x of VNNI)" and
+// "avx512 attention hd64: block AVX2 a, AVX512 b Gmac/s (r x)"; without the instructions the test says so and measures nothing
+function parseBenchAvx512(text) {
+  const rows = [];
+  const row = (format, variant, v) => rows.push({ test: "bench_kernels_avx512", format, variant, threads: 1, value: +v, unit: "Gmac/s" });
+  for (const l of text.split(/\r?\n/)) {
+    let m = /avx512 (\S+): x8 AVX2 ([\d.]+), VNNI ([\d.]+), AVX512 ([\d.]+) Gmac\/s \([\d.]+x of VNNI\); x1 AVX2 ([\d.]+), VNNI ([\d.]+), AVX512 ([\d.]+) Gmac\/s/.exec(l);
+    if (m) {
+      ["AVX2", "VNNI", "AVX-512"].forEach((n, i) => row(m[1], "8 activations, " + n, m[2 + i]));
+      ["AVX2", "VNNI", "AVX-512"].forEach((n, i) => row(m[1], "1 activation, " + n, m[5 + i]));
+    } else if ((m = /avx512 attention (hd\d+): block AVX2 ([\d.]+), AVX512 ([\d.]+) Gmac\/s \([\d.]+x\)/.exec(l))) {
+      row("attention " + m[1], "block, AVX2", m[2]);
+      row("attention " + m[1], "block, AVX-512", m[3]);
     }
   }
   return rows;
@@ -568,6 +603,10 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
   const brText = readOpt(dir, "bench_repack.log");
   const br = brText != null ? parseBenchRepack(brText) : { rows: [], skipped: [], emulated: [] };
   bench.push(...br.rows);
+  const vnText = readOpt(dir, "bench_kernels_vnni.log");
+  if (vnText != null) bench.push(...parseBenchVnni(vnText));
+  const wideText = readOpt(dir, "bench_kernels_avx512.log");
+  if (wideText != null) bench.push(...parseBenchAvx512(wideText));
 
   // ---- real models, data downloads, platform probes (only when the extra phases ran)
   const dataRows = parseTsv(readOpt(dir, "data.tsv"));
@@ -1032,7 +1071,7 @@ function selfTest() {
   console.log("ci-report self-test: ok");
 }
 
-module.exports = { REAL_PHASES, dispatchInputs, parseBenchRepack, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, digest, noticeLines, verifyBlock, BEGIN, SEP };
+module.exports = { REAL_PHASES, dispatchInputs, parseBenchRepack, parseBenchVnni, parseBenchAvx512, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, digest, noticeLines, verifyBlock, BEGIN, SEP };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

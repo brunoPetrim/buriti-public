@@ -55,7 +55,7 @@ pub fn extensions() -> String {
         macro_rules! chk {
             ($($f:tt),*) => { $( if std::is_x86_feature_detected!($f) { v.push($f); } )* };
         }
-        chk!("sse4.2", "avx", "avx2", "fma", "f16c", "bmi2");
+        chk!("sse4.2", "avx", "avx2", "fma", "f16c", "bmi2", "avxvnni", "avx512f", "avx512bw", "avx512vl", "avx512vnni");
     }
     #[cfg(target_arch = "aarch64")]
     {

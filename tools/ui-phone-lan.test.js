@@ -43,10 +43,10 @@ test("network window: after switching on the window stays at the top (the focus 
 test("header: Create image and Create video are icon buttons with their own screens, not in the written menu", () => {
   const nav = between(HTML, '<nav id="mainnav"', "</nav>");
   assert.ok(!nav.includes('id="t-img"') && !nav.includes('id="t-vid"'));
-  assert.ok(HTML.indexOf('id="t-cli"') < HTML.indexOf('id="t-img"') && HTML.indexOf('id="t-img"') < HTML.indexOf('id="t-vid"'));
+  assert.ok(HTML.indexOf('id="t-img"') < HTML.indexOf('id="t-vid"'));
   assert.ok(HTML.includes('<section id="s-img"') && HTML.includes('<div id="img-screen"></div>'));
   assert.ok(HTML.includes('<section id="s-vid"') && HTML.includes('<div id="vid-screen"></div>'));
-  assert.equal((HTML.match(/\["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "tab(), the click wiring and the title");
+  assert.equal((HTML.match(/\["chat", "img", "vid", "aud", "rec", "agent", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "tab(), the click wiring and the title");
 });
 
 test("phone chrome: the buttons are hidden by default and everything of the phone sits inside a media query", () => {

@@ -1,5 +1,5 @@
 /target
-/buriti-data
+/buriti-data*
 
 ci-out/
 
@@ -9,6 +9,15 @@ ci-out/
 key.bin
 api-key.txt
 cli-session-*.json
+cli-history.*
+proxy-password*
+*.pem
+*.pfx
+*.p12
+*.kvs
+*.chat
+*.safetensors
+*.part
 instance.lock
 .env
 .env.*

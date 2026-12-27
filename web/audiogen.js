@@ -34,6 +34,8 @@
   const mbText = (m) => (m >= 1000 ? (m / 1024).toFixed(1) + " GB" : Math.round(m) + " MB");
   const entries = () => (CAT && CAT.entries) || [];
   const installed = () => entries().filter((e) => e.installed);
+  // on a page in Portuguese Canora comes first in the list and is the one chosen (owner, 2026-12-27: the only one that sounds Brazilian)
+  const ptFirst = (l) => (typeof LANG !== "undefined" && LANG === "pt" ? [...l.filter((e) => e.id === "canora-portuguese"), ...l.filter((e) => e.id !== "canora-portuguese")] : l);
   const entryOf = (id) => entries().find((e) => e.id === id) || null;
   const selected = () => entryOf(P.model && P.model.value) || installed()[0] || null;
   const jobList = () => (JOBS && JOBS.jobs) || [];
@@ -302,7 +304,7 @@
     if (!force && sig === SIG) return;
     SIG = sig;
     paintFilter();
-    const shown = CAT.entries.filter(inList);
+    const shown = ptFirst(CAT.entries.filter(inList));
     P.list.replaceChildren(...shown.map(card));
     P.none.hidden = shown.length > 0;
     paintSelect();
@@ -358,7 +360,7 @@
       P.model_key = key;
       const cur = P.model.value;
       P.model.replaceChildren(...(none ? [h("option", { value: "" }, T("aud_no_model_opt"))] : ins.map((e) => h("option", { value: e.id }, e.experimental ? T("aud_experimental_opt", { name: nm(e) }) : nm(e)))));
-      P.model.value = ins.some((e) => e.id === cur) ? cur : ins[0] ? ins[0].id : "";
+      P.model.value = ins.some((e) => e.id === cur) ? cur : ins[0] ? ptFirst(ins)[0].id : "";
       onModel(false);
     }
   }

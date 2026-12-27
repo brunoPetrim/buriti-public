@@ -6,6 +6,7 @@
 
 use serde_json::{json, Value};
 
+use super::eyes;
 use crate::report::{redact, Private};
 
 pub const BEGIN: &str = "=== BURITI-HELPME-REPORT v1 BEGIN ===";
@@ -27,6 +28,9 @@ impl Status {
             Status::Finding => "FINDING",
             Status::Skipped => "SKIPPED",
         }
+    }
+    pub fn parse(w: &str) -> Option<Status> {
+        [Status::Pass, Status::Fail, Status::Finding, Status::Skipped].into_iter().find(|s| s.word() == w)
     }
     fn rank(self) -> u8 {
         match self {
@@ -76,9 +80,11 @@ pub struct Report {
     /// what the user must know at the end (the loaded model was unloaded, a stop happened, ...)
     pub notes: Vec<String>,
     pub final_state: String,
+    /// what only a person can see (`eyes.rs`)
+    pub answers: Vec<eyes::Answer>,
 }
 
-pub const SECTIONS: [(&str, &str); 10] = [("machine", "1. Machine"), ("models", "2. Models"), ("mlx", "2b. MLX folders"), ("api", "3. Local API"), ("clip", "3b. Photo search model (CLIP)"), ("image", "3c. Image generation"), ("embed", "3d. Embedding models (vector hash)"), ("video", "3e. Video generation"), ("gpu", "4. GPU"), ("llama", "5. Comparison with llama.cpp")];
+pub const SECTIONS: [(&str, &str); 18] = [("machine", "1. Machine"), ("models", "2. Models"), ("mlx", "2b. MLX folders"), ("api", "3. Local API"), ("clip", "3b. Photo search model (CLIP)"), ("image", "3c. Image generation"), ("embed", "3d. Embedding models (vector hash)"), ("video", "3e. Video generation"), ("translate", "3f. Translation models"), ("speech", "3g. Speech: spoken audio and transcription"), ("memory", "3h. Memory after unloading, and load time"), ("train", "3k. Teaching a small model (Customize)"), ("files", "3i. Permissions of a new data folder"), ("net", "3j. Secure connections"), ("gpu", "4. GPU"), ("llama", "5. Comparison with llama.cpp"), ("speed", "5b. Fastest settings of this computer"), ("bigger", "5c. Bigger models")];
 
 impl Report {
     pub fn new() -> Self {
@@ -106,12 +112,12 @@ impl Report {
 
 /// What this battery never covers (always printed).
 pub const NOT_COVERED: [&str; 8] = [
-    "a real browser (the web page was not driven)",
-    "a screen reader and keyboard-only use",
+    "the web page itself (it was not driven; only the answers of section 5d say something about it)",
+    "the interface for image, audio, document search and embedding (the models are called directly, not through the page)",
     "long contexts (every prompt here is short)",
     "models other than the ones listed above",
     "other quantization formats than the files tested",
-    "image, audio, document search and embedding routes",
+    "pictures, speech and text of the models judged by a person (only shape, time and repeatability are checked)",
     "speed claims: one short run on a computer doing other things; compare nothing with other machines",
     "the other engine's speed when the comparison with llama.cpp was not ticked",
 ];
@@ -122,6 +128,14 @@ fn clean(line: &str, p: &Private) -> String {
         return line.to_string();
     }
     redact(line, p)
+}
+
+/// Characters a GitHub issue accepts; the report says so when it is longer. A little is left for what the user types around it.
+pub const ISSUE_MAX_CHARS: usize = 65_536;
+const ISSUE_ROOM: usize = 1_500;
+
+pub fn fits_an_issue(chars: usize) -> bool {
+    chars + ISSUE_ROOM <= ISSUE_MAX_CHARS || super::saved::plant(3)
 }
 
 fn render_lines(r: &Report, p: &Private, partial: bool) -> Vec<String> {
@@ -146,6 +160,9 @@ fn render_lines(r: &Report, p: &Private, partial: bool) -> Vec<String> {
             out.push(format!("{:<8} {}{}", it.status.word(), it.name, if it.detail.is_empty() { String::new() } else { format!(": {}", it.detail) }));
         }
     }
+    out.push(String::new());
+    out.push(format!("## 5d. Things only a person can see  [{}]", if r.answers.is_empty() { "not answered" } else { "info" }));
+    out.extend(eyes::table(&r.answers, std::env::consts::OS));
     let c = r.counts();
     out.push(String::new());
     out.push("## 6. Summary".to_string());
@@ -174,7 +191,13 @@ fn clean_keep_markers(l: &str, p: &Private) -> String {
 
 /// The report as English text.
 pub fn render_txt(r: &Report, p: &Private, partial: bool) -> String {
-    let mut s = render_lines(r, p, partial).join("\n");
+    let mut lines = render_lines(r, p, partial);
+    let chars: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
+    if !fits_an_issue(chars) {
+        // at the top, where the person who sends it looks
+        lines.insert(1, format!("LONG REPORT: about {chars} characters, more than a GitHub issue accepts ({ISSUE_MAX_CHARS}). Do not paste it: write one line in the issue and drag the downloaded .txt file into the text box to attach it."));
+    }
+    let mut s = lines.join("\n");
     s.push('\n');
     s
 }
@@ -199,6 +222,7 @@ pub fn render_json(r: &Report, p: &Private, partial: bool) -> Value {
                 "model": i.group.as_ref().map(|g| clean(g, p)),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+        "person": eyes::to_json(&r.answers, &|c| clean(c, p)),
         "counts": { "pass": c[0], "fail": c[1], "finding": c[2], "skipped": c[3] },
         "notes": r.notes.iter().map(|l| clean(l, p)).collect::<Vec<_>>(),
         "not_covered": NOT_COVERED,

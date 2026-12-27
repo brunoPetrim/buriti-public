@@ -394,7 +394,7 @@ test("accessibility and structure", async () => {
   assert.ok(INDEX.indexOf('id="t-img"') < INDEX.indexOf('id="t-vid"') && INDEX.indexOf('id="t-vid"') < INDEX.indexOf('id="t-cmp"'), "the icon comes right after Create image");
   assert.match(INDEX, /<section id="s-vid" aria-labelledby="t-vid">[\s\S]*?<div id="vid-screen"><\/div>/);
   assert.match(INDEX, /<script src="\/videogen-create\.js"><\/script>/);
-  assert.equal((INDEX.match(/\["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "the tab lists know the new screen");
+  assert.equal((INDEX.match(/\["chat", "img", "vid", "aud", "rec", "agent", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "the tab lists know the new screen");
   assert.match(INDEX, /typeof vidRelang === "function"/);
   assert.ok(/"videogen-create\.js"/.test(fs.readFileSync(path.join(__dirname, "..", "src", "webdev.rs"), "utf8")));
   assert.ok(/\/videogen-create\.js/.test(fs.readFileSync(path.join(__dirname, "..", "src", "server.rs"), "utf8")));

@@ -191,7 +191,7 @@ pub enum Entry {
     AlreadyRunning,
 }
 
-/// The page address of a running instance (the token is the one of its session file).
+/// The address that the terminal shows (the token is the one of the session file). The browser is never started with it: `one_time.rs`.
 pub fn page_url(port: u16, token: &str) -> String {
     format!("http://127.0.0.1:{port}/#token={token}")
 }
@@ -254,15 +254,19 @@ pub(crate) async fn enter_in(paths: &crate::config::Paths, sess_dir: &Path, back
         if background {
             // the login copy: ask the running instance to open its page, quietly
             if !skip_browser && !ask_to_open(port, &token).await {
-                crate::cli::boot::open_browser(&url);
+                if let Some(code) = ask_for_code(port, &token).await {
+                    crate::cli::boot::open_code(port, &code);
+                }
             }
         } else {
             println!("Buriti is already running for this data folder (process {pid}, port {port}).");
-            if skip_browser {
-                println!("Open it at:\n\n  {url}\n");
-            } else {
-                println!("Opening it in the browser.");
-                crate::cli::boot::open_browser(&url);
+            let code = if skip_browser { None } else { ask_for_code(port, &token).await };
+            match code {
+                Some(code) => {
+                    println!("Opening it in the browser.");
+                    crate::cli::boot::open_code(port, &code);
+                }
+                None => println!("Open it at:\n\n  {url}\n"),
             }
         }
         return Ok(Entry::AlreadyRunning);
@@ -275,6 +279,17 @@ async fn ask_to_open(port: u16, token: &str) -> bool {
         Ok(r) => r.status().is_success(),
         Err(_) => false,
     }
+}
+
+/// A one-time code for the browser, from the instance that runs (`one_time.rs`). `None`: it did not answer, or refused the token.
+pub(crate) async fn ask_for_code(port: u16, token: &str) -> Option<String> {
+    let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().ok()?;
+    let r = http.post(format!("http://127.0.0.1:{port}/api/instance/code")).header("X-Buriti-Token", token).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&r.text().await.ok()?).ok()?;
+    v["code"].as_str().filter(|c| crate::one_time::looks_like_a_code(c)).map(str::to_string)
 }
 
 // ------------------------------------------------------------------------------------------------ routes
@@ -316,7 +331,7 @@ async fn post_ui_lang(State(st): State<Shared>, Json(b): Json<LangBody>) -> Resu
 async fn post_open(State(st): State<Shared>) -> Json<Value> {
     let skip = std::env::var_os("BURITI_NO_BROWSER").is_some();
     if !skip {
-        crate::cli::boot::open_browser(&page_url(st.port, &st.token));
+        crate::cli::boot::open_page(st.port);
     }
     Json(json!({ "opened": !skip }))
 }

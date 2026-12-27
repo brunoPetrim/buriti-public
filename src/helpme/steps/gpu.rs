@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use super::{clip, is_stop, median, model::ModelRef, model::Outcome, speed_prompt, Ctx, Target};
+use super::{child, clip, is_stop, median, model::ModelRef, model::Outcome, speed_hooks as hooks, speed_prompt, Ctx};
 use crate::{
     config::Settings,
     gpu::select::{select_adapter, AdapterSelector},
@@ -16,11 +16,10 @@ use crate::{
     },
 };
 
-const CHILD_READY: Duration = Duration::from_secs(600);
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(0)
-}
+/// One child: load, three answers, three timed rounds.
+const CHILD_LIMIT: Duration = Duration::from_secs(15 * 60);
+/// The number of the next scratch folder.
+static FOLDER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub async fn kill(child: &mut tokio::process::Child) {
     let _ = child.start_kill();
@@ -54,38 +53,79 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)]) {
         }
     }
 
-    // the smallest model that has a CPU answer and fits the video memory
+    // models of different families that have a CPU answer and fit the video memory, the smallest of each: a defect of one shape or one
+    // operation of the driver shows in one family and not in another
     let mut cand: Vec<&(ModelRef, Outcome)> = done.iter().filter(|(_, o)| o.loaded && !o.runs.is_empty()).collect();
     cand.sort_by_key(|(m, _)| m.size);
     let fc = crate::fit_api::context(&ctx.st, &crate::fit_api::Overrides { engine: Some("native".into()), processor: Some("gpu".into()), ..Default::default() }).await;
-    let Some((m, cpu)) = cand.into_iter().find(|(m, _)| fc.file_json(&m.path, &ctx.st.paths)["verdict"].as_str() != Some("no_fit")).map(|(m, o)| (m, o)) else {
+    cand.retain(|(m, _)| fc.file_json(&m.path, &ctx.st.paths)["verdict"].as_str() != Some("no_fit"));
+    if cand.is_empty() {
         j.item("gpu", Status::Skipped, "model on the GPU", "no tested model has a CPU answer and fits the video memory", None);
         return;
-    };
-    let g = Some(m.name.as_str());
-
-    let mut child_slot: Option<tokio::process::Child> = None;
-    let res = run_child(ctx, m, cpu, g, &mut child_slot).await;
-    if let Some(mut c) = child_slot {
-        kill(&mut c).await;
     }
-    if let Err(e) = res {
-        if !is_stop(&e) {
-            j.item("gpu", Status::Fail, "model on the GPU", &clip(&e, 300), g);
+    let shapes: Vec<Option<(String, u32)>> = cand.iter().map(|(m, _)| hooks::shape_of(&m.path)).collect();
+    let chosen = families(&shapes.iter().map(|s| s.as_ref().map(|x| x.0.as_str())).collect::<Vec<_>>());
+    j.line("gpu", &format!("Models tested on the GPU: {} (one of each family, at most {MAX_FAMILIES}); each one whole with the fast kernels, whole without them, and divided with the processor", chosen.iter().map(|&i| format!("{} ({})", cand[i].0.name, shapes[i].as_ref().map_or("family unknown", |s| s.0.as_str()))).collect::<Vec<_>>().join(", ")));
+    for (n, &i) in chosen.iter().enumerate() {
+        let (m, cpu) = cand[i];
+        for v in ways(shapes[i].as_ref().map(|s| s.1)) {
+            if j.stopped() {
+                return;
+            }
+            j.step("gpu", &format!("GPU: {}{}", m.name, v.label));
+            let g = Some(m.name.as_str());
+            let mut slot = None;
+            let res = tokio::time::timeout(CHILD_LIMIT, run_child(ctx, m, cpu, g, &v, n == 0, &mut slot)).await.unwrap_or_else(|_| Err(format!("it did not end within {} minutes and was stopped", CHILD_LIMIT.as_secs() / 60)));
+            if let Some(mut c) = slot {
+                kill(&mut c).await;
+            }
+            match res {
+                Ok(()) => {}
+                Err(e) if is_stop(&e) => return,
+                Err(e) => j.item("gpu", Status::Fail, &format!("model on the GPU{}", v.label), &clip(&e, 300), g),
+            }
         }
     }
 }
 
-async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, slot: &mut Option<tokio::process::Child>) -> Result<(), String> {
-    let j = &ctx.job;
-    let home = ctx.tmp.join("gpu-child");
-    let keys = home.join("keys");
-    std::fs::create_dir_all(&keys).map_err(|e| format!("could not create the scratch folder: {e}"))?;
-    let port = free_port();
-    if port == 0 {
-        return Err("no free local port".to_string());
+/// One way of using the GPU, each in a fresh process.
+struct Way {
+    /// added to the names of the report (the plain way adds nothing)
+    label: String,
+    env: Vec<(&'static str, String)>,
+    /// layers on the GPU (0 = the engine decides: all of them when they fit)
+    layers: u32,
+}
+
+fn ways(layers: Option<u32>) -> Vec<Way> {
+    let mut v = vec![
+        Way { label: String::new(), env: vec![], layers: 0 },
+        Way { label: ", fast kernels off".into(), env: vec![(hooks::NO_GPU_FAST, "1".to_string())], layers: 0 },
+    ];
+    if let Some(n) = layers.filter(|&n| n >= 2) {
+        v.push(Way { label: format!(", {} of {n} layers", n / 2), env: vec![], layers: n / 2 });
     }
-    let s = Settings {
+    v
+}
+
+const MAX_FAMILIES: usize = 3;
+
+/// The first (smallest) of each family, in order; a file whose family is not known counts as one of its own.
+fn families(archs: &[Option<&str>]) -> Vec<usize> {
+    let mut out: Vec<usize> = vec![];
+    for (i, a) in archs.iter().enumerate() {
+        let known = a.is_some() && out.iter().any(|&k| archs[k] == *a);
+        if !known && out.len() < if super::memory::plant(7) { 1 } else { MAX_FAMILIES } {
+            out.push(i);
+        }
+    }
+    out
+}
+
+async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, way: &Way, first: bool, slot: &mut Option<tokio::process::Child>) -> Result<(), String> {
+    let j = &ctx.job;
+    let v = &way.label;
+    let mut s = Settings {
         engine_kind: "native".into(),
         processor: "gpu".into(),
         gpu_device: "best".into(),
@@ -94,81 +134,43 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, slot
         idle_unload: "never".into(),
         ..Settings::default()
     };
-    std::fs::write(home.join("settings.json"), serde_json::to_vec(&s).map_err(|e| e.to_string())?).map_err(|e| format!("could not write the child's settings: {e}"))?;
-    let log_path = home.join("child.log");
-    let log = std::fs::File::create(&log_path).map_err(|e| e.to_string())?;
-    let exe = std::env::current_exe().map_err(|e| format!("cannot locate the executable: {e}"))?;
-    let mut cmd = tokio::process::Command::new(exe);
-    cmd.args(["serve", "--no-web", "--no-cli", "--no-browser"])
-        .env("BURITI_HOME", &home)
-        .env("BURITI_PORT", port.to_string())
-        .env("BURITI_KEY_FILE", keys.join("key.bin"))
-        .env("BURITI_NO_BROWSER", "1")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::from(log))
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
-    let child = cmd.spawn().map_err(|e| format!("could not start the child instance: {e}"))?;
-    *slot = Some(child);
-    j.log("GPU: child instance started, waiting for the model to load on the GPU");
-
-    // wait for the model: the child writes its session file (the token) and the engine status says ready
+    hooks::set_gpu_layers(&mut s, way.layers);
+    j.log("GPU: starting a child instance and waiting for the model to load on the GPU");
     let t0 = std::time::Instant::now();
-    let session = keys.join(format!("cli-session-{port}.json"));
-    let mut token = String::new();
-    loop {
-        if let Some(c) = slot.as_mut() {
-            if let Ok(Some(st)) = c.try_wait() {
-                return Err(format!("the child instance ended early (exit code {:?}); see the lines below", st.code()));
-            }
-        }
-        if token.is_empty() {
-            token = std::fs::read_to_string(&session).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["token"].as_str().map(str::to_string)).unwrap_or_default();
-        }
-        if !token.is_empty() {
-            let url = format!("http://127.0.0.1:{port}/api/engine/status");
-            let req = ctx.http.get(url).header("X-Buriti-Token", &token).timeout(Duration::from_secs(10)).send();
-            match j.or_stop(req).await {
-                None => return Err(super::STOPPED.to_string()),
-                Some(Ok(r)) => {
-                    let v: serde_json::Value = r.json().await.unwrap_or_default();
-                    match v["state"].as_str() {
-                        Some("ready") => break,
-                        Some("error") => return Err(format!("the model did not load on the GPU: {}", clip(&crate::errcode::english(v["message"].as_str().unwrap_or("")), 240))),
-                        _ => {}
-                    }
+    let name = format!("gpu-{}", FOLDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let up = match child::start(ctx, &name, Some(&s), &way.env, slot).await {
+        Ok(up) => up,
+        Err(e) => {
+            // what the driver said is the only trace of a crash: the last lines of the child's log go into the report
+            if !is_stop(&e) {
+                let text = std::fs::read_to_string(ctx.tmp.join(format!("{name}.log"))).unwrap_or_default();
+                let tail: Vec<&str> = text.lines().rev().take(8).collect();
+                for l in tail.into_iter().rev() {
+                    j.line("gpu", &format!("child log{v}: {}", clip(l, 200)));
                 }
-                Some(Err(_)) => {}
             }
+            return Err(e);
         }
-        if t0.elapsed() > CHILD_READY {
-            return Err("the model did not load on the GPU in time".to_string());
-        }
-        if j.sleep(Duration::from_secs(1)).await {
-            return Err(super::STOPPED.to_string());
-        }
-    }
+    };
     let load_s = t0.elapsed().as_secs_f64();
-    let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
-    let on_gpu = log_text.contains("computing on the GPU");
+    let log_text = std::fs::read_to_string(&up.log).unwrap_or_default();
+    let place = hooks::on_gpu(&log_text);
+    let on_gpu = if way.layers == 0 { place == hooks::OnGpu::Whole } else { matches!(place, hooks::OnGpu::Part(..)) };
     for l in log_text.lines().filter(|l| l.contains("[native]") && (l.contains("GPU") || l.contains("gpu"))).take(6) {
-        j.line("gpu", &format!("child log: {}", clip(l, 200)));
+        j.line("gpu", &format!("child log{v}: {}", clip(l, 200)));
     }
     if on_gpu {
-        j.item("gpu", Status::Pass, "model on the GPU", &format!("loaded and computing on the GPU in {load_s:.1} s"), g);
+        j.item("gpu", Status::Pass, &format!("model on the GPU{v}"), &format!("loaded and computing on the GPU in {load_s:.1} s"), g);
     } else {
-        j.item("gpu", Status::Finding, "model on the GPU", &format!("the child loaded the model in {load_s:.1} s but did not report computing on the GPU: the numbers below may be the CPU's"), g);
+        j.item("gpu", Status::Finding, &format!("model on the GPU{v}"), &format!("the child loaded the model in {load_s:.1} s but did not report computing on the GPU in this way: the numbers below may be the CPU's"), g);
     }
 
-    let key = std::fs::read_to_string(keys.join("api-key.txt")).map(|s| s.trim().to_string()).map_err(|_| "the child instance has no API key file".to_string())?;
-    let t = Target { base: format!("http://127.0.0.1:{port}"), key: Some(key) };
+    let t = &up.target;
     let fixed = golden::fixed();
     let mut ok_runs = 0;
     for p in &fixed.prompts {
         let Some((_, cpu_toks)) = cpu.runs.iter().find(|(id, _)| id == &p.id) else { continue };
-        match ctx.chat(&t, &p.text, fixed.n_tokens, fixed.top_logprobs, None).await {
+        match ctx.chat(t, &p.text, fixed.n_tokens, fixed.top_logprobs, None).await {
             Ok(c) => {
                 let cmp = golden::compare_tokens(&p.id, cpu_toks, &c.tokens);
                 match cmp.first_divergence {
@@ -181,7 +183,7 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, slot
                         let at = |v: &[golden::Tok]| -> String {
                             v.iter().skip(n.saturating_sub(1)).take(4).map(|t| format!("{:?} ({:.2})", clip(&t.k, 24), t.lp)).collect::<Vec<_>>().join(", ")
                         };
-                        let detail = format!("; CPU from token {}: {}; GPU: {}", n.saturating_sub(1), at(cpu_toks), at(&c.tokens));
+                        let detail = format!("; log-probability gap between the two choices {}, largest difference before it {:.4}; CPU from token {}: {}; GPU: {}", cmp.gap.map_or("unknown (not among the first choices)".to_string(), |g| format!("{g:.4}")), cmp.max_abs_dlogprob_before, n.saturating_sub(1), at(cpu_toks), at(&c.tokens));
                         j.item("gpu", Status::Finding, &format!("GPU against CPU, prompt '{}'", p.id), &format!("the GPU answer differs from the CPU answer at token {n} of {}{}{}", cmp.golden_tokens.min(cmp.run_tokens), if cmp.near_tie { " (a near-tie)" } else { "" }, detail), g)
                     }
                 }
@@ -190,13 +192,28 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, slot
             Err(e) => j.item("gpu", Status::Fail, &format!("GPU answer, prompt '{}'", p.id), &clip(&e, 200), g),
         }
     }
-    j.line("gpu", &format!("{} of {} prompts gave the identical tokens on the GPU and on the CPU", ok_runs, fixed.prompts.len()));
+    j.line("gpu", &format!("{}{v}: {} of {} prompts gave the identical tokens on the GPU and on the CPU", m.name, ok_runs, fixed.prompts.len()));
+
+    // an answer that must follow a JSON schema (the mask is applied to what comes back from the GPU)
+    if first && v.is_empty() {
+        let body = serde_json::json!({ "messages": [{ "role": "user", "content": "Give me the name and the number of legs of a dog." }], "max_tokens": 60, "temperature": 0, "stream": false,
+            "response_format": { "type": "json_schema", "json_schema": { "name": "animal", "schema": { "type": "object", "properties": { "name": { "type": "string" }, "legs": { "type": "integer" } }, "required": ["name", "legs"], "additionalProperties": false } } } });
+        match ctx.post(t, "/v1/chat/completions", body, super::CHAT_TIMEOUT).await {
+            Err(e) if is_stop(&e) => return Err(e),
+            Err(e) => j.item("gpu", Status::Fail, "answer in JSON on the GPU", &clip(&e, 200), g),
+            Ok(r) => {
+                let text = r.json.as_ref().and_then(|x| x["choices"][0]["message"]["content"].as_str()).unwrap_or("").to_string();
+                let ok = serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|o| o["name"].is_string() && o["legs"].is_i64());
+                j.item("gpu", if ok { Status::Pass } else { Status::Finding }, "answer in JSON on the GPU", &format!("status {}, {}: {}", r.status, if ok { "follows the schema" } else { "does NOT follow the schema" }, clip(&text, 120)), g);
+            }
+        }
+    }
 
     let mut gen = vec![];
     let mut pre = vec![];
     for round in 0..3 {
         let prompt = speed_prompt(round);
-        match ctx.speed_round(&t, &prompt, 48, None).await {
+        match ctx.speed_round(t, &prompt, 48, None).await {
             Ok(sp) => {
                 gen.extend(sp.gen_tps());
                 pre.extend(sp.prefill_tps());
@@ -209,12 +226,32 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, slot
         (Some(p), Some(q)) => j.item(
             "gpu",
             Status::Pass,
-            "speed on the GPU",
+            &format!("speed on the GPU{v}"),
             &format!("prefill {p:.1} tok/s, generation {q:.1} tok/s; CPU of the same model: prefill {}, generation {} (medians of 3 rounds, measured one after the other on this computer: noisy, not a benchmark)", cpu.prefill_tps.map_or("?".to_string(), |x| format!("{x:.1}")), cpu.gen_tps.map_or("?".to_string(), |x| format!("{x:.1}"))),
             g,
         ),
-        _ => j.item("gpu", Status::Finding, "speed on the GPU", "could not measure", g),
+        _ => j.item("gpu", Status::Finding, &format!("speed on the GPU{v}"), "could not measure", g),
     }
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fails with `BURITI_PLANT_A68_CHECKS=7`.
+    #[test]
+    fn one_model_of_each_family_is_taken_smallest_first() {
+        assert_eq!(families(&[Some("qwen2"), Some("qwen2"), Some("llama"), None, Some("gemma3")]), [0, 2, 3]);
+        assert_eq!(families(&[Some("qwen2")]), [0]);
+        assert!(families(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_divided_way_needs_two_layers() {
+        assert_eq!(ways(Some(24)).iter().map(|w| w.layers).collect::<Vec<_>>(), [0, 0, 12]);
+        assert_eq!(ways(Some(1)).len(), 2);
+        assert_eq!(ways(None).len(), 2);
+        assert!(ways(None)[1].env.iter().any(|e| e.0 == hooks::NO_GPU_FAST));
+    }
+}

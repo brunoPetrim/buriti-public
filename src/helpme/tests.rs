@@ -17,6 +17,7 @@ use futures_util::stream;
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
+mod keep_tests;
 mod video_tests;
 
 use super::{golden, report::*};
@@ -365,6 +366,11 @@ async fn start_with_no_model_is_refused_and_nothing_changes() {
     assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_no_model"), "{b}");
     let (s, b) = r.post("/helpme/start", json!({ "models": [], "download": [], "llama": true, "gpu": true })).await;
     assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_no_model"), "the other checkboxes do not make a model: {b}");
+    // the speed step takes an installed model: without one it does not make a model either, and the plan says so to the page
+    let (s, b) = r.post("/helpme/start", json!({ "speed": true })).await;
+    assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_no_model"), "{b}");
+    let plan: Value = serde_json::from_str(&r.get("/helpme/plan").await.1).unwrap();
+    assert_eq!(plan["speed"]["available"], false, "{}", plan["speed"]);
     assert_eq!(r.status().await["state"], "idle");
     assert_eq!(r.settings_json().await, before);
     assert_eq!(r.fake.started.lock().unwrap().len(), 0, "no engine was started");

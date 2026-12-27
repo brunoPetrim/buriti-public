@@ -589,7 +589,7 @@ async fn without_the_web_only_the_api_answers() {
     for (rig, page) in [(&web, 200u16), (&api, 404)] {
         let base = format!("http://127.0.0.1:{}", rig.port);
         assert_eq!(http.get(format!("{base}/")).send().await.unwrap().status(), page, "the web screen");
-        assert_eq!(http.get(format!("{base}/i18n.js")).send().await.unwrap().status(), page);
+        assert_eq!(http.get(format!("{base}/lang/en.js")).send().await.unwrap().status(), page);
         assert_eq!(http.get(format!("{base}/api/engine/status")).header("X-Buriti-Token", "t").send().await.unwrap().status(), 200, "the API always answers");
         let v1 = http.get(format!("{base}/v1/models")).header("Authorization", "Bearer testkey-0123456789abcdef0123456789abcdef").send().await.unwrap().status();
         assert_eq!(v1, 200, "/v1 always answers");

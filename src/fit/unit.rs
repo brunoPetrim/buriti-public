@@ -176,10 +176,20 @@ fn gpu_versus_cpu() {
     assert_eq!(r.available_mb, 3277);
     assert_eq!(code(&r.reason), "err_fit_gpu_fits");
     assert_eq!(fit(&spec(800 * MB, Some(a.clone())), 2048, &m, NATIVE, Processor::Cpu).memory, "ram");
-    // 4 GiB does not fit in 4 GiB of video memory: automatic falls back to the CPU and says why
+    // 4 GiB does not fit in 4 GiB of video memory: automatic mode computes on the CPU (dividing it was slower, a68) and says why
     let r = fit(&spec(4 * GB, Some(a.clone())), 2048, &m, NATIVE, Processor::Auto);
     assert_eq!(r.memory, "ram");
-    assert!(has(&r, "err_fit_hint_gpu_small"));
+    assert!(has(&r, "err_fit_hint_gpu_small") && !has(&r, "err_fit_hint_gpu_split"));
+    // a card too small for two of its layers, or a model with its own forward pass: the CPU, and why
+    m.gpu = Some(GpuPick { vram_mb: Some(512), ..mx940() });
+    assert!(has(&fit(&spec(4 * GB, Some(a.clone())), 2048, &m, NATIVE, Processor::Auto), "err_fit_hint_gpu_small"));
+    m.gpu = Some(mx940());
+    let sc = Arch::dense("starcoder2", 30, 2, 128, 16384);
+    assert!(has(&fit(&spec(4 * GB, Some(sc)), 2048, &m, NATIVE, Processor::Auto), "err_fit_hint_gpu_small"));
+    // Granite without experts has no GPU path (its attention and residual scales are not in the dense shaders)
+    let granite = Arch::dense("granite", 40, 8, 64, 131072);
+    let r = fit(&spec(800 * MB, Some(granite)), 2048, &m, NATIVE, Processor::Gpu);
+    assert!(r.memory == "ram" && has(&r, "err_fit_hint_gpu_unsupported"));
     // mixture-of-experts and Gemma 2 never go to the GPU of the own engine, even when forced
     let r = fit(&spec(800 * MB, Some(a.clone().moe())), 2048, &m, NATIVE, Processor::Gpu);
     assert_eq!(r.memory, "ram");

@@ -56,6 +56,8 @@ const fn moe(row: Row) -> Row {
 }
 
 pub const ROWS: &[Row] = &[
+    // a64: MADLAD-400 (t5): the decoder self-attention cache; read from the header of the Q4_K_M file (512 = the context the file states)
+    r("madlad400-3b-mt", "t5", 32, 16, 128, 512, "header"),
     // D240: rows of the models added in this round (mi1, gl1, la1); the MLA rows use the compressed cache of the own engine
     r("ministral-3-3b", "mistral3", 26, 8, 128, 262144, "config"),
     r("ministral-3-8b", "mistral3", 34, 8, 128, 262144, "config"),
@@ -83,6 +85,8 @@ pub const ROWS: &[Row] = &[
     r("qwen2.5-coder-1.5b", "qwen2", 28, 2, 128, 32768, "header"),
     r("qwen2.5-coder-1.5b-base", "qwen2", 28, 2, 128, 32768, "header"),
     r("qwen2.5-7b", "qwen2", 28, 4, 128, 32768, "header"),
+    // the layout of Qwen 2.5 14B (the base of this distill); without a row the memory check cannot say whether it fits (round a68)
+    r("deepseek-r1-distill-qwen-14b", "qwen2", 48, 8, 128, 131072, "config"),
     r("qwen2.5-coder-7b", "qwen2", 28, 4, 128, 32768, "header"),
     r("qwen3-0.6b", "qwen3", 28, 8, 128, 40960, "header"),
     // hybrid: 6 of 24 layers keep a KV cache (2 heads of 256); 18 Gated DeltaNet layers keep 18 * (16*128*128 + 6144*3) f32 of state (read from the GGUF header)
@@ -144,12 +148,20 @@ pub const ROWS: &[Row] = &[
     moe(gemma4(hybrid(r("ling-3.0-tiny", "bailingmoe3", 24, 1, 128, 131072, "header"), 6, 20_201_472), 6 * (512 + 64), 0, 0)),
     // A28: Muse Glimmer 1.5 30B (model card: 52 layers, 2 kv heads of 128, 1M context); the sliding window of 3 layers in 4 is not counted (the safe side)
     r("muse-glimmer-1.5-30b", "muse-glimmer", 52, 2, 128, 1048576, "config"),
+    r("muse-glimmer-1.5-30b-iq3s", "muse-glimmer", 52, 2, 128, 1048576, "header"),
+    r("muse-glimmer-1.5-30b-iq2xs", "muse-glimmer", 52, 2, 128, 1048576, "header"),
     // 0.9.3: Ternary Bonsai 8B (GGUF header: qwen3, 36 blocks, 8 kv heads of 128, context 65536)
     r("ternary-bonsai", "qwen3", 36, 8, 128, 65536, "header"),
     // A34: Nemotron 3.5 Lightning 30B-A3B (config.json of the BF16 repository, 2026-12-21): 52 layers = 23 Mamba-2 + 23 MoE + 6 attention (2 kv heads of 128, the only ones with a cache);
     // per Mamba layer the SSM state is d_inner 4096 x d_state 128 and the convolution history 6144 channels x 3, f32: 23 x 2,170,880 = 49,930,240 bytes. Both quantizations share the row.
     moe(hybrid(r("nemotron-3.5-lightning-q4-0", "nemotron_h_moe", 52, 2, 128, 262144, "config"), 6, 49_930_240)),
     moe(hybrid(r("nemotron-3.5-lightning-ud-q4-k-m", "nemotron_h_moe", 52, 2, 128, 262144, "config"), 6, 49_930_240)),
+    // A64: Nemotron Labs Cascade 3, the same layers and state (GGUF header: 6 blocks with 2 kv heads), context 1048576
+    moe(hybrid(r("nemotron-labs-cascade-3", "nemotron_h_moe", 52, 2, 128, 1048576, "header"), 6, 49_930_240)),
+    moe(hybrid(r("nemotron-labs-cascade-3-q4-0", "nemotron_h_moe", 52, 2, 128, 1048576, "header"), 6, 49_930_240)),
+    // A66: Mistral 5 Nano (GGUF header): 40 layers, 8 with attention (one KV head of 256 plus an indexer key of 128 f32 = 256 more f16 units, so 384 per side), 32 delta products
+    moe(hybrid(r("mistral-5-nano-iq2xxs", "nemochonk", 40, 1, 384, 1048576, "header"), 8, 31_653_888)),
+    moe(hybrid(r("mistral-5-nano-iq3s", "nemochonk", 40, 1, 384, 1048576, "header"), 8, 31_653_888)),
     hybrid(r("ornith-1.5-9b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
     moe(r("gigachat3.1-10b", "deepseek2", 26, 1, 288, 262144, "header")),
     swa(r("sea-lion-v4-4b", "gemma3", 34, 4, 256, 131072, "header"), 29, 1024),

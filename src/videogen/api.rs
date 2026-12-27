@@ -485,7 +485,7 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         return Err(err_busy());
     }
     // a video comparison (Compare, Video tab) makes clips with the same engine
-    if !super::plant(22) && crate::compare::video::blocks_others(st.port) {
+    if (!super::plant(22) && crate::compare::video::blocks_others(st.port)) || crate::recipes::api::blocks_media(st.port) {
         return Err(err_busy());
     }
     if !super::plant(9) {
