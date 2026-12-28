@@ -132,12 +132,12 @@ impl Backend for FakeBe {
     }
 }
 
-struct Rig {
+pub(super) struct Rig {
     port: u16,
-    dir: std::path::PathBuf,
+    pub(super) dir: std::path::PathBuf,
 }
 
-async fn rig() -> Rig {
+pub(super) async fn rig() -> Rig {
     rig_with(Arc::new(Eng)).await.0
 }
 
@@ -174,7 +174,7 @@ fn client() -> reqwest::Client {
     reqwest::Client::builder().timeout(Duration::from_secs(20)).no_proxy().build().unwrap()
 }
 
-async fn call_h(r: &Rig, method: &str, path: &str, body: Option<Value>, remote: bool) -> (u16, Value) {
+pub(super) async fn call_h(r: &Rig, method: &str, path: &str, body: Option<Value>, remote: bool) -> (u16, Value) {
     let url = format!("http://127.0.0.1:{}/api{path}", r.port);
     let mut req = client().request(method.parse().unwrap(), url).header("X-Buriti-Token", "t");
     if remote {
@@ -189,11 +189,11 @@ async fn call_h(r: &Rig, method: &str, path: &str, body: Option<Value>, remote: 
     (code, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
-async fn call(r: &Rig, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+pub(super) async fn call(r: &Rig, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
     call_h(r, method, path, body, false).await
 }
 
-fn code_in(v: &Value) -> String {
+pub(super) fn code_in(v: &Value) -> String {
     v.get("code").and_then(Value::as_str).map(str::to_string).or_else(|| v.as_str().and_then(crate::errcode::code_of)).unwrap_or_else(|| format!("not coded: {v}"))
 }
 

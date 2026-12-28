@@ -18,13 +18,13 @@
 # json, .gguf) from huggingface.co; EVERY file is checked against a SHA-256 written in this repository before anything uses it,
 # and a mismatch deletes the file. The CI never downloads or runs llama-server, llama-bench or any other binary. The GGUF files
 # below were made by llama.cpp's converter, but they are used here as data (known-good token ids and logits), never executed.
-# `node tools/check-ci-hashes.js` compares every hash and revision of this file with src/catalog.rs, src/catalog_mlx.rs and
+# `node tools/check-ci-hashes.js` compares every hash and revision of this file with src/catalog/data.json, src/catalog_mlx.rs and
 # tools/mlx-bf16-manifest.txt.
 #
 # Where the hashes come from (a missing hash means a SKIPPED step with a message, never an invented value):
 #  - MLX folders (Qwen3-0.6B 4-bit and 8-bit, Gemma 3 1B 4-bit and 8-bit, Mistral 7B v0.3 4-bit tokenizer files): src/catalog_mlx.rs,
 #    with the full revision of the entry.
-#  - GGUF files (Qwen3-0.6B Q4_K_M, Gemma 3 1B Q4_K_M, Qwen3-Reranker 0.6B Q8_0, Mistral 7B v0.3 Q4_K_M): src/catalog.rs. Their URLs
+#  - GGUF files (Qwen3-0.6B Q4_K_M, Gemma 3 1B Q4_K_M, Qwen3-Reranker 0.6B Q8_0, Mistral 7B v0.3 Q4_K_M): src/catalog/data.json. Their URLs
 #    point at "main" (not a pinned commit); the SHA-256 protects them.
 #  - bf16 parent of Qwen3-0.6B: tools/mlx-bf16-manifest.txt (D149 addendum). The Gemma 3 1B float folder has NO manifest in the
 #    repository, so the float comparison of Gemma SKIPS with a message until tools/mlx-gemma3-1b-bf16-manifest.txt exists.
@@ -113,6 +113,8 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
+          # macOS: 7 GB of RAM. With debug information and two big executables compiled at once it swaps: 49 to 86 min here, 15 to 17 in validate-metal
+          if [ "$RUNNER_OS" = macOS ]; then echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"; fi
       - name: Record versions
         if: always()
         shell: bash
@@ -212,7 +214,10 @@ jobs:
         if: (matrix.part == 'all' || contains('|tests|mlx|', format('|{0}|', matrix.part)))
         timeout-minutes: 110
         shell: bash
-        run: node tools/ci-report.js run build -- cargo test --locked --no-run
+        # macOS: the unit tests first, alone, so that two big compilations never share the 7 GB; the other systems build everything at once
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run; fi
+          node tools/ci-report.js run build -- cargo test --locked --no-run
       - name: Tests (the project's dev profile, which is already opt-level 3)
         if: always() && (matrix.part == 'all' || contains('|tests|', format('|{0}|', matrix.part)))
         timeout-minutes: 90
@@ -339,7 +344,7 @@ jobs:
           . "$REAL_DATA/fetch.sh"
           need_disk 4 "qwen3-0.6b-bf16" || exit 0
           get_manifest_folder "qwen3-0.6b-bf16" "$REAL_DATA/bf16" mlx-community/Qwen3-0.6B-bf16 tools/mlx-bf16-manifest.txt
-      - name: "Download the Qwen3-0.6B Q4_K_M GGUF (hash from src/catalog.rs, data = known-good token ids and logits)"
+      - name: "Download the Qwen3-0.6B Q4_K_M GGUF (hash from src/catalog/data.json, data = known-good token ids and logits)"
         if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
@@ -695,7 +700,7 @@ jobs:
           note_data "disk after qwen3-8b-4bit-dwq" info "$(free_gb) GB free"
           exit $rc
       # ================= group 2: Gemma 3 1B (4-bit and 8-bit MLX folders, Q4_K_M GGUF, SentencePiece tokenizer, sliding window)
-      - name: Download the Gemma 3 1B folders and GGUF (pinned revisions and hashes from src/catalog_mlx.rs and src/catalog.rs)
+      - name: Download the Gemma 3 1B folders and GGUF (pinned revisions and hashes from src/catalog_mlx.rs and src/catalog/data.json)
         if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
@@ -822,7 +827,7 @@ jobs:
           rm -rf "$REAL_DATA/g4" "$REAL_DATA/g8" "$REAL_DATA/gfloat" "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf" "$REAL_DATA"/*.ok
           note_data "disk after group 2" info "$(free_gb) GB free"
       # ================= group 3: Qwen3-Reranker 0.6B Q8_0 in the own engine (D152)
-      - name: Download the Qwen3-Reranker 0.6B Q8_0 GGUF (hash from src/catalog.rs; data)
+      - name: Download the Qwen3-Reranker 0.6B Q8_0 GGUF (hash from src/catalog/data.json; data)
         if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash

@@ -26,6 +26,8 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct Caps {
     pub shader_f16: bool,
     pub subgroup: bool,
+    /// Cooperative matrices (8 x 8 f32), asked for on Metal only: Apple GPUs from the M1 family on.
+    pub coop_matrix: bool,
     pub timestamp_query: bool,
     pub max_buffer_size: u64,
     pub max_storage_buffer_binding_size: u64,
@@ -246,13 +248,21 @@ impl GpuDevice {
         }
         // The adapter's own limits: the largest buffers, workgroup sizes and shared memory it offers.
         let limits = adapter.limits();
-        let desc = wgpu::DeviceDescriptor {
-            label: Some("buriti-gpu"),
-            required_features: features,
-            required_limits: limits.clone(),
-            ..Default::default()
+        let request = |features: wgpu::Features, experimental_features: wgpu::ExperimentalFeatures| {
+            let desc = wgpu::DeviceDescriptor { label: Some("buriti-gpu"), required_features: features, experimental_features, required_limits: limits.clone(), ..Default::default() };
+            pollster::block_on(adapter.request_device(&desc))
         };
-        let (device, queue) = pollster::block_on(adapter.request_device(&desc)).map_err(|e| format!("could not create a device on '{}' ({}): {e}", report.name, report.backend))?;
+        // wgpu calls the matrix instructions experimental, so they are asked for apart: a refusal leaves the device as it was before. Only on Metal
+        // (on Vulkan they also need another memory model for every shader), and only one kernel uses them, after its proof on small data.
+        let coop = wgpu::Features::EXPERIMENTAL_COOPERATIVE_MATRIX;
+        let with_coop = if report.backend == "Metal" && avail.contains(coop) && features.contains(wgpu::Features::SUBGROUP) && !std::env::var("BURITI_NO_GPU_COOP").is_ok_and(|v| v == "1") {
+            // SAFETY: the caller accepts that wgpu may still have defects in this feature; no other shader uses it.
+            request(features | coop, unsafe { wgpu::ExperimentalFeatures::enabled() }).ok()
+        } else {
+            None
+        };
+        let coop_matrix = with_coop.is_some();
+        let (device, queue) = with_coop.map_or_else(|| request(features, wgpu::ExperimentalFeatures::disabled()), Ok).map_err(|e| format!("could not create a device on '{}' ({}): {e}", report.name, report.backend))?;
 
         let health = Arc::new(Health::default());
         let h = health.clone();
@@ -276,6 +286,7 @@ impl GpuDevice {
         let caps = Caps {
             shader_f16: features.contains(wgpu::Features::SHADER_F16),
             subgroup: features.contains(wgpu::Features::SUBGROUP),
+            coop_matrix,
             timestamp_query: features.contains(wgpu::Features::TIMESTAMP_QUERY),
             max_buffer_size: limits.max_buffer_size,
             max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size,
@@ -738,6 +749,13 @@ impl GpuDevice {
             enc.copy_buffer_to_buffer(&src.buffer, 0, staging, 0, len);
         }
         enc.finish()
+    }
+
+    /// Submits a copy of `len` bytes from `a` to `b` and does not wait for it (`awake.rs`).
+    pub fn submit_copy(&self, a: &GpuBuffer, b: &GpuBuffer, len: u64) {
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("awake") });
+        enc.copy_buffer_to_buffer(&a.buffer, 0, &b.buffer, 0, len);
+        self.queue.submit(Some(enc.finish()));
     }
 
     /// Submits `cmd` (which ends with a copy into `staging`), runs `meanwhile` while the GPU works, then waits for the copy and returns

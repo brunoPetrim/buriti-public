@@ -483,6 +483,18 @@ pub fn image_key(images: &[ChatImage]) -> u64 {
     u64::from_le_bytes(h.finalize()[..8].try_into().unwrap()) | 1
 }
 
+/// The token grid of an image (one prepared picture of a user message whose sides are multiples of `factor`), or why it does not fit.
+pub(crate) fn grid_of(im: &ChatImage, msgs: &[ChatMsg], factor: usize) -> Result<(usize, usize), String> {
+    if msgs.get(im.msg).map(|m| m.role.as_str()) != Some("user") {
+        return Err("the image must belong to a user message".into());
+    }
+    let (w, h) = im.size.ok_or("the image has no size")?;
+    if factor == 0 || w == 0 || h == 0 || w % factor != 0 || h % factor != 0 || im.tiles.len() != 1 || Some(im.tiles[0].len()) != w.checked_mul(h).and_then(|a| a.checked_mul(3)) {
+        return Err(format!("image of {w}x{h} does not fit this model"));
+    }
+    Ok((w / factor, h / factor))
+}
+
 /// Prompt ids for a chat with images: `<|vision_start|>`, one `<|image_pad|>` per image vector and `<|vision_end|>`,
 /// before the text of the message that carries the image.
 pub fn build_prompt(tok: &Tokenizer, factor: usize, msgs: &[ChatMsg], images: &[ChatImage]) -> Result<(Vec<u32>, QwenPrompt), String> {
@@ -491,14 +503,7 @@ pub fn build_prompt(tok: &Tokenizer, factor: usize, msgs: &[ChatMsg], images: &[
     order.sort_by_key(|im| im.msg);
     let mut grids = Vec::with_capacity(order.len());
     for im in &order {
-        if msgs.get(im.msg).map(|m| m.role.as_str()) != Some("user") {
-            return Err("the image must belong to a user message".into());
-        }
-        let (w, h) = im.size.ok_or("the image has no size")?;
-        if factor == 0 || w == 0 || h == 0 || w % factor != 0 || h % factor != 0 || im.tiles.len() != 1 || Some(im.tiles[0].len()) != w.checked_mul(h).and_then(|a| a.checked_mul(3)) {
-            return Err(format!("image of {w}x{h} does not fit this model"));
-        }
-        grids.push((w / factor, h / factor));
+        grids.push(grid_of(im, msgs, factor)?);
     }
     let clean = super::prompt::mark_messages(msgs, &order);
     let expand = |k: usize| -> Vec<u32> { grids.get(k).and_then(|&(nx, ny)| tok.qwen_vl_image_ids(nx * ny)).unwrap_or_default() };

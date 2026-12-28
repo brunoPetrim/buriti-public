@@ -788,6 +788,11 @@ impl Repacked {
         Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, iq: None, arm: Some((kind, fl)) })
     }
 
+    /// Is it a tensor that `BURITI_ARM_PLAIN_DECODE` reads from the file for one token? (ARM64 on a core with i8mm, Q8_0 or Q6_K)
+    pub fn plain_decode(&self) -> bool {
+        cfg!(target_arch = "aarch64") && matches!(self.arm, Some((ArmKind::Q8_0 | ArmKind::Q6K, ArmFlavor::Mmla)))
+    }
+
     /// The ARM64 product of group `g` (see `gemm`): same contract, different layout and kernels.
     #[cfg(any(target_arch = "aarch64", test))]
     #[inline]

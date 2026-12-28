@@ -20,6 +20,7 @@ pub mod api;
 pub mod bigger;
 pub mod checks;
 pub mod child;
+pub mod doors;
 pub mod embed;
 pub mod extra;
 pub mod gpu;

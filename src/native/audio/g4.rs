@@ -32,11 +32,12 @@ use super::{
 };
 use crate::{
     engine::ChatMsg,
+    media_order::{place, Usual},
     native::{
         gguf::{Dtype, Gguf, Value},
         quant::dequant_row,
         tokenizer::{Tokenizer, IMAGE_MARKER},
-        vision::ops,
+        vision::gemm,
     },
 };
 
@@ -539,7 +540,7 @@ impl Lin {
             None => Cow::Borrowed(x),
         };
         let mut out = vec![0f32; n * self.w.rows];
-        ops::linear(m.bytes(&self.w), self.w.dtype, self.w.rows, self.w.cols, &xin, n, bias, &mut out);
+        gemm::linear_bytes(m.bytes(&self.w), self.w.dtype, self.w.rows, self.w.cols, &xin, n, bias, &mut out);
         if let Some(c) = clip {
             out.iter_mut().for_each(|v| *v = v.max(c[2]).min(c[3]));
         }
@@ -690,18 +691,22 @@ pub fn glu_depthwise(glu_in: &[f32], t: usize, c: usize, dw: &[f32], kernel: usi
             g[ti * c + ch] = if p == 16 { b * sig(a) } else { a * sig(b) }; // defect 16: halves swapped
         }
     }
+    // the taps by row, so that one tap is applied to all the channels at once (the same sums in the same order)
+    let mut taps = vec![0f32; kernel * c];
+    for j in 0..kernel {
+        for ch in 0..c {
+            taps[j * c + ch] = dw[ch * kernel + j];
+        }
+    }
     let mut y = vec![0f32; t * c];
     y.par_chunks_mut(c).enumerate().for_each(|(ti, row)| {
-        for (ch, yv) in row.iter_mut().enumerate() {
-            let mut s = 0f32;
-            for j in 0..kernel {
-                let idx = if p == 15 { ti as isize + j as isize - (kernel / 2) as isize } else { ti as isize + j as isize - (kernel as isize - 1) }; // defect 15: centred
-                if idx >= 0 && (idx as usize) < t {
-                    let tap = if p == 21 { kernel - 1 - j } else { j }; // defect 21: reversed taps
-                    s += dw[ch * kernel + tap] * g[idx as usize * c + ch];
-                }
+        for j in 0..kernel {
+            let idx = if p == 15 { ti as isize + j as isize - (kernel / 2) as isize } else { ti as isize + j as isize - (kernel as isize - 1) }; // defect 15: centred
+            if idx >= 0 && (idx as usize) < t {
+                let tap = if p == 21 { kernel - 1 - j } else { j }; // defect 21: reversed taps
+                let (w, x) = (&taps[tap * c..(tap + 1) * c], &g[idx as usize * c..(idx as usize + 1) * c]);
+                row.iter_mut().zip(w).zip(x).for_each(|((s, a), b)| *s += a * b);
             }
-            *yv = s;
         }
     });
     y
@@ -745,7 +750,7 @@ fn layer_forward(m: &G4Mmproj, l: &Layer, x: &mut [f32], t: usize, rel_pos: &[f3
         }
     }
     let mut rel = vec![0f32; REL_ROWS * n];
-    ops::linear(m.bytes(&l.k_rel), l.k_rel.dtype, l.k_rel.rows, l.k_rel.cols, rel_pos, REL_ROWS, None, &mut rel);
+    gemm::linear_bytes(m.bytes(&l.k_rel), l.k_rel.dtype, l.k_rel.rows, l.k_rel.cols, rel_pos, REL_ROWS, None, &mut rel);
     let mut att = vec![0f32; t * n];
     let window = if p == 9 { WINDOW - 1 } else { WINDOW }; // defect 9: one key too few
     local_attention(&q, &k, &v, &rel, t, heads, d, window, SOFTCAP, &mut att);
@@ -781,7 +786,7 @@ pub fn encode_chunk(m: &G4Mmproj, mel: &[f32], t: usize, cancel: Option<&(dyn Fn
     let cancelled = || cancel.is_some_and(|c| c());
     let (rows, t2, _) = subsample(&m.sub, mel, t, hp.n_mel);
     let mut x = vec![0f32; t2 * hp.n_embd];
-    ops::linear(m.bytes(&m.in_proj), m.in_proj.dtype, m.in_proj.rows, m.in_proj.cols, &rows, t2, None, &mut x);
+    gemm::linear_bytes(m.bytes(&m.in_proj), m.in_proj.dtype, m.in_proj.rows, m.in_proj.cols, &rows, t2, None, &mut x);
     drop(rows);
     let rel_pos = rel_positions(hp.n_embd);
     for l in &m.layers {
@@ -794,14 +799,14 @@ pub fn encode_chunk(m: &G4Mmproj, mel: &[f32], t: usize, cancel: Option<&(dyn Fn
         return Err(CANCELLED.into());
     }
     let mut y = vec![0f32; t2 * hp.out_dim];
-    ops::linear(m.bytes(&m.out_w), m.out_w.dtype, m.out_w.rows, m.out_w.cols, &x, t2, Some(m.out_b.as_slice()), &mut y);
+    gemm::linear_bytes(m.bytes(&m.out_w), m.out_w.dtype, m.out_w.rows, m.out_w.cols, &x, t2, Some(m.out_b.as_slice()), &mut y);
     if plant() != 19 {
         let mut yn = vec![0f32; y.len()];
         rms_rows(&y, hp.out_dim, None, hp.eps, &mut yn); // defect 19: no norm before the projection
         y = yn;
     }
     let mut emb = vec![0f32; t2 * hp.proj_dim];
-    ops::linear(m.bytes(&m.emb_w), m.emb_w.dtype, m.emb_w.rows, m.emb_w.cols, &y, t2, None, &mut emb);
+    gemm::linear_bytes(m.bytes(&m.emb_w), m.emb_w.dtype, m.emb_w.rows, m.emb_w.cols, &y, t2, None, &mut emb);
     if emb.iter().any(|v| !v.is_finite()) {
         return Err("the audio encoder produced non-finite values".into());
     }
@@ -851,10 +856,8 @@ fn audio_key(clips: &[AudioClip]) -> u64 {
     u64::from_le_bytes(d[..8].try_into().unwrap()) | 1
 }
 
-/// Chat prompt with audio. The model card asks for the audio AFTER the text of its message, so the marker is appended to the text. In the
-/// prompt every clip becomes `<|audio>` + one `<|audio|>` per token + `<audio|>`; the engine replaces the vectors of the middle ids.
-pub fn build_chat_prompt(tok: &Tokenizer, msgs: &[ChatMsg], clips: &[AudioClip]) -> Result<(Vec<u32>, G4AudioPrompt), String> {
-    let [begin, audio, end] = tok.gemma4_audio_marks().ok_or("this text model has no audio format (only Gemma 4)")?;
+/// Can these clips be placed in this conversation? (also used by `native::gemma4_mix`)
+pub fn check_clips(msgs: &[ChatMsg], clips: &[AudioClip]) -> Result<(), String> {
     if clips.is_empty() {
         return Err("no audio to process".into());
     }
@@ -871,6 +874,14 @@ pub fn build_chat_prompt(tok: &Tokenizer, msgs: &[ChatMsg], clips: &[AudioClip])
     if clips.iter().any(|c| msgs.get(c.msg).is_none_or(|m| m.role != "user")) {
         return Err("the audio does not point to a user message".into());
     }
+    Ok(())
+}
+
+/// Chat prompt with audio. The model card asks for the audio AFTER the text of its message, so the marker is appended to the text, unless
+/// `media_order` marked another place (`/v1`: where it was written). In the prompt every clip becomes `<|audio>` + one `<|audio|>` per token + `<audio|>`; the engine replaces the vectors of the middle ids.
+pub fn build_chat_prompt(tok: &Tokenizer, msgs: &[ChatMsg], clips: &[AudioClip]) -> Result<(Vec<u32>, G4AudioPrompt), String> {
+    let [begin, audio, end] = tok.gemma4_audio_marks().ok_or("this text model has no audio format (only Gemma 4)")?;
+    check_clips(msgs, clips)?;
     let mut order = clips.to_vec();
     order.sort_by_key(|c| c.msg); // the k-th marker of the prompt is the k-th clip in message order
     let early = plant() == 23; // defect 23: the audio before the text
@@ -878,9 +889,8 @@ pub fn build_chat_prompt(tok: &Tokenizer, msgs: &[ChatMsg], clips: &[AudioClip])
         .iter()
         .enumerate()
         .map(|(i, msg)| {
-            let text = msg.content.replace(IMAGE_MARKER, "");
-            let markers = IMAGE_MARKER.repeat(order.iter().filter(|c| c.msg == i).count());
-            ChatMsg { role: msg.role.clone(), content: if early { format!("{markers}{text}") } else { format!("{text}{markers}") } }
+            let n = order.iter().filter(|c| c.msg == i).count();
+            ChatMsg { role: msg.role.clone(), content: place(&msg.content, n, IMAGE_MARKER, if early { Usual::Before } else { Usual::After }) }
         })
         .collect();
     let expand = |k: usize| -> Vec<u32> {

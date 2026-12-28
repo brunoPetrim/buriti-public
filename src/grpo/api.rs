@@ -117,6 +117,16 @@ pub struct View {
     pub secs: f64,
     pub eta_s: Option<u64>,
     pub reward_lines: Vec<String>,
+    /// the best answer of the last finished step and its score
+    pub best: Option<(f64, String)>,
+    /// three steps or more, and in every one all the answers of a group had the same score: nothing was learned
+    pub no_signal: bool,
+}
+
+/// A run whose groups never had two different scores: the update is zero, whatever the number of steps.
+pub fn no_signal(rows: &[Row]) -> bool {
+    let need = if super::plant56(20) { 1 } else { 3 };
+    rows.len() >= need && rows.iter().all(|r| r.zero_std_groups.is_some_and(|z| z >= 1.0))
 }
 
 pub struct Job {
@@ -185,6 +195,8 @@ impl Job {
                     v.first_mean = Some(m);
                 }
                 v.last_mean = Some(m);
+                v.best = u.best.clone();
+                v.no_signal = no_signal(&v.rows);
             }
             v.eta_s = (u.step > 0 && v.steps > u.step && u.secs > 0.0).then(|| (u.secs / u.step as f64 * (v.steps - u.step) as f64).round() as u64);
         });
@@ -289,13 +301,26 @@ pub fn spec_of(b: &StartBody, tasks: Vec<Task>) -> Result<Spec, String> {
     Ok(spec)
 }
 
+/// What is added to a question that does not ask for the form the reward looks for. Without it a model that was never told about the tags scores
+/// zero in every answer and learns nothing. The wording was chosen by trying: Qwen 2.5 0.5B wrote the tags in 9 of 12 answers with it, and in 0 to 6 of
+/// 12 with five others (the ones that asked for a sentence of thought first were the worst).
+pub const FORM: &str = "Finish with the answer inside tags, for example: <answer>5</answer>";
+
+/// The question the model gets: as it was written when it already speaks of the answer tag, else with `FORM` after it.
+pub fn asked(prompt: &str) -> String {
+    if prompt.contains(super::reward::ANSWER_OPEN) || super::plant56(21) {
+        return prompt.to_string();
+    }
+    format!("{}\n{FORM}", prompt.trim_end())
+}
+
 /// The tasks of a task file: the lines that have an expected answer (the reward needs one). The count of the lines without one is returned too.
 pub fn tasks_of(t: &crate::distill::filter::Tasks) -> (Vec<Task>, usize) {
     let mut out = Vec::new();
     let mut without = 0usize;
     for (i, p) in t.prompts.iter().enumerate() {
         match t.expected.get(i).and_then(|e| e.as_deref()).map(str::trim).filter(|e| !e.is_empty()) {
-            Some(e) => out.push(Task { id: format!("t{}", out.len()), prompt: p.clone(), expected: e.to_string() }),
+            Some(e) => out.push(Task { id: format!("t{}", out.len()), prompt: asked(p), expected: e.to_string() }),
             None => without += 1,
         }
     }
@@ -416,6 +441,8 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Start
             secs: 0.0,
             eta_s: None,
             reward_lines: spec.reward.describe(),
+            best: None,
+            no_signal: false,
         }),
         ctl: Arc::new(Control::default()),
         running: AtomicBool::new(true),
@@ -508,7 +535,7 @@ async fn status(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Val
     owner(&headers)?;
     let run = job_of(st.port).map(|j| view_json(&j)).unwrap_or(Value::Null);
     let lines = RewardSpec::arithmetic_default().describe();
-    Ok(Json(json!({ "run": run, "defaults": defaults_json(), "limits": limits_json(), "reward_lines": lines })))
+    Ok(Json(json!({ "run": run, "defaults": defaults_json(), "limits": limits_json(), "reward_lines": lines, "form": FORM })))
 }
 
 async fn pause(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {

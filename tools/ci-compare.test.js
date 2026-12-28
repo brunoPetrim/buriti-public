@@ -377,6 +377,9 @@ test("diagLines keeps only the program's per-phase lines, the last N, without pa
   assert.deepStrictEqual(R.diagLines(log, 0), []);
   assert.match(R.neonModeLine(log), /^\[native\] NEON kernels: dotprod/);
   assert.strictEqual(R.neonModeLine("nothing"), null);
+  const x86 = "[native] x86 kernels: AVX2 with AVX-512 VNNI (256-bit)\n[native] model loaded in 3.0s\n[native] x86 512-bit kernels: on (1.20x of the 256-bit ones)\n";
+  assert.strictEqual(R.neonModeLine(x86), "[native] x86 kernels: AVX2 with AVX-512 VNNI (256-bit) | [native] x86 512-bit kernels: on (1.20x of the 256-bit ones)");
+  assert.match(R.neonModeLine("[native] prompt reading through Apple's Accelerate library (BURITI_ACCELERATE=1), 32 tokens per batch"), /Accelerate/);
 });
 
 test("an empty BURITI_DIAG / BURITI_NEON_MODE (a workflow input that is off) is removed: the program tests presence, not the value", () => {

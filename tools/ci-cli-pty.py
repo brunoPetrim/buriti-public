@@ -7,7 +7,7 @@ Python 3 standard library only (pty, os, select, termios, subprocess ...): no pe
 What it does, in order (every step prints what it sent, what the terminal showed as printable text and what it expected):
   0. selftest   pure unit checks of this script, then (where `pty` exists) the pty driver against a tiny fake line editor written in Python
   1. setup      `buriti version`, the RELEASE program started on 127.0.0.1 with a throw-away data folder, profile folder and HOME, 4 threads
-  2. model      `buriti pull <catalog id>` through the CLI (the program checks the SHA-256; this script checks it again against src/catalog.rs)
+  2. model      `buriti pull <catalog id>` through the CLI (the program checks the SHA-256; this script checks it again against src/catalog/data.json)
   3. editor     the scenarios of tools/ci-cli-scenarios.json (keys, history, paste, what is stored) in ONE `buriti --cli` session, then
                 Ctrl+D on an empty line (exits 0) and the Ctrl+C sessions (D222: a typed line is dropped with `^C`, an empty line prints
                 the hint, a second Ctrl+C in a row leaves with exit status 130, any key in between disarms it; the process lives otherwise)
@@ -257,20 +257,11 @@ def screen_matches(screen, prompt, text, cursor):
 
 
 def catalog_entry(source, entry_id):
-    """{id, file, size, sha256} of one entry of src/catalog.rs (read as text), or None."""
-    m = re.search(r'id:\s*"%s",' % re.escape(entry_id), source)
-    if not m:
-        return None
-    block = source[m.end():m.end() + 1500]
-    nxt = block.find("CatalogEntry {")
-    if nxt >= 0:
-        block = block[:nxt]
-    f = re.search(r'file:\s*"([^"]+)"', block)
-    s = re.search(r"size:\s*([0-9_]+)", block)
-    h = re.search(r'sha256:\s*"([0-9a-f]{64})"', block)
-    if not (f and s and h):
-        return None
-    return {"id": entry_id, "file": f.group(1), "size": int(s.group(1).replace("_", "")), "sha256": h.group(1)}
+    """{id, file, size, sha256} of one row of the text of src/catalog/data.json, or None."""
+    for m in json.loads(source).get("models", []):
+        if m.get("id") == entry_id:
+            return dict((k, m[k]) for k in ("id", "file", "size", "sha256")) if re.match(r"[0-9a-f]{64}$", m["sha256"]) else None
+    return None
 
 
 def count_token(buf, token, start=0):
@@ -658,14 +649,14 @@ def unit_tests():
     sc4.feed("\rburiti> aço\x1b[K\x1b[1D")
     check("screen: a non-ASCII character is one column", screen_matches(sc4, "buriti> ", "aço", 2))
     check("screen_matches needs the text AND the cursor", not screen_matches(sc4, "buriti> ", "aço", 3) and not screen_matches(sc4, "buriti> ", "ao", 2))
-    sample = 'CatalogEntry {\n id: "other",\n file: "o.gguf",\n size: 1_000,\n sha256: "' + "a" * 64 + '",\n},\nCatalogEntry {\n id: "qwen2.5-0.5b",\n name: "Q",\n file: "q.gguf",\n url: "u",\n size: 491_400_032,\n sha256: "' + "b" * 64 + '",\n}'
+    sample = json.dumps({"models": [{"id": "other", "file": "o.gguf", "size": 1000, "sha256": "a" * 64}, {"id": "qwen2.5-0.5b", "name": "Q", "file": "q.gguf", "url": "u", "size": 491400032, "sha256": "b" * 64}]})
     e = catalog_entry(sample, "qwen2.5-0.5b")
     check("catalog_entry reads file, size and hash of the right entry", e == {"id": "qwen2.5-0.5b", "file": "q.gguf", "size": 491400032, "sha256": "b" * 64}, repr(e))
     check("catalog_entry: unknown id is None", catalog_entry(sample, "nope") is None)
     try:
-        with open(os.path.join(HERE, "..", "src", "catalog.rs"), encoding="utf-8") as f:
+        with open(os.path.join(HERE, "..", "src", "catalog", "data.json"), encoding="utf-8") as f:
             real = catalog_entry(f.read(), "qwen2.5-0.5b")
-        check("catalog_entry on the real src/catalog.rs finds Qwen 2.5 0.5B", real is not None and real["file"].endswith(".gguf") and real["size"] > 400000000, repr(real))
+        check("catalog_entry on the real src/catalog/data.json finds Qwen 2.5 0.5B", real is not None and real["file"].endswith(".gguf") and real["size"] > 400000000, repr(real))
     except IOError:
         pass
     g = GridScreen(10, "> ")
@@ -997,11 +988,11 @@ def run_all(args, rep, lab, scen, prompt):
     rep.section("model", "one tiny catalog model pulled through the CLI (the program checks the SHA-256; this script checks it again)")
     entry = None
     try:
-        with open(os.path.join(HERE, "..", "src", "catalog.rs"), encoding="utf-8") as f:
+        with open(os.path.join(HERE, "..", "src", "catalog", "data.json"), encoding="utf-8") as f:
             entry = catalog_entry(f.read(), args.model)
     except IOError:
         pass
-    rep.step("the catalog entry %s is found in src/catalog.rs (file, size, SHA-256)" % args.model, entry is not None, "" if entry else "no such entry; the model checks below use only the program's own check")
+    rep.step("the catalog entry %s is found in src/catalog/data.json (file, size, SHA-256)" % args.model, entry is not None, "" if entry else "no such entry; the model checks below use only the program's own check")
     rep.model = entry
     t0 = time.monotonic()
     try:

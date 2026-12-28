@@ -130,13 +130,26 @@ impl Folder {
         Ok(names.join("\n"))
     }
 
+    /// The refusal of a file that is not there, with the names of those that are: small models ask for the file they are to write, or for an
+    /// invented one, and do not look at `list_files` afterwards (seen on real models of 0.6B and 1B).
+    fn missing(&self) -> String {
+        const SHOW: usize = 12;
+        let names = self.list().unwrap_or_default();
+        let names: Vec<&str> = names.lines().filter_map(|l| l.rsplit_once(" (").filter(|(_, e)| e.ends_with(" bytes)")).map(|(n, _)| n)).collect();
+        if names.is_empty() || plant(30) {
+            return bad("there is no such file in the folder (list_files gives the names)");
+        }
+        let more = if names.len() > SHOW { ", ... (list_files gives them all)" } else { "" };
+        bad(&format!("there is no such file in the folder. The files are: {}{more}", names[..names.len().min(SHOW)].join(", ")))
+    }
+
     /// The text of a file from line `from` (1 = the first) on.
     pub fn read(&self, name: &str, from: usize) -> Result<String, String> {
         let mut path = self.root.clone();
         for p in parts(name)? {
             path.push(p);
         }
-        let real = path.canonicalize().map_err(|_| bad("there is no such file in the folder (list_files gives the names)"))?;
+        let real = path.canonicalize().map_err(|_| self.missing())?;
         // where the file REALLY is: a link that leaves the folder ends here
         if !self.allowed(&real) && !(plant(6) && name.contains("..")) {
             return Err(bad("it is outside the folder that was picked"));

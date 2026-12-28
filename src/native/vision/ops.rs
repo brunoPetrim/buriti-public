@@ -205,6 +205,127 @@ fn row_to_f32<const AVX: bool>(dtype: Dtype, bytes: &[u8], out: &mut [f32]) {
     dequant_row(dtype, bytes, out)
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+unsafe fn row_f32_avx2(dtype: Dtype, bytes: &[u8], out: &mut [f32]) {
+    row_to_f32::<true>(dtype, bytes, out)
+}
+
+/// A row of weights as f32, with F16C when the processor has it (the loader of `gemm::linear`).
+pub fn row_f32(dtype: Dtype, bytes: &[u8], out: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        // SAFETY: `has_avx2()` confirmed AVX2, FMA and F16C.
+        return unsafe { row_f32_avx2(dtype, bytes, out) };
+    }
+    row_to_f32::<false>(dtype, bytes, out)
+}
+
+/// Planted bugs of the a69 tests (`BURITI_PLANT_A69_ATTEND=n`): 1 the last key of an odd number is skipped; 2 the weighted sum loses the values after the
+/// last group of four; 3 the scale is left out; 4 every head reads the first one.
+#[cfg(test)]
+fn plant69() -> u32 {
+    static P: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *P.get_or_init(|| std::env::var("BURITI_PLANT_A69_ATTEND").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn plant69() -> u32 {
+    0
+}
+
+/// Where the keys (or values) of the heads are: value `i` of head `h` at position `s` is at `h * head + s * step + i`.
+#[derive(Clone, Copy)]
+pub struct Heads {
+    pub head: usize,
+    pub step: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn attend_head<const AVX: bool>(q: &[f32], k: &[f32], v: &[f32], step: usize, n: usize, scale: f32, o: &mut [f32], sc: &mut [f32]) {
+    let d = q.len();
+    let n_keys = if plant69() == 1 { n & !1 } else { n };
+    let scale = if plant69() == 3 { 1.0 } else { scale };
+    let mut s = 0;
+    while s < n_keys {
+        let m = (n_keys - s).min(4);
+        let r = dot4::<AVX>(
+            q,
+            std::array::from_fn(|j| {
+                let at = (s + j.min(m - 1)) * step;
+                &k[at..at + d]
+            }),
+        );
+        for j in 0..m {
+            sc[s + j] = r[j] * scale;
+        }
+        s += m;
+    }
+    sc[n_keys..n].fill(f32::NEG_INFINITY);
+    vmath::softmax(&mut sc[..n]);
+    o.fill(0.0);
+    let mut s = 0;
+    // four positions per pass over the output: the same sum in the same order as one by one
+    while s + 4 <= n {
+        let p: [f32; 4] = [sc[s], sc[s + 1], sc[s + 2], sc[s + 3]];
+        let (a, b) = (&v[s * step..s * step + d], &v[(s + 1) * step..(s + 1) * step + d]);
+        let (c, e) = (&v[(s + 2) * step..(s + 2) * step + d], &v[(s + 3) * step..(s + 3) * step + d]);
+        for i in 0..d {
+            o[i] = o[i] + p[0] * a[i] + p[1] * b[i] + p[2] * c[i] + p[3] * e[i];
+        }
+        s += 4;
+    }
+    while s < n && plant69() != 2 {
+        let vs = &v[s * step..s * step + d];
+        for i in 0..d {
+            o[i] += sc[s] * vs[i];
+        }
+        s += 1;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "avx2,fma,f16c")]
+unsafe fn attend_head_avx2(q: &[f32], k: &[f32], v: &[f32], step: usize, n: usize, scale: f32, o: &mut [f32], sc: &mut [f32]) {
+    attend_head::<true>(q, k, v, step, n, scale, o, sc)
+}
+
+/// The attention of ONE query vector (all heads) over `n` positions: `out[h] = softmax(q_h . k_s * scale) v_s` (the decoder of Whisper). The heads are shared
+/// among the threads when there is enough work; the result does not depend on that.
+#[allow(clippy::too_many_arguments)]
+pub fn attend_query(q: &[f32], k: &[f32], v: &[f32], n: usize, n_head: usize, scale: f32, at: Heads, out: &mut [f32]) {
+    attend_query_isa(has_avx2(), q, k, v, n, n_head, scale, at, out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn attend_query_isa(avx: bool, q: &[f32], k: &[f32], v: &[f32], n: usize, n_head: usize, scale: f32, at: Heads, out: &mut [f32]) {
+    assert!(n_head > 0 && q.len() == out.len() && q.len() % n_head == 0);
+    if n == 0 {
+        return out.fill(0.0);
+    }
+    let d = q.len() / n_head;
+    let one = |h: usize, o: &mut [f32]| {
+        let mut sc = vec![0f32; n];
+        let from = if plant69() == 4 { 0 } else { h * at.head };
+        let (qh, kh, vh) = (&q[h * d..(h + 1) * d], &k[from..], &v[from..]);
+        #[cfg(target_arch = "x86_64")]
+        if avx {
+            // SAFETY: `avx` is only true when `has_avx2()` confirmed AVX2, FMA and F16C.
+            return unsafe { attend_head_avx2(qh, kh, vh, at.step, n, scale, o, &mut sc) };
+        }
+        let _ = avx;
+        attend_head::<false>(qh, kh, vh, at.step, n, scale, o, &mut sc)
+    };
+    // below this one thread is faster than waking the others
+    if n * q.len() >= 1 << 17 {
+        out.par_chunks_mut(d).enumerate().for_each(|(h, o)| one(h, o));
+    } else {
+        out.chunks_mut(d).enumerate().for_each(|(h, o)| one(h, o));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn linear_block<const AVX: bool>(wbytes: &[u8], dtype: Dtype, rows: usize, cols: usize, rb: usize, xc: &[f32], bias: Option<&[f32]>, oc: &mut [f32]) {

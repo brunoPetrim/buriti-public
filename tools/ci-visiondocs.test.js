@@ -83,8 +83,8 @@ test("tally counts per k and per group and lists the misses", () => {
   assert.strictEqual(t.by_group.reworded.top4.fact, 0);
 });
 
-test("mmprojSha finds the hash of the SmolVLM image encoder in src/catalog.rs", () => {
-  const p = path.join(__dirname, "..", "src", "catalog.rs");
+test("mmprojSha finds the hash of the SmolVLM image encoder in src/catalog/data.json", () => {
+  const p = path.join(__dirname, "..", "src", "catalog", "data.json");
   if (!fs.existsSync(p)) return;
   assert.strictEqual(V.mmprojSha(fs.readFileSync(p, "utf8"), "smolvlm-500m"), "4b2fca922e549e9b9608f4ba56f93565dd5220e935ba5570a2a864a0fcc988a6");
   assert.strictEqual(V.mmprojSha("nothing here", "smolvlm-500m"), null);

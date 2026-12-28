@@ -250,3 +250,14 @@ test("the child process is the hidden argument of the executable and the job tra
   assert.ok(main.includes("grpo::child::CHILD_ARG") && main.includes("grpo::child::child_main()"), "main.rs starts the child");
   assert.ok(!/\.arg\(.*tasks/.test(CHILDRS), "the tasks are not put on the command line");
 });
+
+test("the lines of the rules, as reward.rs writes them, have a text of the page with their numbers", () => {
+  const rs = readIf("src", "grpo", "reward.rs");
+  const lines = [...rs.matchAll(/format!\("([+-]\{(?:weight|per_token)\} [^"]*)"\)/g)].map((m) => m[1].replace(/\{weight\}/g, "0.5").replace("{per_token}", "0.002").replace("{free_tokens}", "32").replace("{max_penalty}", "0.5").replace(/\{\w+_OPEN\}|\{\w+_CLOSE\}/g, "<x>"));
+  assert.equal(lines.length, 3, "one line for each rule of reward.rs");
+  const got = lines.map((l) => L.ruleOf(l));
+  assert.deepEqual(got.map((r) => r && r.key), ["grp_rule_exact", "grp_rule_format", "grp_rule_length"]);
+  assert.equal(got[1].o.w, "0.5");
+  assert.deepEqual([got[2].o.w, got[2].o.n, got[2].o.max], ["0.002", "32", "0.5"]);
+  assert.equal(L.ruleOf("another line"), null);
+});

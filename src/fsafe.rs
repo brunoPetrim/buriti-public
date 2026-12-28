@@ -42,18 +42,25 @@ pub fn write_atomic_secret(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_atomic_opts(path, data, true, true)
 }
 
+/// A file that these options create is `0600` on Unix (nothing on Windows; an existing file keeps its mode).
+pub fn owner_only_mode(o: &mut OpenOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = o;
+}
+
 fn write_atomic_opts(path: &Path, data: &[u8], private: bool, secret: bool) -> std::io::Result<()> {
     let tmp = tmp_name(path);
     let r = (|| {
         let mut o = OpenOptions::new();
         o.write(true).create_new(true);
-        #[cfg(unix)]
         if private {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600);
+            owner_only_mode(&mut o);
         }
-        #[cfg(not(unix))]
-        let _ = private;
         let mut f = o.open(&tmp)?;
         if secret {
             let _ = crate::winacl::owner_only(&tmp);
@@ -215,7 +222,10 @@ pub fn lock_wait(path: &Path, wait: Duration) -> Result<FileLock, String> {
         #[cfg(not(unix))]
         let _ = existed;
     }
-    let f = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lp).map_err(|e| format!("Could not open the lock file {}: {e}", lp.display()))?;
+    let mut o = OpenOptions::new();
+    o.read(true).write(true).create(true).truncate(false);
+    owner_only_mode(&mut o);
+    let f = o.open(&lp).map_err(|e| format!("Could not open the lock file {}: {e}", lp.display()))?;
     let t0 = Instant::now();
     loop {
         match f.try_lock() {
@@ -315,6 +325,9 @@ mod tests {
         let sub = d.join("a").join("b");
         ensure_private_dir(&sub).unwrap();
         assert_eq!(mode(&sub), 0o700);
+        // the lock file next to it (found loose by the "Help us" run on Linux and macOS, 2026-12-27)
+        drop(lock(&f).unwrap());
+        assert_eq!(mode(&lock_path(&f)), 0o600, "the lock file");
         // a folder that cannot be read back (missing) never fails the write's chmod step
         tighten_dir(&d.join("missing"));
         let _ = std::fs::remove_dir_all(d);

@@ -77,7 +77,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # 90, not 60 (2026-12-24): the macOS Apple Silicon runner needed 33 min to build and 5 to test (run 51161312148, 2026-12-22), then 38.5 min to build and 5.6 to test
     # with the benchmarks and checks after them (run 51669731486): 60 left no margin, and a job cut by the limit leaves the test phase missing ("required phase failed or missing: test")
-    timeout-minutes: 90
+    # 150 since 2026-12-27: run 52155755912 built for 86 min, passed all its tests and was cut 2 min later by the limit of 90
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -102,6 +103,8 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
+          # macOS: 7 GB of RAM. With debug information and two big executables compiled at once it swaps: 49 to 86 min here, 15 to 17 in validate-metal
+          if [ "$RUNNER_OS" = macOS ]; then echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"; fi
       # ---- the CI report (tools/ci-report.js, docs/CI.md): every step below is run through it, which saves the output and the exit code
       # and ALWAYS lets the job go on, so the report exists even when a step fails. The last step (gate) fails the job if build or tests failed.
       # Nothing is downloaded: no models, no third-party binaries. The optional steps only run the project's own ignored tests.
@@ -136,7 +139,10 @@ jobs:
         run: CARGO_HOME="$RUNNER_TEMP/no-cargo-home" node tools/gen-third-party-notices.js --check --strict
       - name: Build the tests
         shell: bash
-        run: node tools/ci-report.js run build -- cargo test --locked --no-run
+        # macOS: the unit tests first, alone, so that two big compilations never share the 7 GB; the other systems build everything at once
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run; fi
+          node tools/ci-report.js run build -- cargo test --locked --no-run
       - name: Tests (the project's dev profile, which is already opt-level 3)
         if: always()
         shell: bash
@@ -250,6 +256,8 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
+          # macOS: 7 GB of RAM. With debug information and two big executables compiled at once it swaps: 49 to 86 min here, 15 to 17 in validate-metal
+          if [ "$RUNNER_OS" = macOS ]; then echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"; fi
       # ---- the CI report (tools/ci-report.js, docs/CI.md): the same steps as the other systems, so Windows has a report block too.
       # Every step is run through the script, which saves the output and the exit code and ALWAYS lets the job go on; the last step (gate)
       # fails the job if the build or the tests failed. Nothing is downloaded. Only the Unix and ARM64 steps are left out.
@@ -261,7 +269,10 @@ jobs:
           { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
       - name: Build the tests
         shell: bash
-        run: node tools/ci-report.js run build -- cargo test --locked --no-run
+        # macOS: the unit tests first, alone, so that two big compilations never share the 7 GB; the other systems build everything at once
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run; fi
+          node tools/ci-report.js run build -- cargo test --locked --no-run
       - name: Tests (the project's dev profile, which is already opt-level 3)
         if: always()
         shell: bash
@@ -326,6 +337,8 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
+          # macOS: 7 GB of RAM. With debug information and two big executables compiled at once it swaps: 49 to 86 min here, 15 to 17 in validate-metal
+          if [ "$RUNNER_OS" = macOS ]; then echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"; fi
       # ---- the CI report (tools/ci-report.js, docs/CI.md): every step below is run through it, which saves the output and the exit code
       # and ALWAYS lets the job go on, so the report exists even when a step fails. The last step (gate) fails the job if build or tests failed.
       # Nothing is downloaded: no models, no third-party binaries. The optional steps only run the project's own ignored tests.
@@ -337,7 +350,10 @@ jobs:
           { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
       - name: Build the tests
         shell: bash
-        run: node tools/ci-report.js run build -- cargo test --locked --no-run
+        # macOS: the unit tests first, alone, so that two big compilations never share the 7 GB; the other systems build everything at once
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run; fi
+          node tools/ci-report.js run build -- cargo test --locked --no-run
       - name: Tests (the project's dev profile, which is already opt-level 3)
         if: always()
         shell: bash

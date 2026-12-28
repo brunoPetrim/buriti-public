@@ -4,7 +4,7 @@ use super::*;
 use crate::native::{
     gguf::Gguf,
     kernels::{dot_row_q, dot_row_q_x4, dot_row_q_x8},
-    quant::{dequant_row, dot_row},
+    quant::{dequant_row, dot_f32, dot_row},
 };
 
 /// (format, ggml type id)
@@ -601,5 +601,22 @@ fn bench_ik_pair() {
 fn sign7_table_equals_ksigns_then_bits64() {
     for i in 0..128usize {
         assert_eq!(SIGN7[i], BITS64[KSIGNS_IQ2XS[i] as usize], "index {i}");
+    }
+}
+
+/// a69: the bytes of a F32 row, aligned or not, give exactly the sum of `dot_f32`, tail included, and a sum near the f64 one.
+#[test]
+fn a69_f32_row_equals_dot_f32() {
+    let mut rng = Rng(0xA69);
+    let mut one = || (rng.next() % 20001) as f32 / 10000.0 - 1.0;
+    for n in [1usize, 7, 8, 9, 31, 256, 1536, 1543] {
+        let w: Vec<f32> = (0..n).map(|_| one()).collect();
+        let x: Vec<f32> = (0..n).map(|_| one()).collect();
+        let mut bytes = vec![0u8]; // one byte before the row: not aligned
+        w.iter().for_each(|v| bytes.extend_from_slice(&v.to_le_bytes()));
+        let got = dot_row(Dtype::F32, &bytes[1..], &x);
+        assert_eq!(got.to_bits(), dot_f32(&w, &x).to_bits(), "{n}");
+        let exact: f64 = w.iter().zip(&x).map(|(a, b)| *a as f64 * *b as f64).sum();
+        assert!((got as f64 - exact).abs() < 1e-4, "{n}: {got} {exact}");
     }
 }

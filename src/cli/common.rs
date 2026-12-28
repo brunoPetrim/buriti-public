@@ -79,6 +79,13 @@ pub async fn resolve_model(client: &Client, wanted: &str) -> Result<String, CliE
     pick_model(&model_names(&list), wanted)
 }
 
+/// The path of the model in use when `wanted` is its file name (with or without `.gguf`, any case).
+pub fn current_by_name(model_path: &str, wanted: &str) -> Option<String> {
+    let name = model_path.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    let w = wanted.trim().to_lowercase();
+    (!w.is_empty() && (name == w || name == format!("{w}.gguf"))).then(|| model_path.to_string())
+}
+
 /// Makes `wanted` (an installed name, or the absolute path of a .gguf) the model in use. The engine is not restarted when it already is.
 pub async fn select_model(client: &Client, wanted: &str) -> Result<String, CliError> {
     let mut s = client.get("/api/settings").await?;
@@ -89,9 +96,17 @@ pub async fn select_model(client: &Client, wanted: &str) -> Result<String, CliEr
         }
         (String::new(), wanted.to_string())
     } else {
-        (resolve_model(client, wanted).await?, String::new())
+        match resolve_model(client, wanted).await {
+            Ok(n) => (n, String::new()),
+            // a model used from another folder is not in the list of installed ones, but the API and `ps` call it by its file name
+            Err(e) => match current_by_name(s["model_path"].as_str().unwrap_or(""), wanted) {
+                Some(p) => (String::new(), p),
+                None => return Err(e),
+            },
+        }
     };
-    let shown = if is_path { wanted.to_string() } else { name.clone() };
+    let is_path = is_path || !path.is_empty();
+    let shown = if is_path { path.clone() } else { name.clone() };
     let same = s["model"].as_str() == Some(name.as_str()) && s["model_path"].as_str() == Some(path.as_str());
     if !same {
         s["model"] = json!(name);

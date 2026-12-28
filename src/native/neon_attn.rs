@@ -520,21 +520,19 @@ fn chk_plant(n: u8) -> bool {
 }
 
 /// Pure decision (ROADMAP 103): why the NEON attention must NOT run, or `None` when it may (the self-test still decides after that).
-/// `no_attn`: `BURITI_NO_NEON_ATTN=1` (always wins); `force_off`: `BURITI_NEON_ATTN=0` (diagnostic). Since 2026-12-24 (second step) the attention is ON by
-/// default also on macOS, but there it runs under the runtime check of `needs_check` (the kernel gave a wrong first token for SEA-LION v4 4B on the
-/// M1 and the cause is not known; Linux ARM64 matched the golden and runs with no check). `macos` is an argument only so that the tests can ask.
+/// `no_attn`: `BURITI_NO_NEON_ATTN=1` (always wins); `force_off`: `BURITI_NEON_ATTN=0` (diagnostic). On by default everywhere since 0.9.6 (owner,
+/// 2026-12-27): on the M1 of the CI it answers 2.2 times faster (Qwen3 0.6B, 18.5 to 41.2 tokens per second), and the one text that changed with it
+/// (SEA-LION v4 4B, prompt `pt`) changes just as often on x86 with random noise of 1e-6 (D516), so it is no evidence of a defect; the kernel is not
+/// proven free of one either. On macOS it therefore keeps the runtime check of `needs_check`. `macos` is an argument only so that the tests can ask.
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
-pub(crate) fn off_reason(macos: bool, no_attn: bool, force_off: bool, opt_in: bool) -> Option<&'static str> {
+pub(crate) fn off_reason(macos: bool, no_attn: bool, force_off: bool) -> Option<&'static str> {
     if no_attn && !a45_plant(1) {
         return Some("BURITI_NO_NEON_ATTN=1");
     }
     if force_off && !a45_plant(2) {
         return Some("BURITI_NEON_ATTN=0");
     }
-    if macos && !opt_in && !a45_plant(3) {
-        return Some("macOS default: the cause of the SEA-LION error on the M1 is unknown; BURITI_NEON_ATTN=1 turns it on");
-    }
-    if a45_plant(4) && !macos {
+    if (a45_plant(3) && macos) || (a45_plant(4) && !macos) {
         return Some("planted");
     }
     None
@@ -731,7 +729,7 @@ pub fn enabled() -> bool {
                 return false;
             }
             let var = |n: &str, want: &str| std::env::var(n).map(|v| v == want).unwrap_or(false);
-            if let Some(why) = off_reason(cfg!(target_os = "macos"), var("BURITI_NO_NEON_ATTN", "1"), var("BURITI_NEON_ATTN", "0"), var("BURITI_NEON_ATTN", "1") || var("BURITI_DIAG_NEON_ATTN", "1")) {
+            if let Some(why) = off_reason(cfg!(target_os = "macos"), var("BURITI_NO_NEON_ATTN", "1"), var("BURITI_NEON_ATTN", "0")) {
                 eprintln!("[native] NEON attention (f16 KV cache): off ({why}, the scalar attention runs)");
                 return false;
             }
@@ -803,7 +801,7 @@ mod tests {
     fn a45_neonattn_default_table() {
         // (macos, no_attn, force_off) -> off?
         let table = [
-            (true, false, false, true),
+            (true, false, false, false),
             (true, false, true, true),
             (true, true, false, true),
             (true, true, true, true),
@@ -813,12 +811,10 @@ mod tests {
             (false, true, true, true),
         ];
         for (macos, no, off, expect) in table {
-            assert_eq!(off_reason(macos, no, off, false).is_some(), expect, "macos={macos} BURITI_NO_NEON_ATTN={no} BURITI_NEON_ATTN=0:{off}");
+            assert_eq!(off_reason(macos, no, off).is_some(), expect, "macos={macos} BURITI_NO_NEON_ATTN={no} BURITI_NEON_ATTN=0:{off}");
         }
-        assert!(off_reason(true, false, true, false).unwrap().contains("BURITI_NEON_ATTN=0"), "the reason names the switch");
-        assert!(off_reason(false, true, false, false).unwrap().contains("BURITI_NO_NEON_ATTN"));
-        assert!(off_reason(true, false, false, true).is_none(), "macOS opt-in (BURITI_NEON_ATTN=1 or the diag) turns it on");
-        assert!(off_reason(true, true, false, true).is_some(), "BURITI_NO_NEON_ATTN always wins");
+        assert!(off_reason(true, false, true).unwrap().contains("BURITI_NEON_ATTN=0"), "the reason names the switch");
+        assert!(off_reason(false, true, false).unwrap().contains("BURITI_NO_NEON_ATTN"));
         // (macos, BURITI_NEON_ATTN=1, BURITI_DIAG_NEON_ATTN=1) -> is the runtime check applied?
         for (macos, force_on, diag, expect) in [
             (true, false, false, true),

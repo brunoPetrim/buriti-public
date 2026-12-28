@@ -13,6 +13,8 @@
 //! * `BURITI_SPIN_POOL_US=n` (1..=2000): the decode matrix-vector product of a repacked tensor runs on a small pool of threads that
 //!   SPIN for `n` microseconds after a job before they park, instead of the rayon pool whose workers sleep between the many small jobs
 //!   of one token. Every 8-row group is computed by the same code, so the bytes cannot change; busy pool = rayon path.
+//! * `BURITI_ARM_PLAIN_DECODE=1` (a69): with one activation the repacked Q8_0 and Q6_K tensors are read from the FILE with the plain `sdot`
+//!   kernel, which is faster there on a Neoverse; the prompt keeps the repacked copy. Same bits. It costs memory: both copies are in use.
 //! * `BURITI_DECODE_ROWS=n` (a multiple of 8, 8..=256, default 16): rows per task of that product.
 //!
 //! **What was and was not shown (read this first).** Nothing here ran on ARM hardware and no speed was measured. Shown on the
@@ -42,10 +44,12 @@ pub(crate) struct Switches {
     pub decode_ilp: bool,
     /// Two activations per pass over the decoded weights.
     pub m1_tile: bool,
+    /// One token at a time, the repacked Q8_0 and Q6_K tensors are read from the file with the plain `sdot` kernel (`BURITI_ARM_PLAIN_DECODE=1`).
+    pub plain_decode: bool,
 }
 
 impl Switches {
-    pub(crate) const OFF: Switches = Switches { prefetch: 0, spin_us: 0, decode_rows: DEFAULT_DECODE_ROWS, decode_ilp: false, m1_tile: false };
+    pub(crate) const OFF: Switches = Switches { prefetch: 0, spin_us: 0, decode_rows: DEFAULT_DECODE_ROWS, decode_ilp: false, m1_tile: false, plain_decode: false };
 }
 
 fn parse_prefetch(v: Option<&str>) -> usize {
@@ -76,10 +80,10 @@ fn parse_flag(v: Option<&str>) -> bool {
 
 /// The switches from the five raw values (a pure function: what the tests exercise).
 pub(crate) fn from_values(prefetch: Option<&str>, spin: Option<&str>, rows: Option<&str>, ilp: Option<&str>, tile: Option<&str>) -> Switches {
-    let mut s = Switches { prefetch: parse_prefetch(prefetch), spin_us: parse_spin_us(spin), decode_rows: parse_rows(rows), decode_ilp: parse_flag(ilp), m1_tile: parse_flag(tile) };
+    let mut s = Switches { prefetch: parse_prefetch(prefetch), spin_us: parse_spin_us(spin), decode_rows: parse_rows(rows), decode_ilp: parse_flag(ilp), m1_tile: parse_flag(tile), plain_decode: false };
     if plant(1) {
         // planted: the candidates are ON without any switch
-        s = Switches { prefetch: 2, spin_us: 50, decode_rows: 64, decode_ilp: true, m1_tile: true };
+        s = Switches { prefetch: 2, spin_us: 50, decode_rows: 64, decode_ilp: true, m1_tile: true, plain_decode: true };
     }
     s
 }
@@ -112,9 +116,10 @@ pub(crate) fn switches() -> Switches {
     static S: OnceLock<Switches> = OnceLock::new();
     *S.get_or_init(|| {
         let g = |k: &str| std::env::var(k).ok();
-        let s = from_values(g("BURITI_ARM_PREFETCH").as_deref(), g("BURITI_SPIN_POOL_US").as_deref(), g("BURITI_DECODE_ROWS").as_deref(), g("BURITI_ARM_DECODE_ILP").as_deref(), g("BURITI_M1_TILE").as_deref());
+        let mut s = from_values(g("BURITI_ARM_PREFETCH").as_deref(), g("BURITI_SPIN_POOL_US").as_deref(), g("BURITI_DECODE_ROWS").as_deref(), g("BURITI_ARM_DECODE_ILP").as_deref(), g("BURITI_M1_TILE").as_deref());
+        s.plain_decode |= parse_flag(g("BURITI_ARM_PLAIN_DECODE").as_deref());
         if s != Switches::OFF {
-            eprintln!("[native] experimental switches ON: prefetch {} blocks, spin pool {} us, decode rows per task {}, decode ILP {}, M1 tile {}", s.prefetch, s.spin_us, s.decode_rows, s.decode_ilp, s.m1_tile);
+            eprintln!("[native] experimental switches ON: prefetch {} blocks, spin pool {} us, decode rows per task {}, decode ILP {}, M1 tile {}, plain decode {}", s.prefetch, s.spin_us, s.decode_rows, s.decode_ilp, s.m1_tile, s.plain_decode);
         }
         s
     })
@@ -409,7 +414,7 @@ mod tests {
         assert_eq!(Switches::OFF.decode_rows, 16);
         // accepted values
         let s = from_values(Some("2"), Some("50"), Some("64"), Some("1"), Some("true"));
-        assert_eq!(s, Switches { prefetch: 2, spin_us: 50, decode_rows: 64, decode_ilp: true, m1_tile: true });
+        assert_eq!(s, Switches { prefetch: 2, spin_us: 50, decode_rows: 64, decode_ilp: true, m1_tile: true, plain_decode: false });
         // refused values fall back to off / the default
         assert_eq!(from_values(Some("0"), Some("0"), Some("0"), Some("0"), Some("off")), Switches::OFF);
         assert_eq!(from_values(Some("9"), Some("99999"), Some("12"), Some("2"), Some("")), Switches::OFF);

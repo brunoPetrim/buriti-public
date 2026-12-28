@@ -174,6 +174,27 @@ fn dot_half(row: &[u8], x: &[f32], conv: fn(u16) -> f32) -> f32 {
     s
 }
 
+/// `dot_f32` on the bytes of a F32 row (they may not be aligned), with the same result. Until a69 this was one sum in strict order, which the compiler
+/// cannot vectorise: about 1 GB/s, 40% of the time to read a prompt in Gemma 4 E2B (two F32 matrices in every layer).
+#[inline(always)]
+fn dot_f32_bytes(row: &[u8], x: &[f32]) -> f32 {
+    let f = |r: &[u8], i: usize| f32::from_le_bytes([r[4 * i], r[4 * i + 1], r[4 * i + 2], r[4 * i + 3]]);
+    let mut acc = [0f32; 8];
+    let rc = row.chunks_exact(32);
+    let xc = x.chunks_exact(8);
+    let (rr, xr) = (rc.remainder(), xc.remainder());
+    for (r, xv) in rc.zip(xc) {
+        for i in 0..8 {
+            acc[i] += f(r, i) * xv[i];
+        }
+    }
+    let mut s: f32 = acc.iter().sum();
+    for (i, v) in xr.iter().enumerate() {
+        s += f(rr, i) * v;
+    }
+    s
+}
+
 /// Produto escalar com 8 acumuladores independentes (o compilador vetoriza; somar em ordem
 /// estrita impediria a vetorização).
 #[inline(always)]
@@ -219,7 +240,10 @@ pub fn dot_row(dtype: Dtype, row: &[u8], x: &[f32]) -> f32 {
     #[cfg(target_arch = "x86_64")]
     {
         if has_avx2_fma() {
-            // SAFETY: só chamamos depois de confirmar que a CPU tem AVX2 e FMA.
+            // SAFETY: só chamamos depois de confirmar que a CPU tem AVX2 e FMA (e F16C, na primeira).
+            if dtype == Dtype::F16 && has_f16c() {
+                return unsafe { dot_f16_f16c(row, x) };
+            }
             return unsafe { dot_row_avx2(dtype, row, x) };
         }
     }
@@ -239,6 +263,36 @@ fn has_avx2_fma() -> bool {
 }
 
 #[cfg(target_arch = "x86_64")]
+fn has_f16c() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| std::is_x86_feature_detected!("f16c"))
+}
+
+/// `dot_half` of a F16 row with the conversion of the CPU (8 numbers per instruction) in place of the one by bits, which took most of the time of a
+/// F16 model (a69: importance matrix, quantization, float references). Same eight sums, a product and then an addition (no FMA): the same bits.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+unsafe fn dot_f16_f16c(row: &[u8], x: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+    let n = (row.len() / 2).min(x.len());
+    let mut acc = _mm256_setzero_ps();
+    let mut i = 0;
+    while i + 8 <= n {
+        let w = _mm256_cvtph_ps(_mm_loadu_si128(row.as_ptr().add(2 * i) as *const __m128i));
+        acc = _mm256_add_ps(acc, _mm256_mul_ps(w, _mm256_loadu_ps(x.as_ptr().add(i))));
+        i += 8;
+    }
+    let mut lanes = [0f32; 8];
+    _mm256_storeu_ps(lanes.as_mut_ptr(), acc);
+    let mut s: f32 = lanes.iter().sum();
+    while i < n {
+        s += f16_to_f32(u16::from_le_bytes([row[2 * i], row[2 * i + 1]])) * x[i];
+        i += 1;
+    }
+    s
+}
+
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn dot_row_avx2(dtype: Dtype, row: &[u8], x: &[f32]) -> f32 {
     dot_row_impl(dtype, row, x)
@@ -247,7 +301,7 @@ unsafe fn dot_row_avx2(dtype: Dtype, row: &[u8], x: &[f32]) -> f32 {
 #[inline(always)]
 fn dot_row_impl(dtype: Dtype, row: &[u8], x: &[f32]) -> f32 {
     match dtype {
-        Dtype::F32 => row.chunks_exact(4).zip(x).map(|(c, v)| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) * v).sum(),
+        Dtype::F32 => dot_f32_bytes(row, x),
         Dtype::F16 => dot_half(row, x, f16_to_f32),
         Dtype::BF16 => dot_half(row, x, bf16_to_f32),
         _ => {
@@ -287,5 +341,50 @@ pub fn dequant_row(dtype: Dtype, row: &[u8], out: &mut [f32]) {
                 dequant_block(dtype, blk, &mut out[i * be..(i + 1) * be]);
             }
         }
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod f16c_tests {
+    use super::*;
+
+    /// The conversion of the CPU and the one by bits give the same bits, for every finite f16 (subnormal too) and for rows of any length.
+    #[test]
+    fn a69_the_f16_row_with_f16c_gives_the_same_bits() {
+        if !(std::is_x86_feature_detected!("f16c") && has_avx2_fma()) {
+            return;
+        }
+        let all: Vec<u16> = (0..=u16::MAX).filter(|h| h & 0x7C00 != 0x7C00).collect();
+        let mut s = 0x9E37_79B9u32;
+        let mut next = || {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s
+        };
+        let mut at = 0;
+        while at < all.len() {
+            let n = (1 + next() as usize % 71).min(all.len() - at);
+            let row: Vec<u8> = all[at..at + n].iter().flat_map(|h| h.to_le_bytes()).collect();
+            let x: Vec<f32> = (0..n).map(|_| next() as i32 as f32 / 1e9).collect();
+            let (a, b) = (unsafe { dot_f16_f16c(&row, &x) }, dot_half(&row, &x, f16_to_f32));
+            assert_eq!(a.to_bits(), b.to_bits(), "at {at}, {n} numbers: {a} {b}");
+            assert_eq!(dot_row(Dtype::F16, &row, &x).to_bits(), b.to_bits());
+            at += n;
+        }
+        // time of one row of 4096 numbers, for the reader of the log (no limit on it)
+        let row: Vec<u8> = (0..4096).flat_map(|i| all[i * 7 % all.len()].to_le_bytes()).collect();
+        let x: Vec<f32> = (0..4096).map(|_| next() as i32 as f32 / 1e9).collect();
+        let time = |f: &dyn Fn() -> f32| {
+            let t = std::time::Instant::now();
+            let mut z = 0f32;
+            for _ in 0..2000 {
+                z += std::hint::black_box(f());
+            }
+            (t.elapsed().as_secs_f64() * 1e6 / 2000.0, z)
+        };
+        let (old, _) = time(&|| unsafe { dot_row_avx2(Dtype::F16, &row, std::hint::black_box(&x)) });
+        let (new, _) = time(&|| unsafe { dot_f16_f16c(&row, std::hint::black_box(&x)) });
+        eprintln!("F16 row of 4096: {old:.2} us by bits, {new:.2} us with F16C ({:.1}x)", old / new);
     }
 }

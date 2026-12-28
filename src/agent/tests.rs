@@ -6,7 +6,8 @@
 //! model without its label; 12 no time limit; 13 no token limit; 14 a result is not cut; 15 a full context is not shortened; 16 the routes accept the
 //! network (`http_tests.rs`); 17 the program's own data inside the folder can be read; 18 the question shows cut arguments; 19 a tool that is not ticked is
 //! offered; 20 Stop is ignored while a tool runs; 21 an answer given before any tool was used is taken; 22 and nothing says that it was not looked up; 23 a tool
-//! that writes or sends can be the first one after that; 24 or without it.
+//! that writes or sends can be the first one after that; 24 or without it; 25 an answer without a file is not questioned; 26 and nothing says that there is no
+//! file; 27 a refused write counts as a file.
 
 use std::{
     path::PathBuf,
@@ -321,6 +322,73 @@ async fn a67_an_answer_before_any_tool_is_asked_again_and_then_marked() {
     let v = go(&m, &Bench::default(), &Limits::default(), &board()).await;
     assert_eq!((v["status"].as_str(), v["answer"].as_str()), (Some("done"), Some("still made up")));
     assert!(m.prompts()[1].contains("you used none of the tools") && notes(&v).contains("err_agent_n_unchecked"), "{v}");
+}
+
+#[tokio::test]
+async fn a69_an_answer_without_a_file_is_asked_again_and_then_marked() {
+    async fn run(m: Script, t: &Tmp, write: bool, allow: Option<bool>) -> (Value, Vec<String>, String) {
+        let mut r = nothing(Script::json(&[]));
+        (r.folder, r.read, r.write) = (Some(Arc::new(t.folder())), true, write);
+        let b = board();
+        let hand = allow.map(|a| tokio::spawn(press(b.clone(), a)));
+        tokio::time::timeout(PATIENCE, super::run("write the list to a file", &m, &r, &Limits::default(), false, &b)).await.expect("the run did not end");
+        if let Some(h) = hand {
+            h.abort();
+        }
+        (b.view(), m.prompts(), b.log_text())
+    }
+    let (list, lie) = (json!({ "action": "list_files", "args": {} }), answer("I saved it in list.md."));
+    let write = |n: &str| json!({ "action": "write_file", "args": { "name": n, "content": "the list" } });
+    let last = |v: &Value| v["entries"].as_array().unwrap().iter().rev().find(|e| e["kind"] == "answer").cloned().unwrap();
+    let t = Tmp::new();
+    // it says so twice: the answer is kept, and the program says what it knows
+    let (v, p, log) = run(Script::json(&[list.clone(), lie.clone(), lie.clone()]), &t, true, None).await;
+    assert_eq!((v["status"].as_str(), v["answer"].as_str()), (Some("done"), Some("I saved it in list.md.")), "{v}");
+    assert!(p.len() == 3 && p[2].contains("no file was written so far"), "asked once: {p:?}");
+    assert!(last(&v)["note2"].as_str().is_some_and(|s| s.contains("err_agent_n_no_file")) && log.contains("No file was written in this run"), "{v}");
+    // asked, it writes: no note
+    let (v, _, _) = run(Script::json(&[list.clone(), lie.clone(), write("list.md"), lie.clone()]), &t, true, Some(true)).await;
+    assert_eq!(calls(&v), vec![pair("list_files", "ok"), pair("write_file", "ok")], "{v}");
+    assert!(last(&v).get("note2").is_none() && t.0.join("work/list.md").exists(), "{v}");
+    // the person refused: not asked again, and marked
+    let (v, p, _) = run(Script::json(&[list.clone(), write("no.md"), lie.clone()]), &t, true, Some(false)).await;
+    assert!(p.len() == 3 && !v.to_string().contains("err_agent_n_file_again") && last(&v)["note2"].as_str().is_some_and(|s| s.contains("err_agent_n_no_file")), "{v}");
+    // writing was not ticked: nothing changes
+    let (v, p, _) = run(Script::json(&[list, answer("There are two files.")]), &t, false, None).await;
+    assert!(p.len() == 2 && last(&v).get("note2").is_none(), "{v}");
+}
+
+/// Numbers that nothing gave are not written at the first try: the model is sent to read; when it insists, the answer says so. A number of the
+/// task, a text without numbers and a number that came after a reading are written at once.
+#[tokio::test]
+async fn a69_invented_numbers_are_sent_back_once_and_then_marked() {
+    async fn run(goal: &str, m: Script, t: &Tmp) -> (Value, Vec<String>) {
+        let mut r = nothing(Script::json(&[]));
+        (r.folder, r.read, r.write) = (Some(Arc::new(t.folder())), true, true);
+        let b = board();
+        let hand = tokio::spawn(press(b.clone(), true));
+        tokio::time::timeout(PATIENCE, super::run(goal, &m, &r, &Limits::default(), false, &b)).await.expect("the run did not end");
+        hand.abort();
+        (b.view(), m.prompts())
+    }
+    let list = json!({ "action": "list_files", "args": {} });
+    let write = |n: &str, c: &str| json!({ "action": "write_file", "args": { "name": n, "content": c } });
+    let marked = |v: &Value| v["entries"].as_array().unwrap().iter().any(|e| e["kind"] == "answer" && e["note2"].as_str().is_some_and(|s| s.contains("err_agent_n_invented")));
+    let t = Tmp::new();
+    std::fs::write(t.0.join("work/bills.txt"), "bill 12345 open").unwrap();
+    let read = json!({ "action": "read_file", "args": { "name": "bills.txt" } });
+    // insists: written, and marked
+    let (v, p) = run("list the open bills in a file", Script::json(&[list.clone(), write("z.txt", "12345"), write("z.txt", "12345 "), answer("Saved.")]), &t).await;
+    assert!(p.len() == 4 && p[2].contains("the numbers 12345 are not in the task"), "{p:?}");
+    assert!(marked(&v) && t.0.join("work/z.txt").exists(), "{v}");
+    // sent back, it reads: written, no mark
+    let (v, _) = run("list the open bills in a file", Script::json(&[list.clone(), write("b.txt", "12345"), read, write("b.txt", "12345 "), answer("Saved.")]), &t).await;
+    assert!(!marked(&v) && calls(&v).len() == 3 && t.0.join("work/b.txt").exists(), "{v}");
+    // a number of the task, and a text without numbers
+    for (goal, name, text) in [("write 2027 in a file", "c.txt", "2027"), ("write a line in a file", "d.txt", "a line, 1 only")] {
+        let (v, p) = run(goal, Script::json(&[list.clone(), write(name, text), answer("Saved.")]), &t).await;
+        assert!(p.len() == 3 && !marked(&v) && t.0.join("work").join(name).exists(), "{v}");
+    }
 }
 
 #[tokio::test]
@@ -655,4 +723,23 @@ fn external_tools_get_safe_names_and_ask() {
     assert_eq!(d.iter().map(|x| (x.name.as_str(), x.asks)).collect::<Vec<_>>(), vec![("x_s_write_file", true), ("x_s_a_b", false), ("x_s_a_b_2", true)]);
     assert!(d.iter().all(|x| x.description.contains("external program Notes") && x.description.len() < 420 && x.source == "Notes"));
     assert!(toolbox::picked(&["s/off".into()], on.clone()).is_err() && toolbox::picked(&["s/none".into()], on).is_err());
+}
+
+#[test]
+fn a69_a_missing_file_is_refused_with_the_names_of_those_that_are_there() {
+    let dir = std::env::temp_dir().join(format!("buriti-a69-missing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = super::files::Folder::open(dir.to_str().unwrap(), Vec::new()).unwrap();
+    assert!(f.read("total.txt", 1).unwrap_err().contains("list_files gives the names"), "an empty folder has no names to give");
+    std::fs::write(dir.join("invoices (old).txt"), "a").unwrap();
+    std::fs::write(dir.join("notes.txt"), "b").unwrap();
+    let e = f.read("total.txt", 1).unwrap_err();
+    assert!(e.contains("no such file") && e.contains("The files are: invoices (old).txt, notes.txt"), "{e}");
+    for i in 0..20 {
+        std::fs::write(dir.join(format!("x{i:02}.txt")), "c").unwrap();
+    }
+    let e = f.read("total.txt", 1).unwrap_err();
+    assert!(e.contains("x09.txt, ... (list_files gives them all)") && !e.contains("x10.txt"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

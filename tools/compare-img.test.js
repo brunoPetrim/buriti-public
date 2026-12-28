@@ -254,6 +254,7 @@ function boot(src, opts) {
     Date, JSON, Math, Set, Promise, Error, String, Number, Array, Object, Map, RegExp, Infinity, isFinite,
   };
   ctx.window = ctx;
+  ctx.evalsOpen = () => { ctx.ownOpened = true; }; // web/evals.js, tested in evals.test.js
   vm.createContext(ctx);
   vm.runInContext(PAGE_FUNCS + "\nthis.h = h; this.api = api; this.post = post;", ctx);
   const origAppend = doc.body.append.bind(doc.body);
@@ -280,11 +281,11 @@ async function tabsScenario(src) {
   assert.ok(tl && tl.getAttribute("role") === "tablist", "a tablist");
   assert.ok(tl.getAttribute("aria-label"), "the tablist has a name");
   const tabs = tl.all((n) => n.tag === "button");
-  assert.deepEqual(tabs.map((b) => b.getAttribute("role")), ["tab", "tab", "tab"]);
-  assert.deepEqual(tabs.map((b) => b.id), ["cmp-tab-text", "cmp-tab-img", "cmp-tab-vid"]);
-  assert.deepEqual(tabs.map((b) => b.getAttribute("type")), ["button", "button", "button"], "real buttons");
+  assert.deepEqual(tabs.map((b) => b.getAttribute("role")), ["tab", "tab", "tab", "tab"]);
+  assert.deepEqual(tabs.map((b) => b.id), ["cmp-tab-text", "cmp-tab-img", "cmp-tab-vid", "cmp-tab-own"]);
+  assert.deepEqual(tabs.map((b) => b.getAttribute("type")), ["button", "button", "button", "button"], "real buttons");
   assert.deepEqual(p.selected(), ["cmp-tab-text"], "the first tab is the text comparison that exists today");
-  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["0", "-1", "-1"], "one tab stop");
+  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["0", "-1", "-1", "-1"], "one tab stop");
   const tx = p.$("cmp-panel-text"), im = p.$("cmp-panel-img");
   assert.equal(tx.getAttribute("role"), "tabpanel");
   assert.equal(tx.getAttribute("aria-labelledby"), "cmp-tab-text");
@@ -300,13 +301,14 @@ async function tabsScenario(src) {
   assert.deepEqual(p.selected(), ["cmp-tab-img"]);
   assert.equal(tx.hidden, true); assert.equal(im.hidden, false);
   assert.equal(p.doc.active.id, "cmp-tab-img", "the focus follows the key");
-  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["-1", "0", "-1"]);
+  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["-1", "0", "-1", "-1"]);
   assert.ok(p.calls("/compare/images/models").length >= 1, "opening the tab loads the models");
   await p.key("Home");
   assert.deepEqual(p.selected(), ["cmp-tab-text"]); assert.equal(p.doc.active.id, "cmp-tab-text");
   assert.equal(tx.hidden, false); assert.equal(im.hidden, true);
   await p.key("End");
-  assert.deepEqual(p.selected(), ["cmp-tab-vid"], "End goes to the last tab (Video)");
+  assert.deepEqual(p.selected(), ["cmp-tab-own"], "End goes to the last tab (My questions)");
+  await p.key("ArrowLeft");
   await p.key("ArrowLeft");
   assert.deepEqual(p.selected(), ["cmp-tab-img"]);
   ev = await p.key("Tab");
@@ -555,7 +557,7 @@ const SCREEN_PLANTS = [
   ["the saved name has no seed", `return "buriti-compare-" + id + "-" + (side && side.seed != null ? side.seed : "x") + ".png";`, `return "buriti-compare-" + id + ".png";`, imagesScenario],
   ["the form stays open while it runs", `if (e) e.disabled = imgRunning(); }\n  }\n  function showImgErr`, `if (e) e.disabled = false; }\n  }\n  function showImgErr`, imagesScenario],
   ["the hidden panel stays visible", `panelText.hidden = TAB !== "text";`, ``, tabsScenario],
-  ["the tab key does not move the focus", `if (focus) ({ text: tabText, img: tabImg, vid: tabVid })[name].focus();`, ``, tabsScenario],
+  ["the tab key does not move the focus", `if (focus) ({ text: tabText, own: tabOwn, img: tabImg, vid: tabVid })[name].focus();`, ``, tabsScenario],
   ["both tabs are in the tab order", `b.setAttribute("tabindex", sel ? "0" : "-1");`, `b.setAttribute("tabindex", "0");`, tabsScenario],
   ["the tab is not marked selected", `b.setAttribute("aria-selected", String(sel));`, `b.setAttribute("aria-selected", "false");`, tabsScenario],
   ["the images load before the tab is opened", `    if (TAB === "img") activateImg();\n    if (TAB === "vid") activateVid();\n  }`, `    activateImg();\n    if (TAB === "vid") activateVid();\n  }`, tabsScenario],

@@ -2,6 +2,7 @@
 //! that are compiled into the program. Changing `web/recipes.js` and pressing F5 then shows the change at once, with no compile and no restart.
 //! It is read from the environment only (never from the web or from the settings), it serves only the fixed list of names below (so no path
 //! can be asked for), and it changes nothing when the variable is not set. The normal program never reads a file of the folder `web/`.
+//! A program compiled with `BURITI_NO_EMBED=1` (`embed.rs`) carries no copy, so there the folder `web/` of the repository is the default.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -12,24 +13,34 @@ pub const NAMES: &[&str] = &[
     "licence.js", "scores.js", "memory.js", "speak.js", "quantize.js", "qr.js", "linktest.js", "lan.js", "dev.js", "named-models.js", "helpme.js",
     "imagegen.js", "audiogen.js", "imgtools.js", "videogen.js", "videogen-create.js", "recipes-steps.js", "recipes.js", "compare.js", "machines.js",
     "chatio.js", "sheets.js", "interp.js", "lora.js", "autostart.js", "connect.js", "json-answer.js", "advisor.js", "transcribe-chat.js", "runlog.js",
-    "fit-speed.js", "remember.js", "mcp.js", "agent.js", "translate-models.js", "batchjob.js", "distill.js", "grpo.js", "guard.js", "teach.js",
+    "fit-speed.js", "remember.js", "mcp.js", "agent.js", "translate-models.js", "batchjob.js", "distill.js", "grpo.js", "guard.js", "teach.js", "evals.js",
 ];
 
 /// The folder of the variable (read once; it must exist). A line on the console says that the mode is on.
 pub fn dir() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let v = std::env::var("BURITI_WEB_DIR").ok()?;
+        let Ok(v) = std::env::var("BURITI_WEB_DIR") else { return repo_web() };
         let p = PathBuf::from(v.trim());
         if p.is_dir() {
             eprintln!("[dev] the web files are read from {} on every request (BURITI_WEB_DIR); this is for developing the interface only", p.display());
             Some(p)
         } else {
-            eprintln!("[dev] BURITI_WEB_DIR is not a folder, the web files compiled into the program are used");
-            None
+            eprintln!("[dev] BURITI_WEB_DIR is not a folder: ignored");
+            repo_web()
         }
     })
     .as_deref()
+}
+
+/// The folder without the variable: none, unless the program carries no copy of the files.
+#[cfg(not(buriti_no_embed))]
+fn repo_web() -> Option<PathBuf> {
+    None
+}
+#[cfg(buriti_no_embed)]
+fn repo_web() -> Option<PathBuf> {
+    Some(crate::embed::repo_root().join("web"))
 }
 
 /// The text of the file `name`: from `dir` when it is given, the name is one of `NAMES` and the file can be read; else the embedded copy.

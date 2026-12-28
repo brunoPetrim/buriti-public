@@ -414,7 +414,8 @@ async fn an_image_reaches_the_engine_as_tiles_of_its_message() {
     assert_eq!(status, 200, "{text}");
     let asked = fake.asked.lock().unwrap();
     let r = &asked[0];
-    assert_eq!(r.messages[1].content, "what is it?");
+    // the mark keeps the place where the picture was written (ROADMAP 62)
+    assert_eq!(r.messages[1].content, format!("{}what is it?", crate::media_order::IMAGE));
     assert_eq!(r.images.len(), 1);
     assert_eq!((r.images[0].msg, r.images[0].grid, r.images[0].tiles.len()), (1, (2, 2), 5));
     assert!(r.images[0].tiles.iter().all(|t| t.len() == 8 * 8 * 3 && t.iter().all(|&b| b == 200)));
@@ -459,7 +460,48 @@ async fn several_images_reach_the_engine_in_order() {
     let asked = fake.asked.lock().unwrap();
     let r = &asked[0];
     assert_eq!(r.images.iter().map(|i| i.msg).collect::<Vec<_>>(), vec![0, 0, 2]);
-    assert_eq!((r.messages[0].content.as_str(), r.messages[2].content.as_str()), ("first", "and this?"));
+    let m = crate::media_order::IMAGE;
+    assert_eq!(r.messages[2].content, format!("and this?{m}"), "a picture written after the text stays after it");
+    assert_eq!((r.messages[0].content.matches(m).count(), crate::media_order::scrub(&r.messages[0].content).as_str()), (2, "first"));
+}
+
+/// a69 (ROADMAP 62): a picture and a sound clip in one request keep their place in the text; a model without one of the two, or `tools`, is refused
+/// with the text it always had.
+#[tokio::test]
+async fn a69_a_picture_and_a_sound_reach_the_engine_in_the_written_order() {
+    use crate::media_order::{AUDIO, IMAGE, REFUSED};
+    let clip = crate::audio::b64_encode(&crate::audio::wav_from_samples(&vec![100; 16_000]));
+    let sound = json!({ "type": "input_audio", "input_audio": { "data": clip.clone(), "format": "wav" } });
+    let text = |s: &str| json!({ "type": "text", "text": s });
+    let body = json!({ "messages": [{ "role": "user", "content": [text("listen"), sound, text("look"), image_part(4, 4), text("answer")] }] });
+    let (port, fake) = rig(Setup::default()).await;
+    let (status, t) = post_json(port, CHAT, &body).await;
+    assert_eq!(status, 200, "{t}");
+    {
+        let asked = fake.asked.lock().unwrap();
+        let r = &asked[0];
+        assert_eq!(r.messages[0].content, format!("listen{AUDIO}look{IMAGE}answer"));
+        assert_eq!((r.images.len(), r.images[0].msg, r.audios.len(), r.audios[0].msg), (1, 0, 1, 0));
+    }
+    // the page: `media_order` says which one was attached first
+    let tile = crate::audio::b64_encode(&[9u8; 8 * 8 * 3]);
+    for (order, want) in [(json!(["image", "audio"]), format!("{IMAGE}hi{AUDIO}")), (json!(["audio", "image"]), format!("hi{AUDIO}{IMAGE}"))] {
+        let b = json!({ "messages": [{ "role": "user", "content": "hi", "images": [{ "grid": [0, 0], "tiles": [tile.clone()] }], "audios": [clip.clone()], "media_order": order }] });
+        let r = client().post(format!("http://127.0.0.1:{port}/api/chat")).header("X-Buriti-Token", "t").json(&b).send().await.unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        assert_eq!(fake.asked.lock().unwrap().last().unwrap().messages[0].content, want);
+    }
+    // refused: no eyes, no ears, tools
+    for setup in [Setup { vision: false, ..Default::default() }, Setup { audio: false, ..Default::default() }] {
+        let (port, fake) = rig(setup).await;
+        let (status, t) = post_json(port, CHAT, &body).await;
+        assert_eq!((status, message(&t).as_str()), (400, REFUSED));
+        assert!(fake.asked.lock().unwrap().is_empty());
+    }
+    let mut with_tools = body.clone();
+    with_tools["tools"] = tools();
+    let (status, t) = post_json(port, CHAT, &with_tools).await;
+    assert_eq!((status, message(&t).as_str()), (400, REFUSED));
 }
 
 /// A21-S26: images together with `tools`: the image goes to the message that carries it AFTER the template rendered the messages
@@ -484,7 +526,8 @@ async fn images_work_together_with_tools() {
     assert!(r.messages[at].content.contains("what is in this picture?"), "{:?}", r.messages);
     // the body had 6 messages; the template gives 5 (system, user, assistant, the two tool results as ONE user turn, the picture's turn)
     assert_eq!((r.messages.len(), at), (5, 4), "{:?}", r.messages);
-    assert!(r.messages.iter().all(|m| !m.content.contains('\u{E000}')), "no sentinel is left in the prompt");
+    assert!(r.messages.iter().all(|m| !m.content.contains("buriti-image-")), "no sentinel is left in the prompt");
+    assert!(r.messages[at].content.contains(&format!("what is in this picture?{}", crate::media_order::IMAGE)), "the picture stays where it was written");
     // a request that types the sentinel is not trusted: the image would be found twice
     let mut tricky = body.clone();
     tricky["messages"][1]["content"] = json!("\u{E000}buriti-image-0\u{E000}");

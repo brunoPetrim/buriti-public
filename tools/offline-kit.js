@@ -8,13 +8,14 @@
 //   node tools/offline-kit.js kit.json --kind model     only these kinds (model, model-part, mmproj, whisper-model, whisper-vad, mlx-file)
 //   node tools/offline-kit.js kit.json --id qwen3-0.6b  only this catalog id
 //   node tools/offline-kit.js kit.json --verify DIR     hash the files found in DIR and say OK / BAD / MISSING (exit 1 on BAD)
-//   node tools/offline-kit.js --catalog src/catalog.rs  the same table read from the source of catalog.rs (models, mmproj, shards)
+//   node tools/offline-kit.js --catalog src/catalog/data.json  the same table read from the source tree (models, mmproj, shards)
 // `kit.json` is what the app returns: Settings > Network > "Save the offline kit list", or GET /api/offline-kit with the
 // session token. It matches the installed version exactly; the --catalog form matches the source tree you point it at.
 // `sums` prints `<sha256>  <file>` lines that `sha256sum -c` understands (run it inside the folder with the files).
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const CATALOG = require("./catalog-data.js");
 const crypto = require("crypto");
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -37,31 +38,16 @@ function rowsFromKit(kit) {
   });
 }
 
-// ---- reading src/catalog.rs (best effort: the fields are written in a fixed order, one per line, by the maintainers)
+// ---- reading src/catalog/data.json
 function rowsFromCatalogSource(text) {
-  const rows = [];
-  const split = new Set();
-  const splitRe = /SplitModel\s*\{\s*model_id:\s*"([^"]+)",\s*parts:\s*&\[([\s\S]*?)\],\s*\},/g;
-  let m;
-  const partRe = /SplitPart\s*\{\s*file:\s*"([^"]+)",\s*url:\s*"([^"]+)",\s*size:\s*([\d_]+),\s*sha256:\s*"([0-9a-f]{64})"/g;
-  const splitParts = [];
-  while ((m = splitRe.exec(text))) {
-    split.add(m[1]);
-    let p;
-    partRe.lastIndex = 0;
-    while ((p = partRe.exec(m[2]))) splitParts.push({ kind: "model-part", id: m[1], name: m[1], file: p[1], folder: "models", size: Number(p[3].replace(/_/g, "")), sha256: p[4], url: p[2], license: "" });
-  }
-  const entryRe = /CatalogEntry\s*\{\s*id:\s*"([^"]+)",\s*name:\s*"([^"]+)",[\s\S]*?\n\s*file:\s*"([^"]+)",\s*url:\s*"([^"]+)",\s*size:\s*([\d_]+),\s*sha256:\s*"([0-9a-f]{64})"[\s\S]*?\n\s*license:\s*"([^"]*)"/g;
-  while ((m = entryRe.exec(text))) {
-    if (split.has(m[1])) continue;
-    rows.push({ kind: "model", id: m[1], name: m[2], file: m[3], folder: "models", size: Number(m[5].replace(/_/g, "")), sha256: m[6], url: m[4], license: m[7] });
-  }
-  rows.push(...splitParts);
-  const mmRe = /MmprojFile\s*\{\s*model_id:\s*"([^"]+)",\s*url:\s*"([^"]+)",\s*size:\s*([\d_]+),\s*sha256:\s*"([0-9a-f]{64})"/g;
-  while ((m = mmRe.exec(text))) {
-    const model = rows.find((r) => r.id === m[1]);
-    const base = model && model.kind === "model" ? model.file.replace(/\.gguf$/, "") : m[1];
-    rows.push({ kind: "mmproj", id: m[1], name: model ? model.name : m[1], file: base + ".mmproj.gguf", folder: "models", size: Number(m[3].replace(/_/g, "")), sha256: m[4], url: m[2], license: model ? model.license : "" });
+  const c = CATALOG.lenient(text);
+  const split = new Set(c.splits.map((s) => s.model_id));
+  const rows = c.models.filter((m) => !split.has(m.id)).map((m) => ({ kind: "model", id: m.id, name: m.name, file: m.file, folder: "models", size: m.size, sha256: m.sha256, url: m.url, license: m.license }));
+  for (const s of c.splits) for (const p of s.parts) rows.push({ kind: "model-part", id: s.model_id, name: s.model_id, file: p.file, folder: "models", size: p.size, sha256: p.sha256, url: p.url, license: "" });
+  for (const m of c.mmproj) {
+    const model = rows.find((r) => r.id === m.model_id);
+    const base = model && model.kind === "model" ? model.file.replace(/\.gguf$/, "") : m.model_id;
+    rows.push({ kind: "mmproj", id: m.model_id, name: model ? model.name : m.model_id, file: base + ".mmproj.gguf", folder: "models", size: m.size, sha256: m.sha256, url: m.url, license: model ? model.license : "" });
   }
   if (!rows.length) throw new Error("no catalog entries found in the file");
   return rows;
@@ -141,7 +127,7 @@ async function main(argv) {
   let rows;
   if (o.catalog) rows = rowsFromCatalogSource(fs.readFileSync(o.catalog, "utf8"));
   else if (o.file) rows = rowsFromKit(JSON.parse(fs.readFileSync(o.file, "utf8")));
-  else throw new Error("give the kit.json saved by the app, or --catalog src/catalog.rs (see the top of this file)");
+  else throw new Error("give the kit.json saved by the app, or --catalog src/catalog/data.json (see the top of this file)");
   rows = filter(rows, o);
   if (o.verify) {
     const res = await verify(rows, o.verify);

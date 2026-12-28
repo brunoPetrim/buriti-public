@@ -14,7 +14,7 @@
 #      update and the real background loop (it waits one interval of the machine, 10 to 20 minutes) pick them up; the battery
 #      rule on a runner that has no battery.
 # The program downloads both models ITSELF through its own route (`POST /api/catalog/download`), which checks the SHA-256 of every
-# file; the script checks the size and, against src/catalog.rs, the hash again. Data only: nothing third-party is executed, and
+# file; the script checks the size and, against src/catalog/data.json, the hash again. Data only: nothing third-party is executed, and
 # llama.cpp is NOT used here (the own engine runs both models). The result is the usual BURITI-CI-REPORT v1 block (section
 # `vision_docs`) of each job, to paste back.
 #

@@ -15,6 +15,7 @@ const R = require("./models-run.js");
 const report = require("./ci-report.js");
 
 const root = path.join(__dirname, "..");
+const { DATA } = require("./catalog-data.js");
 const WF = fs.readFileSync(path.join(root, ".github", "workflows", "validate-models.yml"), "utf8").replace(/\r\n/g, "\n"); // LF on every checkout (autocrlf makes a Windows working tree CRLF)
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
@@ -125,11 +126,10 @@ test("tie class: a sampler-adjusted divergence is 'unknown (gap on raw logits)',
 
 test("golden coverage: the report names the families that have no golden, per golden set", () => {
   const root = tmp("cm-cov-");
-  fs.mkdirSync(path.join(root, "src"));
-  const entry = (id, sha) => `CatalogEntry { id: "${id}", file: "${id}.gguf", url: "https://huggingface.co/x/${id}.gguf", size: 10, sha256: "${sha}" },`;
+  fs.mkdirSync(path.join(root, "src", "catalog"), { recursive: true });
+  const entry = (id, sha) => ({ id, file: `${id}.gguf`, url: `https://huggingface.co/x/${id}.gguf`, size: 10, sha256: sha });
   const shaA = "a".repeat(64), shaB = "b".repeat(64);
-  // catalog.rs: the first split chunk is the struct definition, entries follow
-  fs.writeFileSync(path.join(root, "src", "catalog.rs"), "struct X; CatalogEntry {} \n" + entry("qwen3-0.6b", shaA) + "\n" + entry("llama3.2-1b", shaB));
+  fs.writeFileSync(path.join(root, DATA), JSON.stringify({ models: [entry("qwen3-0.6b", shaA), entry("llama3.2-1b", shaB)] }));
   const gdir = (d, shas) => { fs.mkdirSync(path.join(root, d), { recursive: true }); shas.forEach((h, i) => fs.writeFileSync(path.join(root, d, `golden-x${i}-${h.slice(0, 12)}.json`), JSON.stringify({ schema: M.SCHEMA_GOLDEN, model: { sha256: h }, prompts: [] }))); };
   gdir("tools/fixtures/models", [shaA, shaB]);
   gdir("tools/fixtures/models-ropef64", [shaA]);
@@ -216,25 +216,25 @@ test("the repository's tables, goldens and workflow pass their own check", () =>
   assert.ok(r.families >= 10 && r.formats >= 14);
 });
 
-test("every family hash comes from src/catalog.rs and the Hub tables are pinned (teeth: a bad hash, an unpinned URL)", () => {
+test("every family hash comes from src/catalog/data.json and the Hub tables are pinned (teeth: a bad hash, an unpinned URL)", () => {
   const cat = M.loadCatalog();
   for (const f of M.FAMILIES) assert.match(cat.find((e) => e.id === f.id).sha256, /^[0-9a-f]{64}$/, f.id);
   const fmts = M.loadFormats();
   assert.ok(fmts.every((f) => /\/resolve\/[0-9a-f]{40}\//.test(f.url)));
   // plant the bugs in a copy of the repository tables
   const dir = tmp("cm-root-");
-  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "src", "catalog"), { recursive: true });
   fs.mkdirSync(path.join(dir, "tools", "fixtures", "models"), { recursive: true });
   fs.mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true });
-  const cs = fs.readFileSync(path.join(root, "src", "catalog.rs"), "utf8");
+  const cs = fs.readFileSync(path.join(root, DATA), "utf8");
   const put = (cat2, fm, wf) => {
-    fs.writeFileSync(path.join(dir, "src", "catalog.rs"), cat2);
+    fs.writeFileSync(path.join(dir, DATA), cat2);
     fs.writeFileSync(path.join(dir, "tools", "fixtures", "models", "formats.json"), JSON.stringify(fm));
     fs.writeFileSync(path.join(dir, ".github", "workflows", "validate-models.yml"), wf);
   };
   put(cs, fmts, WF);
   assert.deepStrictEqual(M.checkAll(dir).problems, [], "the copy is clean first");
-  const bad = cs.replace(new RegExp('(id: "qwen3-0.6b",[\\s\\S]*?sha256: )"[0-9a-f]{64}"'), '$1""');
+  const bad = cs.replace(new RegExp('("id": "qwen3-0.6b",[\\s\\S]*?"sha256": )"[0-9a-f]{64}"'), '$1""');
   put(bad, fmts, WF);
   assert.ok(M.checkAll(dir).problems.some((p) => /qwen3-0.6b.*SHA-256/.test(p)), "a family without a valid hash is reported");
   put(cs, fmts.map((f, i) => (i === 0 ? { ...f, url: f.url.replace(/\/resolve\/[0-9a-f]{40}\//, "/resolve/main/") } : f)), WF);
@@ -254,7 +254,7 @@ test("checkWorkflow has teeth: each rule of CLAUDE.md is caught when planted", (
     "a model in the cache": (s) => s.replace("~/.cargo/git/db", "~/.cargo/git/db\n            ${{ env.REAL_DATA }}"),
     "no public-repository condition": (s) => s.replace(/github\.event\.repository\.private == false/g, "true"),
     "a job without timeout": (s) => s.replace("timeout-minutes: 10\n", ""),
-    "llama-server downloaded": (s) => s.replace("rustc --version && cargo --version\n      - name: Record versions", "rustc --version && cargo --version\n          curl --proto '=https' -o x https://example.org/llama-server\n      - name: Record versions"),
+    "llama-server downloaded": (s) => s.replace("rustc --version && cargo --version\n", "rustc --version && cargo --version\n          curl --proto '=https' -o x https://example.org/llama-server\n"),
     "a curl without --proto": (s) => s.replace("node --version\n", "node --version\n          curl https://example.org/x\n"),
   };
   for (const [name, f] of Object.entries(bugs)) {

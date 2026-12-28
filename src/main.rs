@@ -44,6 +44,7 @@ mod fim;
 mod fit;
 mod fit_api;
 #[allow(dead_code)] // `enabled_tools` and `call` are for the agent loop (a64)
+mod media_order; // where pictures and sound sit in the text of a request that has both (a69)
 mod mcp; // MCP client: tools of other programs and servers, off by default, owner only (a64, ROADMAP 86)
 mod memory_panel; // "Memory of this conversation" and the expert-load view (A55 DS-1, DS-6): GET /api/memory/*
 mod fit_data;
@@ -104,6 +105,7 @@ mod openai;
 mod v1_swap;
 mod page_files; // one text file per language, gzip and ETag of the page files (a68)
 mod webdev;
+mod embed; // the page files and the catalog rows: compiled in, or read from the repository in a BURITI_NO_EMBED program (a69)
 mod import_chats;
 mod organize;
 mod organize_api;

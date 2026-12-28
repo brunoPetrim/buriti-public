@@ -23,7 +23,12 @@ use super::{
     reader::{WKind, WTensor, WhisperBin},
     tokens::{plant, plant26},
 };
-use crate::native::{gguf::Dtype, quant::dequant_row};
+use crate::native::{
+    gguf::Dtype,
+    quant::dequant_row,
+    vision::ops::{self, GeluMode, Heads},
+    vmath,
+};
 
 const EPS: f64 = 1e-5;
 
@@ -65,7 +70,7 @@ pub struct WhisperDecoder {
 
 pub struct DecoderSession {
     w: Arc<Weights>,
-    /// per layer: `n_cross * d` (already multiplied by `head_dim^-1/4`)
+    /// per layer: `n_cross * d` (already multiplied by `head_dim^-1/4`), head after head (`[head][position][value]`), so one head is read in one run
     cross_k: Arc<Vec<Vec<f32>>>,
     cross_v: Arc<Vec<Vec<f32>>>,
     n_cross: usize,
@@ -193,10 +198,10 @@ impl WhisperDecoder {
         let mut cross_k = Vec::with_capacity(w.blocks.len());
         let mut cross_v = Vec::with_capacity(w.blocks.len());
         for b in &w.blocks {
-            let mut k = apply(&b.ck, enc, n_cross);
+            let mut k = apply_wide(&b.ck, enc, n_cross);
             k.iter_mut().for_each(|v| *v *= s);
-            cross_k.push(k);
-            cross_v.push(apply(&b.cv, enc, n_cross));
+            cross_k.push(by_head(&k, d, w.n_head));
+            cross_v.push(by_head(&apply_wide(&b.cv, enc, n_cross), d, w.n_head));
         }
         DecoderSession {
             w: self.w.clone(),
@@ -232,6 +237,27 @@ fn apply(l: &Lin, x: &[f32], n: usize) -> Vec<f32> {
     out
 }
 
+/// `apply` for the whole encoder output (computed once per window, never token by token): the faster product.
+fn apply_wide(l: &Lin, x: &[f32], n: usize) -> Vec<f32> {
+    let mut out = vec![0f32; n * l.w.rows()];
+    if n > 0 {
+        l.w.linear_wide(l.w.rows(), l.w.cols(), x, n, l.b.as_deref(), &mut out);
+    }
+    out
+}
+
+/// `[position][head][value]` to `[head][position][value]`.
+fn by_head(x: &[f32], d: usize, n_head: usize) -> Vec<f32> {
+    let hd = d / n_head;
+    let mut out = Vec::with_capacity(x.len());
+    for h in 0..n_head {
+        for row in x.chunks_exact(d) {
+            out.extend_from_slice(&row[h * hd..(h + 1) * hd]);
+        }
+    }
+    out
+}
+
 fn layer_norm(x: &[f32], d: usize, ln: &(Vec<f32>, Vec<f32>)) -> Vec<f32> {
     let mut out = vec![0f32; x.len()];
     for (xr, or) in x.chunks(d).zip(out.chunks_mut(d)) {
@@ -244,53 +270,6 @@ fn layer_norm(x: &[f32], d: usize, ln: &(Vec<f32>, Vec<f32>)) -> Vec<f32> {
         }
     }
     out
-}
-
-#[inline]
-fn gelu(x: f32) -> f32 {
-    0.5 * x * (1.0 + (0.797_884_6_f32 * (x + 0.044715 * x * x * x)).tanh())
-}
-
-fn softmax(v: &mut [f32]) {
-    let max = v.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-    let mut sum = 0f32;
-    for x in v.iter_mut() {
-        *x = (*x - max).exp();
-        sum += *x;
-    }
-    let inv = 1.0 / sum;
-    for x in v.iter_mut() {
-        *x *= inv;
-    }
-}
-
-/// Attention of one query vector (all heads) over `n` cached positions: `out[h] = softmax(q_h . k_j * mul) v_j`.
-fn attend(q: &[f32], k: &[f32], v: &[f32], n: usize, d: usize, n_head: usize, mul: f32, out: &mut [f32]) {
-    let hd = d / n_head;
-    let mut sc = vec![0f32; n];
-    for h in 0..n_head {
-        let off = h * hd;
-        for j in 0..n {
-            let kj = &k[j * d + off..j * d + off + hd];
-            let mut a = 0f32;
-            for e in 0..hd {
-                a += q[off + e] * kj[e];
-            }
-            sc[j] = a * mul;
-        }
-        if n > 0 {
-            softmax(&mut sc);
-        }
-        let o = &mut out[off..off + hd];
-        o.iter_mut().for_each(|v| *v = 0.0);
-        for j in 0..n {
-            let vj = &v[j * d + off..j * d + off + hd];
-            let wj = sc[j];
-            for e in 0..hd {
-                o[e] += wj * vj[e];
-            }
-        }
-    }
 }
 
 impl DecoderSession {
@@ -381,7 +360,7 @@ impl DecoderSession {
             for i in 0..n {
                 // token i sees the positions <= its own
                 let limit = if plant(10) { base + n } else { base + i + 1 };
-                attend(&q[i * d..(i + 1) * d], ck, cv, limit, d, nh, 1.0, &mut ctx[i * d..(i + 1) * d]);
+                ops::attend_query(&q[i * d..(i + 1) * d], ck, cv, limit, nh, 1.0, Heads { head: d / nh, step: d }, &mut ctx[i * d..(i + 1) * d]);
             }
             let o = apply(&b.o, &ctx, n);
             for (a, bb) in x.iter_mut().zip(&o) {
@@ -400,7 +379,8 @@ impl DecoderSession {
                     let qi = &q[i * d + off..i * d + off + hd];
                     let mut sc: Vec<f32> = (0..self.n_cross)
                         .map(|j| {
-                            let kj = &self.cross_k[li][j * d + off..j * d + off + hd];
+                            let at = off * self.n_cross + j * hd;
+                            let kj = &self.cross_k[li][at..at + hd];
                             let mut a = 0f32;
                             for e in 0..hd {
                                 a += qi[e] * kj[e];
@@ -408,13 +388,14 @@ impl DecoderSession {
                             a * s
                         })
                         .collect();
-                    softmax(&mut sc);
+                    vmath::softmax(&mut sc);
                     probs[slot].push(sc);
                 }
             }
             let mut ctx = vec![0f32; n * d];
+            let at = Heads { head: self.n_cross * (d / nh), step: d / nh };
             for i in 0..n {
-                attend(&q[i * d..(i + 1) * d], &self.cross_k[li], &self.cross_v[li], self.n_cross, d, nh, s, &mut ctx[i * d..(i + 1) * d]);
+                ops::attend_query(&q[i * d..(i + 1) * d], &self.cross_k[li], &self.cross_v[li], self.n_cross, nh, s, at, &mut ctx[i * d..(i + 1) * d]);
             }
             let o = apply(&b.co, &ctx, n);
             for (a, bb) in x.iter_mut().zip(&o) {
@@ -423,7 +404,7 @@ impl DecoderSession {
             // ---- MLP
             let y = layer_norm(&x, d, &b.mlp_ln);
             let mut h = apply(&b.m0, &y, n);
-            h.iter_mut().for_each(|v| *v = gelu(*v));
+            ops::gelu(&mut h, GeluMode::Exact);
             let o = apply(&b.m2, &h, n);
             for (a, bb) in x.iter_mut().zip(&o) {
                 *a += *bb;
@@ -457,6 +438,52 @@ pub(crate) mod tests {
             n_mels: 8,
             ftype,
         }
+    }
+
+    /// `attend_query` (a69) against a plain f64 version, in both layouts of the caches, with and without SIMD, and with several thread counts. Planted bugs:
+    /// `BURITI_PLANT_A69_ATTEND=1..4` (`vision/ops.rs`).
+    #[test]
+    fn a69_attend_query_matches_an_f64_reference_in_both_layouts() {
+        let mut seed = 9u32;
+        let mut rnd = |n: usize| -> Vec<f32> {
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 8) as f32 / 8_388_608.0 - 1.0
+                })
+                .collect()
+        };
+        let mut worst = 0f64;
+        for (n, nh, hd) in [(1, 2, 8), (2, 1, 20), (3, 3, 16), (7, 2, 24), (30, 4, 64), (1500, 6, 64)] {
+            let d = nh * hd;
+            let (q, k, v) = (rnd(d), rnd(n * d), rnd(n * d));
+            let scale = 1.7f32;
+            let mut want = vec![0f64; d];
+            for h in 0..nh {
+                let sc: Vec<f64> = (0..n).map(|s| (0..hd).map(|i| q[h * hd + i] as f64 * k[s * d + h * hd + i] as f64).sum::<f64>() * scale as f64).collect();
+                let top = sc.iter().cloned().fold(f64::MIN, f64::max);
+                let sum: f64 = sc.iter().map(|x| (x - top).exp()).sum();
+                for i in 0..hd {
+                    want[h * hd + i] = (0..n).map(|s| (sc[s] - top).exp() / sum * v[s * d + h * hd + i] as f64).sum();
+                }
+            }
+            let (kh, vh) = (by_head(&k, d, nh), by_head(&v, d, nh));
+            let run = |avx: bool, k: &[f32], v: &[f32], at: Heads, threads: usize| {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+                let mut out = vec![7f32; d];
+                pool.install(|| ops::attend_query_isa(avx, &q, k, v, n, nh, scale, at, &mut out));
+                out
+            };
+            for avx in [false, ops::has_avx2()] {
+                let a = run(avx, &k, &v, Heads { head: hd, step: d }, 1);
+                let b = run(avx, &kh, &vh, Heads { head: n * hd, step: hd }, 3);
+                assert_eq!(a.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), b.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "layout or threads changed the result (n {n})");
+                for (x, w) in a.iter().zip(&want) {
+                    worst = worst.max((*x as f64 - w).abs());
+                }
+            }
+        }
+        assert!(worst < 3e-6, "largest difference {worst:.2e}");
     }
 
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

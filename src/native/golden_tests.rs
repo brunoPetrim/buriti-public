@@ -112,20 +112,22 @@ fn avx2_fma() -> bool {
 type Case = (&'static str, &'static str, Gt, bool, bool, u64, u64);
 
 const CASES: &[Case] = &[
+    // re-recorded in a69 (D529): F32 matrices are added with eight accumulators. Only cases with an F32 matrix changed (here the table of the words, so the
+    // logits; the KV cache only of the two f32 models); the two with a quantized table kept their values.
     // the first one is the D127 golden (lora_tests.rs): it must equal GOLDEN_LOGITS / GOLDEN_KV there
-    ("llama-q8_0-repack", "llama", Gt::Q8_0, false, true, 0xdc0e32c1fcb0e079, 0x08fb207e2987bd15),
-    ("llama-q8_0-norepack", "llama", Gt::Q8_0, false, false, 0x96365a9396385618, 0x0303b7d1f8134348),
-    ("qwen2-q8_0-repack", "qwen2", Gt::Q8_0, false, true, 0x078166ac4d6bf2c4, 0x2298e2d9c5545ea6),
-    ("llama-f32", "llama", Gt::F32, false, false, 0xcdc9d2ffcf482839, 0xf8aee311261ed7e0),
-    ("qwen2-f32", "qwen2", Gt::F32, false, false, 0xee45745fe9f2f263, 0x845801048cdce353),
-    ("llama-f16", "llama", Gt::F16, false, false, 0xc96b3a52462a715c, 0xdc3d0654c4ce77ba),
-    ("qwen2-f16", "qwen2", Gt::F16, false, false, 0xa107abedac5f47d6, 0xb8e302a3c889131a),
-    ("llama-bf16", "llama", Gt::BF16, false, false, 0xf780568abea5fd98, 0xc49af9f4fcdb61fa),
-    ("qwen2-bf16", "qwen2", Gt::BF16, false, false, 0xa0356c83d0a56382, 0xc0ccac83d3697506),
-    ("llama-q4_0-repack", "llama", Gt::Q4_0, false, true, 0x9d9efcf93a41e552, 0x5738a4ec8ba1125d),
-    ("llama-q4_0-norepack", "llama", Gt::Q4_0, false, false, 0x620bcd5619ec0e0f, 0x4286aca00c831e46),
-    ("llama-q5_0-repack", "llama", Gt::Q5_0, false, true, 0xf1a638d43f1e6c66, 0x931426629b23f56c),
-    ("llama-q4_1", "llama", Gt::Q4_1, false, true, 0x478d4324d6abee75, 0x5df4283f989c140d),
+    ("llama-q8_0-repack", "llama", Gt::Q8_0, false, true, 0xc63c01103d3396c1, 0x08fb207e2987bd15),
+    ("llama-q8_0-norepack", "llama", Gt::Q8_0, false, false, 0x24df6160a40dac66, 0x0303b7d1f8134348),
+    ("qwen2-q8_0-repack", "qwen2", Gt::Q8_0, false, true, 0xf249f77d3ee3ab79, 0x2298e2d9c5545ea6),
+    ("llama-f32", "llama", Gt::F32, false, false, 0x35a9feaf08571096, 0x630541b89aa99017),
+    ("qwen2-f32", "qwen2", Gt::F32, false, false, 0xa7c245c0a3b2f35b, 0xa4d81c252ad7d81b),
+    ("llama-f16", "llama", Gt::F16, false, false, 0x280f11b9c19d020d, 0xdc3d0654c4ce77ba),
+    ("qwen2-f16", "qwen2", Gt::F16, false, false, 0x53ef0a8de6eb4905, 0xb8e302a3c889131a),
+    ("llama-bf16", "llama", Gt::BF16, false, false, 0x45c99d1237d83c07, 0xc49af9f4fcdb61fa),
+    ("qwen2-bf16", "qwen2", Gt::BF16, false, false, 0x86d2b8282c0364ab, 0xc0ccac83d3697506),
+    ("llama-q4_0-repack", "llama", Gt::Q4_0, false, true, 0x5b948e482d863add, 0x5738a4ec8ba1125d),
+    ("llama-q4_0-norepack", "llama", Gt::Q4_0, false, false, 0xbf8f29e0eb80c834, 0x4286aca00c831e46),
+    ("llama-q5_0-repack", "llama", Gt::Q5_0, false, true, 0x4afedcaa4e594e27, 0x931426629b23f56c),
+    ("llama-q4_1", "llama", Gt::Q4_1, false, true, 0x41fe88537a0f31a7, 0x5df4283f989c140d),
     ("qwen2-q4_1-embd", "qwen2", Gt::Q4_1, true, false, 0x7a547c04f393eb42, 0x5e25701edb21f959),
     ("llama-q4_1-embd", "llama", Gt::Q4_1, true, true, 0x04a5cee0d842d4f9, 0x70dbfb5407dd138c),
 ];

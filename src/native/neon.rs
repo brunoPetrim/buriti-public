@@ -61,33 +61,51 @@ unsafe fn dot32<const DP: bool>(w0: int8x16_t, w1: int8x16_t, x: *const i8) -> i
 }
 
 #[inline(always)]
-unsafe fn dot_q8_0_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
+unsafe fn dot_q8_0_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 34;
-    assert!(a.q.len() >= nb * 32 && a.d.len() >= nb);
-    let mut acc = vdupq_n_f32(0.0);
+    for x in a {
+        assert!(x.q.len() >= nb * 32 && x.d.len() >= nb);
+    }
+    let mut acc = [vdupq_n_f32(0.0); N];
     for (i, blk) in row.chunks_exact(34).enumerate() {
         let p = blk.as_ptr().add(2) as *const i8;
-        let s = dot32::<DP>(vld1q_s8(p), vld1q_s8(p.add(16)), a.q.as_ptr().add(i * 32));
-        acc = vfmaq_n_f32(acc, vcvtq_f32_s32(s), f16_at(blk, 0) * a.d[i]);
+        let (lo, hi, dw) = (vld1q_s8(p), vld1q_s8(p.add(16)), f16_at(blk, 0));
+        for k in 0..N {
+            let s = dot32::<DP>(lo, hi, a[if plant(3) && k == 1 { 0 } else { k }].q.as_ptr().add(i * 32));
+            acc[k] = vfmaq_n_f32(acc[k], vcvtq_f32_s32(s), dw * a[k].d[i]);
+        }
     }
-    vaddvq_f32(acc)
+    let mut out = [0f32; N];
+    for k in 0..N {
+        out[k] = vaddvq_f32(acc[k]);
+    }
+    out
 }
 
 #[inline(always)]
-unsafe fn dot_q4_0_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
+unsafe fn dot_q4_0_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 18;
-    assert!(a.q.len() >= nb * 32 && a.d.len() >= nb);
+    for x in a {
+        assert!(x.q.len() >= nb * 32 && x.d.len() >= nb);
+    }
     let (m, eight) = (vdupq_n_u8(0x0F), vdupq_n_s8(8));
-    let mut acc = vdupq_n_f32(0.0);
+    let mut acc = [vdupq_n_f32(0.0); N];
     for (i, blk) in row.chunks_exact(18).enumerate() {
         let qs = vld1q_u8(blk.as_ptr().add(2));
         // pesos 0..15 = nibbles baixos, 16..31 = nibbles altos (menos 8)
         let lo = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(qs, m)), eight);
         let hi = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8::<4>(qs)), eight);
-        let s = dot32::<DP>(lo, hi, a.q.as_ptr().add(i * 32));
-        acc = vfmaq_n_f32(acc, vcvtq_f32_s32(s), f16_at(blk, 0) * a.d[i]);
+        let dw = f16_at(blk, 0);
+        for k in 0..N {
+            let s = dot32::<DP>(lo, hi, a[if plant(3) && k == 1 { 0 } else { k }].q.as_ptr().add(i * 32));
+            acc[k] = vfmaq_n_f32(acc[k], vcvtq_f32_s32(s), dw * a[k].d[i]);
+        }
     }
-    vaddvq_f32(acc)
+    let mut out = [0f32; N];
+    for k in 0..N {
+        out[k] = vaddvq_f32(acc[k]);
+    }
+    out
 }
 
 /// 16 bits (2 bytes) → 16 lanes: 0xFF onde o bit é 1 (lane i testa o bit i).
@@ -123,13 +141,15 @@ fn plant(_n: u8) -> bool {
 /// the offset of 16 is part of the 5th bit: weight = nibble | 0xF0 when the bit is clear (= nibble - 16 as int8), nibble when it is set.
 /// Only the integer decode differs from the previous kernel (`dot_q5_0_previous_g`, kept for the tests): same int8 weights, same bits.
 #[inline(always)]
-unsafe fn dot_q5_0_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
+unsafe fn dot_q5_0_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 22;
-    assert!(a.q.len() >= nb * 32 && a.d.len() >= nb);
+    for x in a {
+        assert!(x.q.len() >= nb * 32 && x.d.len() >= nb);
+    }
     let (m, clear) = (vdupq_n_u8(0x0F), vdupq_n_u8(if plant(2) { 0x70 } else { 0xF0 }));
     let (bit, ilo) = (vld1q_u8(LANE_BIT.as_ptr()), vld1q_u8(Q5_0_QH_LO.as_ptr()));
     let ihi = vld1q_u8(if plant(1) { Q5_0_QH_LO.as_ptr() } else { Q5_0_QH_HI.as_ptr() });
-    let mut acc = vdupq_n_f32(0.0);
+    let mut acc = [vdupq_n_f32(0.0); N];
     for (i, blk) in row.chunks_exact(22).enumerate() {
         let head = vld1q_u8(blk.as_ptr()); // bytes 0..16: d, the 5th bits and the first ten weight bytes
         let qs = vld1q_u8(blk.as_ptr().add(6));
@@ -138,10 +158,17 @@ unsafe fn dot_q5_0_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
         let t1 = vtstq_u8(vqtbl1q_u8(head, ihi), bit);
         let lo = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(qs, m), vbicq_u8(clear, t0)));
         let hi = vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8::<4>(qs), vbicq_u8(clear, t1)));
-        let s = dot32::<DP>(lo, hi, a.q.as_ptr().add(i * 32));
-        acc = vfmaq_n_f32(acc, vcvtq_f32_s32(s), f16_at(blk, 0) * a.d[i]);
+        let dw = f16_at(blk, 0);
+        for k in 0..N {
+            let s = dot32::<DP>(lo, hi, a[if plant(3) && k == 1 { 0 } else { k }].q.as_ptr().add(i * 32));
+            acc[k] = vfmaq_n_f32(acc[k], vcvtq_f32_s32(s), dw * a[k].d[i]);
+        }
     }
-    vaddvq_f32(acc)
+    let mut out = [0f32; N];
+    for k in 0..N {
+        out[k] = vaddvq_f32(acc[k]);
+    }
+    out
 }
 
 /// The Q5_0 kernel as it was before P19 (scalar loads of the `qh` bytes, then `- 16`): the tests require the same bits from both, and the
@@ -410,19 +437,19 @@ unsafe fn dot_q5k_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
 }
 
 #[inline(always)]
-unsafe fn dot_q4k_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
+unsafe fn dot_q4k_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 144;
-    assert!(a.q.len() >= nb * 256 && a.d.len() >= nb && a.bsums.len() >= nb * 16);
+    for x in a {
+        assert!(x.q.len() >= nb * 256 && x.d.len() >= nb && x.bsums.len() >= nb * 16);
+    }
     let m4 = vdupq_n_u8(0x0F);
-    let mut acc = 0f32;
+    let mut acc = [0f32; N];
     for (i, blk) in row.chunks_exact(144).enumerate() {
         let (d, dmin) = (f16_at(blk, 0), f16_at(blk, 2));
         let scales = &blk[4..16];
         let qs = blk.as_ptr().add(16);
-        let xq = a.q.as_ptr().add(i * 256);
-        let bs = &a.bsums[i * 16..i * 16 + 16];
-        let mut sumi = vdupq_n_s32(0);
-        let mut sum_m = 0i32;
+        let mut sumi = [vdupq_n_s32(0); N];
+        let mut sum_m = [0i32; N];
         for g in 0..8 {
             // grupo g: 32 pesos de 4 bits; os pares de grupos (2j, 2j+1) dividem os mesmos 32 bytes
             let q = qs.add((g / 2) * 32);
@@ -432,30 +459,37 @@ unsafe fn dot_q4k_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
             } else {
                 (vshrq_n_u8::<4>(q0), vshrq_n_u8::<4>(q1))
             };
-            let s = dot32::<DP>(vreinterpretq_s8_u8(w0), vreinterpretq_s8_u8(w1), xq.add(g * 32));
+            let (w0, w1) = (vreinterpretq_s8_u8(w0), vreinterpretq_s8_u8(w1));
             let (sc, mn) = scale_min_k4(g, scales);
-            sumi = vmlaq_n_s32(sumi, s, sc);
-            sum_m += mn * (bs[2 * g] as i32 + bs[2 * g + 1] as i32);
+            for k in 0..N {
+                let s = dot32::<DP>(w0, w1, a[k].q.as_ptr().add(i * 256 + g * 32));
+                sumi[k] = vmlaq_n_s32(sumi[k], s, sc);
+                let bs = &a[if plant(4) && k == 1 { 0 } else { k }].bsums[i * 16..i * 16 + 16];
+                sum_m[k] += mn * (bs[2 * g] as i32 + bs[2 * g + 1] as i32);
+            }
         }
-        acc += a.d[i] * (d * vaddvq_s32(sumi) as f32 - dmin * sum_m as f32);
+        for k in 0..N {
+            acc[k] += a[k].d[i] * (d * vaddvq_s32(sumi[k]) as f32 - dmin * sum_m[k] as f32);
+        }
     }
     acc
 }
 
 #[inline(always)]
-unsafe fn dot_q6k_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
+unsafe fn dot_q6k_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 210;
-    assert!(a.q.len() >= nb * 256 && a.d.len() >= nb);
+    for x in a {
+        assert!(x.q.len() >= nb * 256 && x.d.len() >= nb);
+    }
     let (m4, m3, c32) = (vdupq_n_u8(0x0F), vdupq_n_u8(0x03), vdupq_n_s8(32));
-    let mut acc = 0f32;
+    let mut acc = [0f32; N];
     for (i, blk) in row.chunks_exact(210).enumerate() {
         let d = f16_at(blk, 208);
-        let mut sumi = vdupq_n_s32(0);
+        let mut sumi = [vdupq_n_s32(0); N];
         for n in 0..2 {
             let ql = blk.as_ptr().add(n * 64);
             let qh = blk.as_ptr().add(128 + n * 32);
             let sc = &blk[192 + n * 8..192 + n * 8 + 8];
-            let x = a.q.as_ptr().add(i * 256 + n * 128);
             for half in 0..2 {
                 // elementos l = half*16 .. half*16+16 de cada uma das 4 "partes" de 32
                 let ql_a = vld1q_u8(ql.add(half * 16));
@@ -466,41 +500,76 @@ unsafe fn dot_q6k_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
                 let q2 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vandq_u8(ql_b, m4), hi2(vshrq_n_u8::<2>(qhv)))), c32);
                 let q3 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8::<4>(ql_a), hi2(vshrq_n_u8::<4>(qhv)))), c32);
                 let q4 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8::<4>(ql_b), hi2(vshrq_n_u8::<6>(qhv)))), c32);
-                let xo = x.add(half * 16);
-                let s0 = dot16::<DP>(vdupq_n_s32(0), q1, vld1q_s8(xo));
-                let s1 = dot16::<DP>(vdupq_n_s32(0), q2, vld1q_s8(xo.add(32)));
-                let s2 = dot16::<DP>(vdupq_n_s32(0), q3, vld1q_s8(xo.add(64)));
-                let s3 = dot16::<DP>(vdupq_n_s32(0), q4, vld1q_s8(xo.add(96)));
-                sumi = vmlaq_n_s32(sumi, s0, sc[half] as i8 as i32);
-                sumi = vmlaq_n_s32(sumi, s1, sc[half + 2] as i8 as i32);
-                sumi = vmlaq_n_s32(sumi, s2, sc[half + 4] as i8 as i32);
-                sumi = vmlaq_n_s32(sumi, s3, sc[half + 6] as i8 as i32);
+                let scale = [sc[half] as i8 as i32, sc[half + 2] as i8 as i32, sc[half + 4] as i8 as i32, sc[half + 6] as i8 as i32];
+                for k in 0..N {
+                    let xo = a[k].q.as_ptr().add(i * 256 + n * 128 + half * 16);
+                    let s0 = dot16::<DP>(vdupq_n_s32(0), q1, vld1q_s8(xo));
+                    let s1 = dot16::<DP>(vdupq_n_s32(0), q2, vld1q_s8(xo.add(32)));
+                    let s2 = dot16::<DP>(vdupq_n_s32(0), q3, vld1q_s8(xo.add(64)));
+                    let s3 = dot16::<DP>(vdupq_n_s32(0), q4, vld1q_s8(xo.add(96)));
+                    let t = vmlaq_n_s32(vmlaq_n_s32(sumi[k], s0, scale[0]), s1, scale[1]);
+                    sumi[k] = vmlaq_n_s32(vmlaq_n_s32(t, s2, scale[2]), s3, if plant(5) && N > 1 { scale[2] } else { scale[3] });
+                }
             }
         }
-        acc += d * a.d[i] * vaddvq_s32(sumi) as f32;
+        for k in 0..N {
+            acc[k] += d * a[k].d[i] * vaddvq_s32(sumi[k]) as f32;
+        }
     }
     acc
 }
 
+
+/// Q8_0, one activation, over the ORIGINAL row, with the float step of the repacked layout (one integer per block, one fused multiply-add:
+/// `neon_repack::ref_dot_b32`), so that a tensor repacked for the prompt can be read from the file for one token with the same bits
+/// (`BURITI_ARM_PLAIN_DECODE=1`).
+#[inline(always)]
+unsafe fn dot_q8_0_exact_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
+    let nb = row.len() / 34;
+    assert!(a.q.len() >= nb * 32 && a.d.len() >= nb);
+    let mut acc = 0f32;
+    for (i, blk) in row.chunks_exact(34).enumerate() {
+        let p = blk.as_ptr().add(2) as *const i8;
+        let s = vaddvq_s32(dot32::<DP>(vld1q_s8(p), vld1q_s8(p.add(16)), a.q.as_ptr().add(i * 32)));
+        let dx = a.d[if plant(6) { 0 } else { i }];
+        acc = (f16_at(blk, 0) * dx).mul_add(s as f32, acc);
+    }
+    acc
+}
 
 // ---- Entry points: one `legacy` (vmull/vpadal, every ARMv8) and one `_dp` (sdot, needs dotprod) per kernel ----
 // The `_dp` functions carry `#[target_feature(enable = "dotprod")]` on aarch64 (off ARM they are the emulated version).
 // Calling one is only sound after `cpu_has_dotprod()`; `dot_mode`/`dot_n_mode`/`dot_ik_n_mode` below are the only callers.
 
 pub unsafe fn dot_q8_0(row: &[u8], a: &Act) -> f32 {
-    dot_q8_0_g::<false>(row, a)
+    dot_q8_0_n_g::<false, 1>(row, [a])[0]
+}
+pub unsafe fn dot_q8_0_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q8_0_n_g::<false, N>(row, a)
 }
 pub unsafe fn dot_q4_0(row: &[u8], a: &Act) -> f32 {
-    dot_q4_0_g::<false>(row, a)
+    dot_q4_0_n_g::<false, 1>(row, [a])[0]
+}
+pub unsafe fn dot_q4_0_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q4_0_n_g::<false, N>(row, a)
 }
 pub unsafe fn dot_q5_0(row: &[u8], a: &Act) -> f32 {
-    dot_q5_0_g::<false>(row, a)
+    dot_q5_0_n_g::<false, 1>(row, [a])[0]
+}
+pub unsafe fn dot_q5_0_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q5_0_n_g::<false, N>(row, a)
 }
 pub unsafe fn dot_q4k(row: &[u8], a: &Act) -> f32 {
-    dot_q4k_g::<false>(row, a)
+    dot_q4k_n_g::<false, 1>(row, [a])[0]
+}
+pub unsafe fn dot_q4k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q4k_n_g::<false, N>(row, a)
 }
 pub unsafe fn dot_q6k(row: &[u8], a: &Act) -> f32 {
-    dot_q6k_g::<false>(row, a)
+    dot_q6k_n_g::<false, 1>(row, [a])[0]
+}
+pub unsafe fn dot_q6k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q6k_n_g::<false, N>(row, a)
 }
 pub unsafe fn dot_q5k(row: &[u8], a: &Act) -> f32 {
     dot_q5k_g::<false>(row, a)
@@ -526,15 +595,43 @@ pub unsafe fn dot_q3k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
 
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 pub unsafe fn dot_q8_0_dp(row: &[u8], a: &Act) -> f32 {
-    dot_q8_0_g::<true>(row, a)
+    dot_q8_0_n_g::<true, 1>(row, [a])[0]
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q8_0_n_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q8_0_n_g::<true, N>(row, a)
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 pub unsafe fn dot_q4_0_dp(row: &[u8], a: &Act) -> f32 {
-    dot_q4_0_g::<true>(row, a)
+    dot_q4_0_n_g::<true, 1>(row, [a])[0]
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q4_0_n_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q4_0_n_g::<true, N>(row, a)
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 pub unsafe fn dot_q5_0_dp(row: &[u8], a: &Act) -> f32 {
-    dot_q5_0_g::<true>(row, a)
+    dot_q5_0_n_g::<true, 1>(row, [a])[0]
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q5_0_n_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q5_0_n_g::<true, N>(row, a)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+unsafe fn dot_q8_0_exact_dp(row: &[u8], a: &Act) -> f32 {
+    dot_q8_0_exact_g::<true>(row, a)
+}
+/// Q8_0 and Q6_K, the two formats whose repacked kernel loses to the plain one with ONE activation on a core with i8mm (0.82 and 0.94 of its speed
+/// in the micro-benchmark of a Neoverse N2, ROADMAP 117): the plain `sdot` kernel, with the bits of the repacked one.
+///
+/// # Safety
+/// The CPU must have `dotprod` (a repacked ARM64 tensor only exists there), or the instructions are emulated (tests).
+pub unsafe fn dot_plain_decode(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
+    match dtype {
+        Dtype::Q8_0 => dot_q8_0_exact_dp(row, a),
+        Dtype::Q6K => dot_q6k_dp(row, a),
+        _ => unreachable!("plain_decode covers Q8_0 and Q6_K"),
+    }
 }
 #[cfg(test)]
 pub(super) unsafe fn dot_q5_0_previous(row: &[u8], a: &Act) -> f32 {
@@ -547,11 +644,19 @@ pub(super) unsafe fn dot_q5_0_previous_dp(row: &[u8], a: &Act) -> f32 {
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 pub unsafe fn dot_q4k_dp(row: &[u8], a: &Act) -> f32 {
-    dot_q4k_g::<true>(row, a)
+    dot_q4k_n_g::<true, 1>(row, [a])[0]
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q4k_n_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q4k_n_g::<true, N>(row, a)
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 pub unsafe fn dot_q6k_dp(row: &[u8], a: &Act) -> f32 {
-    dot_q6k_g::<true>(row, a)
+    dot_q6k_n_g::<true, 1>(row, [a])[0]
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q6k_n_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q6k_n_g::<true, N>(row, a)
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 pub unsafe fn dot_q5k_dp(row: &[u8], a: &Act) -> f32 {
@@ -659,7 +764,11 @@ pub fn supports(dtype: Dtype) -> bool {
     matches!(dtype, Dtype::Q8_0 | Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q4K | Dtype::Q6K | Dtype::Q4_1 | Dtype::MXFP4) || is_new_format(dtype)
 }
 
-/// Batched (N = 1, 4, 8) kernel of the formats that have one (Q4_1 and MXFP4), in the mode in use.
+/// The five main formats as a batch (a69): one row is decoded ONCE for the N activations. Until then the plain path of a core without i8mm (the
+/// Apple M1) decoded it again for each token of a prompt. Same operations per activation, so x1 = x4 = x8 bit for bit (self-test and tests).
+pub const BATCH_MAIN: [Dtype; 5] = [Dtype::Q8_0, Dtype::Q4_0, Dtype::Q5_0, Dtype::Q4K, Dtype::Q6K];
+
+/// Batched (N = 1, 4, 8) kernel of the formats that have one (`BATCH_MAIN`, Q4_1, Q5_1 and MXFP4), in the mode in use.
 pub unsafe fn dot_n<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
     dot_n_mode::<N>(active_mode(), dtype, row, a)
 }
@@ -669,9 +778,19 @@ pub unsafe fn dot_n_mode<const N: usize>(mode: Mode, dtype: Dtype, row: &[u8], a
     match (mode, dtype) {
         (Mode::Legacy, Dtype::MXFP4) => dot_mxfp4_n::<N>(row, a),
         (Mode::Legacy, Dtype::Q5_1) => dot_q5_1_n::<N>(row, a),
+        (Mode::Legacy, Dtype::Q8_0) => dot_q8_0_n::<N>(row, a),
+        (Mode::Legacy, Dtype::Q4_0) => dot_q4_0_n::<N>(row, a),
+        (Mode::Legacy, Dtype::Q5_0) => dot_q5_0_n::<N>(row, a),
+        (Mode::Legacy, Dtype::Q4K) => dot_q4k_n::<N>(row, a),
+        (Mode::Legacy, Dtype::Q6K) => dot_q6k_n::<N>(row, a),
         (Mode::Legacy, _) => dot_q4_1_n::<N>(row, a),
         (Mode::Dotprod, Dtype::MXFP4) => dot_mxfp4_n_dp::<N>(row, a),
         (Mode::Dotprod, Dtype::Q5_1) => dot_q5_1_n_dp::<N>(row, a),
+        (Mode::Dotprod, Dtype::Q8_0) => dot_q8_0_n_dp::<N>(row, a),
+        (Mode::Dotprod, Dtype::Q4_0) => dot_q4_0_n_dp::<N>(row, a),
+        (Mode::Dotprod, Dtype::Q5_0) => dot_q5_0_n_dp::<N>(row, a),
+        (Mode::Dotprod, Dtype::Q4K) => dot_q4k_n_dp::<N>(row, a),
+        (Mode::Dotprod, Dtype::Q6K) => dot_q6k_n_dp::<N>(row, a),
         (Mode::Dotprod, _) => dot_q4_1_n_dp::<N>(row, a),
     }
 }
@@ -755,7 +874,7 @@ pub fn self_test_new_mode_with(mode: Mode, tamper: impl Fn(Dtype, f32) -> f32) -
         for seed in 1..=3u64 {
             let seed = seed.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
             let (row, _, _) = sample(dtype, 6, seed);
-            let acts: Vec<Act> = (0..8).map(|k| sample(dtype, 6, seed ^ (k + 1)).1).collect();
+            let acts: Vec<Act> = (0..8).map(|k| sample(dtype, 6, seed ^ (2 * k + 2)).1).collect();
             let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
             let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
             // SAFETY: the caller runs this only where the mode's instructions exist (ARM64 with the feature) or are emulated (tests).
@@ -867,11 +986,11 @@ fn self_test_mode_with(mode: Mode, tamper: impl Fn(Dtype, f32) -> f32) -> bool {
             }
         }
     }
-    // Q4_1 batched kernels (x4, x8) must be strictly equal to the single-activation one.
-    for (bdt, seed) in [Dtype::Q4_1, Dtype::MXFP4].into_iter().flat_map(|d| (1..=2u64).map(move |s| (d, s))) {
+    // The batched kernels (x4, x8) must be strictly equal to the single-activation one.
+    for (bdt, seed) in [Dtype::Q4_1, Dtype::MXFP4].into_iter().chain(BATCH_MAIN).flat_map(|d| (1..=2u64).map(move |s| (d, s))) {
         let seed = seed.wrapping_mul(0xD1B5_4A32_D192_ED03);
         let (row, a0, _) = sample(bdt, 6, seed);
-        let acts: Vec<Act> = (0..8).map(|k| sample(bdt, 6, seed ^ (k + 1)).1).collect();
+        let acts: Vec<Act> = (0..8).map(|k| sample(bdt, 6, seed ^ (2 * k + 2)).1).collect();
         let r8 = [&acts[0], &acts[1], &acts[2], &acts[3], &acts[4], &acts[5], &acts[6], &acts[7]];
         let r4 = [r8[0], r8[1], r8[2], r8[3]];
         // SAFETY: as above.
@@ -890,7 +1009,7 @@ fn self_test_mode_with(mode: Mode, tamper: impl Fn(Dtype, f32) -> f32) -> bool {
     for (dt, seed) in [Dtype::Q2K, Dtype::Q3K].into_iter().flat_map(|d| (1..=2u64).map(move |s| (d, s))) {
         let seed = seed.wrapping_mul(0xA076_1D64_78BD_642F);
         let (row, _, _) = sample(dt, 6, seed);
-        let acts: Vec<Act> = (0..8).map(|k| sample(dt, 6, seed ^ (k + 1)).1).collect();
+        let acts: Vec<Act> = (0..8).map(|k| sample(dt, 6, seed ^ (2 * k + 2)).1).collect();
         let r8 = [&acts[0], &acts[1], &acts[2], &acts[3], &acts[4], &acts[5], &acts[6], &acts[7]];
         let r4 = [r8[0], r8[1], r8[2], r8[3]];
         let want = crate::native::quant_ik::dot_generic::<8>(dt, &row, r8);
@@ -931,7 +1050,7 @@ pub fn dotprod_matches_legacy(tamper: impl Fn(Dtype, f32) -> f32) -> bool {
         for seed in 1..=3u64 {
             let seed = seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
             let (row, _, x0) = sample(dtype, 6, seed);
-            let acts: Vec<Act> = (0..8).map(|k| sample(dtype, 6, seed ^ (k + 1)).1).collect();
+            let acts: Vec<Act> = (0..8).map(|k| sample(dtype, 6, seed ^ (2 * k + 2)).1).collect();
             let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
             let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
             let mut w = vec![0f32; x0.len()];
@@ -946,7 +1065,7 @@ pub fn dotprod_matches_legacy(tamper: impl Fn(Dtype, f32) -> f32) -> bool {
                         dot_ik_n_mode::<8>(Mode::Dotprod, dtype, &row, r8),
                         dot_ik_n_mode::<4>(Mode::Dotprod, dtype, &row, r4),
                     )
-                } else if matches!(dtype, Dtype::Q4_1 | Dtype::MXFP4) {
+                } else if matches!(dtype, Dtype::Q4_1 | Dtype::MXFP4) || BATCH_MAIN.contains(&dtype) {
                     (
                         dot_n_mode::<8>(Mode::Legacy, dtype, &row, r8),
                         dot_n_mode::<4>(Mode::Legacy, dtype, &row, r4),
@@ -954,12 +1073,7 @@ pub fn dotprod_matches_legacy(tamper: impl Fn(Dtype, f32) -> f32) -> bool {
                         dot_n_mode::<4>(Mode::Dotprod, dtype, &row, r4),
                     )
                 } else {
-                    (
-                        std::array::from_fn(|k| dot_mode(Mode::Legacy, dtype, &row, r8[k])),
-                        std::array::from_fn(|k| dot_mode(Mode::Legacy, dtype, &row, r4[k])),
-                        std::array::from_fn(|k| dot_mode(Mode::Dotprod, dtype, &row, r8[k])),
-                        std::array::from_fn(|k| dot_mode(Mode::Dotprod, dtype, &row, r4[k])),
-                    )
+                    unreachable!("a format of the list above without a batch kernel")
                 };
                 for k in 0..8 {
                     let single = tamper(dtype, dot_mode_any(Mode::Dotprod, dtype, &row, r8[k]));
@@ -1047,6 +1161,58 @@ mod tests {
             assert!(!with_plant(n, || q5_0_same(&row, &act)), "plant {n} was not caught");
             assert!(!with_plant(n, self_test), "plant {n} was not caught by the self-test");
         }
+    }
+
+    fn a69_batch_same(mode: Mode, dtype: Dtype, nblocks: usize) -> bool {
+        let (row, _, _) = sample(dtype, nblocks, 41);
+        let acts: Vec<Act> = (0..8).map(|k| sample(dtype, nblocks, 101 + 2 * k).1).collect();
+        let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+        let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+        // SAFETY: emulated off ARM; on ARM the caller asks only for the modes the CPU has
+        let (g8, g4) = unsafe { (dot_n_mode::<8>(mode, dtype, &row, r8), dot_n_mode::<4>(mode, dtype, &row, r4)) };
+        (0..8).all(|k| {
+            let one = unsafe { dot_mode(mode, dtype, &row, r8[k]) }.to_bits();
+            g8[k].to_bits() == one && (k > 3 || g4[k].to_bits() == one)
+        })
+    }
+
+    fn a69_modes() -> Vec<Mode> {
+        if cfg!(not(target_arch = "aarch64")) || cpu_has_dotprod() { vec![Mode::Legacy, Mode::Dotprod] } else { vec![Mode::Legacy] }
+    }
+
+    /// One row decoded once for 4 or 8 tokens gives the bits of one token at a time (a prompt read in a batch = token by token), in both modes;
+    /// and a batch kernel that mixes up two tokens is caught, also by the self-test that runs on the real CPU.
+    #[test]
+    fn a69_batch_equals_one_at_a_time() {
+        for mode in a69_modes() {
+            for dtype in BATCH_MAIN {
+                for nblocks in [1usize, 2, 3, 7] {
+                    assert!(a69_batch_same(mode, dtype, nblocks), "{mode:?} {dtype:?} {nblocks}");
+                }
+            }
+            for (n, dtype) in [(3u8, Dtype::Q8_0), (3, Dtype::Q4_0), (3, Dtype::Q5_0), (4, Dtype::Q4K), (5, Dtype::Q6K)] {
+                assert!(!with_plant(n, || a69_batch_same(mode, dtype, 3)), "plant {n} {dtype:?}");
+                assert!(!with_plant(n, || self_test_mode(mode)), "plant {n} {dtype:?} passed the self-test");
+            }
+        }
+    }
+
+    /// `BURITI_ARM_PLAIN_DECODE`: the row of the file gives the bits of the repacked tensor (its scalar reference).
+    #[test]
+    fn a69_plain_decode_gives_the_bits_of_the_repacked_tensor() {
+        use super::super::neon_repack::neon_reference; // the same path in the ARM64 check crate
+        use crate::native::repack::ArmKind;
+        if !a69_modes().contains(&Mode::Dotprod) {
+            return;
+        }
+        let same = |dtype, kind, seed| {
+            let (row, act, _) = sample(dtype, 5, seed);
+            unsafe { dot_plain_decode(dtype, &row, &act) }.to_bits() == neon_reference(kind, &row, &act).to_bits()
+        };
+        for seed in 1..20 {
+            assert!(same(Dtype::Q8_0, ArmKind::Q8_0, seed) && same(Dtype::Q6K, ArmKind::Q6K, seed), "{seed}");
+        }
+        assert!(!with_plant(6, || same(Dtype::Q8_0, ArmKind::Q8_0, 1)));
     }
 
     /// Os kernels NEON (emulados fora do ARM) dão o mesmo resultado que o caminho genérico.

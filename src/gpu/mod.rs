@@ -15,6 +15,8 @@
 
 pub mod account;
 #[cfg(feature = "gpu")]
+pub mod awake;
+#[cfg(feature = "gpu")]
 pub mod attention;
 pub mod bench;
 #[cfg(feature = "gpu")]

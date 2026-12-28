@@ -18,11 +18,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 macro_rules! lang_files {
     ($($code:literal),+ $(,)?) => {
-        /// File name under `web/` and the copy compiled into the program: `base` (names of the languages) and one file per language.
-        pub const LANG: &[(&str, &str)] = &[$((concat!("lang/", $code, ".js"), include_str!(concat!("../web/lang/", $code, ".js")))),+];
+        fn lang_rows() -> &'static [(&'static str, &'static str)] {
+            static ROWS: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+            ROWS.get_or_init(|| vec![$((concat!("lang/", $code, ".js"), crate::embed::embed_text!("web/lang/", $code, ".js"))),+])
+        }
     };
 }
 lang_files!("am", "ar", "base", "bn", "de", "en", "es", "fil", "fr", "ha", "hi", "ht", "id", "ig", "it", "ja", "km", "ko", "ms", "nl", "om", "pa", "pap", "pl", "pt", "ro", "ru", "sn", "sw", "th", "ur", "vi", "yo", "zh", "zu");
+/// File name under `web/` and the copy compiled into the program: `base` (names of the languages) and one file per language.
+pub static LANG: crate::embed::Rows<(&'static str, &'static str)> = crate::embed::Rows(lang_rows);
 
 /// `GET /lang/{file}`: a fixed list, no path comes from the client.
 pub async fn lang(Path(file): Path<String>) -> Response {

@@ -11,6 +11,7 @@ use super::{
 use crate::{
     engine::ChatMsg,
     image::{ChatImage, VisionCaps},
+    media_order::{place, Usual},
     native::tokenizer::{Tokenizer, IMAGE_MARKER},
 };
 
@@ -45,7 +46,7 @@ pub fn image_key(images: &[ChatImage]) -> u64 {
     u64::from_le_bytes(d[..8].try_into().unwrap()) | 1
 }
 
-/// Monta os ids do prompt. A imagem vai ANTES do texto da mensagem (como a interface do llama.cpp); qualquer `<__media__>`
+/// Monta os ids do prompt. A imagem vai onde a marca de `media_order` está (`/v1`) ou ANTES do texto da mensagem (como a interface do llama.cpp); qualquer `<__media__>`
 /// digitado pelo usuário é removido (não pode criar posições de imagem sem embedding).
 pub fn build_prompt(tok: &Tokenizer, per_tile: usize, msgs: &[ChatMsg], images: &[ChatImage]) -> Result<(Vec<u32>, ImagePrompt), String> {
     let slot = tok.image_slot_id().ok_or("this model has no image format")?;
@@ -71,15 +72,15 @@ pub fn build_prompt(tok: &Tokenizer, per_tile: usize, msgs: &[ChatMsg], images: 
     Ok((ids, ImagePrompt { slots, key: image_key(images), images: order.into_iter().cloned().collect() }))
 }
 
-/// The messages with every typed `<__media__>` removed and one marker at the start of each message that has an image
+/// The messages with every typed `<__media__>` removed and one marker per image: where `media_order` marked it, or at the start of the message
 /// (shared with Qwen3-VL).
 pub(super) fn mark_messages(msgs: &[ChatMsg], images: &[&ChatImage]) -> Vec<ChatMsg> {
     msgs.iter()
         .enumerate()
         .map(|(i, m)| {
-            let c = m.content.replace(IMAGE_MARKER, "");
             // one marker per image of the message (several images in one message are allowed on `/v1`)
-            ChatMsg { role: m.role.clone(), content: format!("{}{c}", IMAGE_MARKER.repeat(images.iter().filter(|im| im.msg == i).count().min(if crate::v1_images::plant_img(4) { 1 } else { usize::MAX }))) }
+            let n = images.iter().filter(|im| im.msg == i).count().min(if crate::v1_images::plant_img(4) { 1 } else { usize::MAX });
+            ChatMsg { role: m.role.clone(), content: place(&m.content, n, IMAGE_MARKER, Usual::Before) }
         })
         .collect()
 }

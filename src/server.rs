@@ -25,7 +25,7 @@ use crate::{
 /// A file of the web interface: the copy compiled into the program, or (development only, `BURITI_WEB_DIR`) the file of that folder, read on every request.
 macro_rules! web {
     ($name:literal) => {
-        crate::webdev::asset($name, include_str!(concat!("../web/", $name)))
+        crate::webdev::asset($name, crate::embed::embed_text!("web/", $name))
     };
 }
 
@@ -304,6 +304,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/lora.js", get(|| async { js(web!("lora.js")) }))
         .route("/distill.js", get(|| async { js(web!("distill.js")) }))
         .route("/batchjob.js", get(|| async { js(web!("batchjob.js")) }))
+        .route("/evals.js", get(|| async { js(web!("evals.js")) }))
         .route("/guard.js", get(|| async { js(web!("guard.js")) }))
         .route("/teach.js", get(|| async { js(web!("teach.js")) }))
         .route("/remember.js", get(|| async { js(web!("remember.js")) }))
@@ -386,28 +387,22 @@ async fn index() -> Html<String> {
 fn js(body: String) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], body)
 }
-// Imagens embutidas no binário (um único executável). Lista fixa: nenhum caminho vem do cliente.
-const LOGO: &[u8] = include_bytes!("../web/images/buriti_logo.png");
-const LOGO_DARK: &[u8] = include_bytes!("../web/images/buriti_logo_dark_mode.png");
-const ICON: &[u8] = include_bytes!("../web/images/buriti_icon.png");
-/// The animation shown in the chat while the answer has not started (instead of three dots).
-const THINKING: &[u8] = include_bytes!("../web/images/buriti_thinking.gif");
-const FAVICON: &[u8] = include_bytes!("../web/images/buriti_favicon.ico");
-
+// The images are compiled into the program (one executable; `embed.rs`). A fixed list: no path comes from the client.
 fn asset(content_type: &'static str, bytes: &'static [u8]) -> Response {
     ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response()
 }
 
 async fn favicon() -> Response {
-    asset("image/x-icon", FAVICON)
+    asset("image/x-icon", crate::embed::embed_bytes!("web/images/buriti_favicon.ico"))
 }
 
 async fn image(Path(name): Path<String>) -> Response {
     match name.as_str() {
-        "buriti_logo.png" => asset("image/png", LOGO),
-        "buriti_logo_dark_mode.png" => asset("image/png", LOGO_DARK),
-        "buriti_icon.png" => asset("image/png", ICON),
-        "buriti_thinking.gif" => asset("image/gif", THINKING),
+        "buriti_logo.png" => asset("image/png", crate::embed::embed_bytes!("web/images/buriti_logo.png")),
+        "buriti_logo_dark_mode.png" => asset("image/png", crate::embed::embed_bytes!("web/images/buriti_logo_dark_mode.png")),
+        "buriti_icon.png" => asset("image/png", crate::embed::embed_bytes!("web/images/buriti_icon.png")),
+        // the animation shown in the chat while the answer has not started (instead of three dots)
+        "buriti_thinking.gif" => asset("image/gif", crate::embed::embed_bytes!("web/images/buriti_thinking.gif")),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -1048,7 +1043,7 @@ async fn chat(State(st): State<Shared>, headers: HeaderMap, Json(body): Json<Val
         let s = st.settings.read().await.clone();
         crate::ctxpolicy::prepare(&engine, &s, messages, body.get("max_tokens").and_then(Value::as_u64).map(|v| v as u32), crate::openai::parse_enable_thinking(&body).unwrap_or(true)).await.map_err(err400)?
     } else {
-        (messages, 0)
+        (crate::media_order::from_page(messages, raw, &images, &audios), 0) // a69: both kinds in a message: the text keeps the place of each
     };
     // item 18: the page may ask for an answer that obeys a JSON schema (same `response_format` as `/v1`)
     let constraint = crate::jsonschema::for_ui_chat(&body, engine.supports_constraint()).map_err(err400)?;

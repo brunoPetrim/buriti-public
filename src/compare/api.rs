@@ -38,10 +38,10 @@ use crate::{
     server::{active, Shared},
 };
 
-type ApiErr = (StatusCode, String);
+pub(super) type ApiErr = (StatusCode, String);
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/compare/models", get(models)).route("/compare/run", get(run_state).post(run_start)).route("/compare/run/cancel", post(run_cancel)).merge(super::images::routes()).merge(super::video::routes())
+    Router::new().route("/compare/models", get(models)).route("/compare/run", get(run_state).post(run_start)).route("/compare/run/cancel", post(run_cancel)).merge(super::evals::routes()).merge(super::images::routes()).merge(super::video::routes())
 }
 
 fn status_of(e: &str) -> StatusCode {
@@ -221,7 +221,7 @@ static ACTIVE: Mutex<Option<Arc<Active>>> = Mutex::new(None);
 #[cfg(test)]
 pub(crate) static TEST_BACKEND: Mutex<Option<Arc<dyn Backend>>> = Mutex::new(None);
 
-fn backend_for(st: &Shared) -> Arc<dyn Backend> {
+pub(super) fn backend_for(st: &Shared) -> Arc<dyn Backend> {
     #[cfg(test)]
     {
         if let Some(b) = TEST_BACKEND.lock().unwrap_or_else(|e| e.into_inner()).clone() {
@@ -255,7 +255,7 @@ fn is_busy(a: &Active) -> bool {
 
 /// A comparison is going on (the recipes refuse to start while it is: both move models).
 pub fn any_running() -> bool {
-    active_run().is_some_and(|a| is_busy(&a)) || crate::distill::api::any_running() || crate::batchjob::api::any_running()
+    active_run().is_some_and(|a| is_busy(&a)) || super::evals::any_running() || crate::distill::api::any_running() || crate::batchjob::api::any_running()
 }
 
 fn busy() -> ApiErr {
@@ -263,7 +263,7 @@ fn busy() -> ApiErr {
 }
 
 /// Names the screen offers: the installed chat models plus the loaded one (which may have been chosen by path).
-fn offered(st: &Shared, loaded: Option<&str>) -> Vec<String> {
+pub(super) fn offered(st: &Shared, loaded: Option<&str>) -> Vec<String> {
     let mut v = crate::v1_swap::installed_ids(&st.paths);
     if let Some(l) = loaded {
         if !v.iter().any(|x| x == l) {
@@ -274,7 +274,7 @@ fn offered(st: &Shared, loaded: Option<&str>) -> Vec<String> {
     v
 }
 
-async fn loaded_name(st: &Shared) -> Option<String> {
+pub(super) async fn loaded_name(st: &Shared) -> Option<String> {
     RealBackend { st: st.clone(), thinking: false }.loaded().await
 }
 

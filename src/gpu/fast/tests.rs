@@ -129,6 +129,39 @@ mod gpu {
         }
     }
 
+    /// The kernel with matrix instructions: valid for every format (Metal text on a Mac; the numbers need an Apple GPU, `--gpu-fast` proves them),
+    /// refused without the feature, and its load of the activations covers the 64 x 16 of the tile exactly once.
+    #[test]
+    fn a69_the_matrix_kernel_is_valid_and_needs_the_feature() {
+        use wgpu::naga;
+        let metal = Caps { coop_matrix: true, ..caps(1024, 32768, true, true) };
+        for d in ALL_FORMATS.into_iter().filter(|d| *d != Dtype::F32) {
+            for n in COOP_VARIANTS {
+                let k = gemm_kernel(d, n).unwrap();
+                assert!(!k.wgsl.contains("@INIT@") && !k.wgsl.contains("@STEP@") && !k.wgsl.contains("@STORE@") && !k.wgsl.contains("@LA@") && !k.wgsl.contains("(@Y@)"));
+                let module = naga::front::wgsl::parse_str(&k.wgsl).unwrap_or_else(|e| panic!("{} {n}: {}", pack::name(d), e.emit_to_string(&k.wgsl)));
+                let _info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                    .validate(&module)
+                    .unwrap_or_else(|e| panic!("{} {n}: {}", pack::name(d), e.emit_to_string(&k.wgsl)));
+                #[cfg(target_os = "macos")]
+                {
+                    let o = naga::back::msl::Options { lang_version: (2, 4), ..Default::default() };
+                    let (text, _) = naga::back::msl::write_string(&module, &_info, &o, &Default::default()).unwrap_or_else(|e| panic!("{} {n}: MSL: {e}", pack::name(d)));
+                    assert!(text.contains("simdgroup_multiply_accumulate"));
+                }
+                let col = if n == "coop" { "coopLoad<CB>(&xt[" } else { "coopLoadT<CB>(&xt[" };
+                let mut at: Vec<u32> = k.wgsl.split(col).skip(1).map(|s| s.split('u').next().unwrap().parse().unwrap()).collect();
+                at.sort();
+                assert_eq!(at, (0..8).flat_map(|t| [t * 128, t * 128 + 8]).collect::<Vec<u32>>());
+                assert!(gemm_allowed(&metal, d, n).is_ok());
+                assert!(gemm_allowed(&caps(1024, 32768, true, true), d, n).is_err(), "no matrix instructions");
+                assert!(gemm_allowed(&Caps { max_compute_workgroup_storage_size: 16384, ..metal }, d, n).is_err(), "too little shared memory");
+                assert!(!k.zero_init && k.tile_rows == 64);
+            }
+        }
+        assert!(gemm_kernel(Dtype::F32, "coop").is_err() && gemm_kernel(Dtype::Q4K, "coop_wide").is_err());
+    }
+
     #[test]
     fn only_the_plain_kernels_clear_the_shared_memory() {
         for d in ALL_FORMATS {
@@ -165,6 +198,7 @@ mod gpu {
         Caps {
             shader_f16: f16,
             subgroup,
+            coop_matrix: false,
             timestamp_query: false,
             max_buffer_size: 1 << 30,
             max_storage_buffer_binding_size: 1 << 30,
@@ -349,6 +383,22 @@ mod gpu {
     fn real_adapter_fast_planted_bugs() {
         let Some(dev) = real() else { return };
         planted(&dev, usize::MAX);
+    }
+
+    /// What `buriti --gpu-fast` prints, for the CI of the Mac: every variant with its speed and its error. A variant with a wrong result is never
+    /// chosen, so it does not fail here, except `coop`: on Metal with matrix instructions it must be right.
+    #[test]
+    #[ignore = "needs a real GPU: BURITI_TEST_ADAPTER=<selector> selects the adapter (default: best)"]
+    fn real_adapter_fast_bench() {
+        let b = super::super::bench_here(&std::env::var("BURITI_TEST_ADAPTER").unwrap_or_else(|_| "best".into()));
+        println!("[real] adapter: {} ({}), {}", b.adapter, b.backend, b.features);
+        for l in b.lines() {
+            println!("gpu-fast | {l}");
+        }
+        assert!(b.error.is_none(), "{:?}", b.error);
+        assert!(b.points.iter().any(|p| p.variant == "plain" && p.ok), "the plain kernels were not measured");
+        let wrong: Vec<String> = b.points.iter().filter(|p| p.variant == "coop" && p.value > 0.0 && !p.ok).map(|p| format!("{} {:.1e}", p.format, p.err)).collect();
+        assert!(wrong.is_empty(), "the matrix instructions gave a wrong result (the order of the memory? see coop_t): {wrong:?}");
     }
 
     /// The whole choice on matrices like those of a small model: prints the report and proves the kernels it chose.

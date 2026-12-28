@@ -111,10 +111,10 @@ function diagLines(text, n = DIAG_KEEP) {
   const out = String(text || "").split(/\r?\n/).map((l) => l.replace(/^\s*\d{4}-\d\d-\d\dT[\d:.]+Z\s+/, "")).filter((l) => DIAG_RE.test(l) && !PATH_RE.test(l)).map((l) => l.slice(0, 220));
   return n > 0 ? out.slice(-n) : [];
 }
-// the line the program prints once, naming the NEON kernels it chose ("[native] NEON kernels: dotprod (sdot) (dotprod detected, self-test passed)")
+// the lines the program prints once, naming the kernels it chose: NEON, VNNI, AVX-512, Accelerate, joined by " | " ("[native] NEON kernels: dotprod (sdot) (dotprod detected, self-test passed)")
 function neonModeLine(text) {
-  const l = String(text || "").split(/\r?\n/).find((x) => /^\[native\] NEON kernels:/.test(x));
-  return l ? l.slice(0, 200) : null;
+  const l = String(text || "").split(/\r?\n/).filter((x) => /^\[native\] (NEON kernels:|x86 kernels:|x86 VNNI kernels:|x86 512-bit kernels:|Accelerate failed|prompt reading through)/.test(x) && !PATH_RE.test(x));
+  return l.length ? [...new Set(l)].map((x) => x.slice(0, 200)).join(" | ") : null;
 }
 
 // ---------------------------------------------------------------- the own engine, driven over its HTTP API
@@ -210,7 +210,7 @@ class OwnApp {
 }
 
 // ---------------------------------------------------------------- model files (SHA-256 checked before use)
-// a file entry with a `revision` is downloaded from that commit of the repository, not from `main` (the URL in the json stays equal to src/catalog.rs)
+// a file entry with a `revision` is downloaded from that commit of the repository, not from `main` (the URL in the json stays equal to src/catalog/data.json)
 const pinnedUrl = (spec) => (spec.revision ? spec.url.replace("/resolve/main/", `/resolve/${spec.revision}/`) : spec.url);
 async function fetchFile(spec, dest, out, label) {
   if (fs.existsSync(dest)) {

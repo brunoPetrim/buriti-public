@@ -29,7 +29,7 @@ pub fn variants(small: bool) -> Vec<Variant> {
         // the repack of Q4_K/Q6_K/Q5_0/Q8_0 that cores without i8mm (the Apple M1) used before 2026-12-24
         v.push(("the older repack on cores without i8mm (BURITI_ARM_REPACK_ALL=1)", vec![("BURITI_ARM_REPACK_ALL", "1")]));
         v.push(("NEON attention off", vec![("BURITI_NO_NEON_ATTN", "1")]));
-        v.push(("NEON attention on with the runtime check (BURITI_NEON_ATTN=1)", vec![("BURITI_NEON_ATTN", "1")]));
+        v.push(("NEON attention without the runtime check of macOS (BURITI_NEON_ATTN=1)", vec![("BURITI_NEON_ATTN", "1")]));
         v.push(("NEON attention on, scores by the scalar code", vec![("BURITI_NEON_ATTN", "1"), ("BURITI_NEON_ATTN_SCALAR_STAGE", "scores")]));
         v.push(("NEON attention on, weighted sum of V by the scalar code", vec![("BURITI_NEON_ATTN", "1"), ("BURITI_NEON_ATTN_SCALAR_STAGE", "pv")]));
         v.push(("NEON attention on, f16 conversion of K by the scalar code", vec![("BURITI_NEON_ATTN", "1"), ("BURITI_NEON_ATTN_SCALAR_STAGE", "cvt")]));

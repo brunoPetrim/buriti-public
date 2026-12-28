@@ -615,3 +615,14 @@ async fn the_session_file_lets_another_process_find_the_instance() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&r.dir);
 }
+
+#[test]
+fn the_model_in_use_is_found_by_its_file_name() {
+    use super::common::current_by_name;
+    for (path, wanted) in [("D:\\m\\Tiny-Q4.gguf", "tiny-q4.gguf"), ("/srv/m/Tiny-Q4.gguf", "Tiny-Q4"), ("/m/a.gguf", " a.gguf ")] {
+        assert_eq!(current_by_name(path, wanted).as_deref(), Some(path), "{wanted}");
+    }
+    for (path, wanted) in [("", ""), ("", "x"), ("/m/a.gguf", ""), ("/m/a.gguf", "b"), ("/m/a.gguf", "m"), ("/m/aa.gguf", "a")] {
+        assert_eq!(current_by_name(path, wanted), None, "{path} {wanted}");
+    }
+}

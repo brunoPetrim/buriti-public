@@ -18,7 +18,7 @@ pub const NO_GPU_FAST: &str = "BURITI_NO_GPU_FAST";
 pub const NO_REPACK: &str = "BURITI_NO_REPACK";
 pub const ARM_REPACK_ALL: &str = "BURITI_ARM_REPACK_ALL";
 /// macOS: the NEON attention, off there by default (`src/native/neon_attn.rs`).
-pub const NEON_ATTN: &str = "BURITI_NEON_ATTN";
+pub const NO_NEON_ATTN: &str = "BURITI_NO_NEON_ATTN";
 /// The engine's own default of PREFILL_BATCH (without Accelerate).
 pub const DEFAULT_BATCH: u32 = 32;
 

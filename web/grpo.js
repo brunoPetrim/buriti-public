@@ -21,6 +21,19 @@
   };
 
   const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (m, k) => (o && o[k] != null ? o[k] : m));
+  // the rules come from the program in English (`reward::describe`): the text of the page and its numbers, or null for a line of another form
+  const RULES = [
+    [/^\+(\S+) when the text inside /, "grp_rule_exact", ["w"]],
+    [/^\+(\S+) when the answer is a non-empty /, "grp_rule_format", ["w"]],
+    [/^-(\S+) for each token beyond (\d+), at most -(\S+)$/, "grp_rule_length", ["w", "n", "max"]],
+  ];
+  function ruleOf(l) {
+    for (const [re, key, names] of RULES) {
+      const m = String(l).match(re);
+      if (m) return { key, o: Object.assign({ answer: "<answer>...</answer>", think: "<think>...</think>" }, Object.fromEntries(names.map((n, i) => [n, m[i + 1]]))) };
+    }
+    return null;
+  }
   const num = (x) => { const n = Number(x); return isFinite(n) ? n : 0; };
   const baseName = (p) => String(p || "").split(/[\\/]/).pop();
 
@@ -118,10 +131,10 @@
   // what makes the live part of a run change: a poll that changed nothing never repaints or speaks
   function runSig(r) {
     if (!r) return "";
-    return [r.run, r.status, r.paused_for || "", r.pause_requested ? 1 : 0, r.step, (r.rows || []).length, r.error || "", r.adapter_id || ""].join("|");
+    return [r.run, r.status, r.paused_for || "", r.pause_requested ? 1 : 0, r.step, (r.rows || []).length, r.no_signal ? 1 : 0, r.error || "", r.adapter_id || ""].join("|");
   }
 
-  const Logic = { FALLBACK, clampNum, fmtDur, fmt3, isActive, whyNotStart, startBody, tableRows, resultLine, resultNote, stateKey, progressPct, announceRun, runSig, baseName, sub };
+  const Logic = { ruleOf, FALLBACK, clampNum, fmtDur, fmt3, isActive, whyNotStart, startBody, tableRows, resultLine, resultNote, stateKey, progressPct, announceRun, runSig, baseName, sub };
   if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
 
   // ============================================================================================ the screen
@@ -129,7 +142,7 @@
   const S = {
     students: null, loadErr: "",
     model: "", file: "", group: "", steps: "", tasksPerStep: "", maxNew: "", lr: "", temperature: "", exactWeight: "", formatWeight: "", lengthPenalty: true,
-    defaults: FALLBACK.defaults, limits: FALLBACK.limits, rewardLines: [],
+    defaults: FALLBACK.defaults, limits: FALLBACK.limits, rewardLines: [], form: "",
     run: null, startedRun: 0, startErr: "", skipped: 0, busyStart: false,
     timer: 0, sigs: {},
   };
@@ -137,6 +150,7 @@
 
   const T = (k, o) => sub(t(k), o);
   const errText = (e) => (typeof tm === "function" ? tm(e && e.message) : String(e && e.message));
+  const ruleText = (l) => { const r = ruleOf(l); return r ? T(r.key, r.o) : l; };
   const isSession = (e) => !!e && e.name === "SessionError";
   const isOpen = () => { const s = document.getElementById("s-lora"); return !!s && s.classList.contains("on"); };
   const busy = () => isActive(S.run) || S.busyStart;
@@ -162,6 +176,7 @@
       #grpo-screen .grp-warn { background:var(--warn); border:1px solid var(--warn-line); border-radius:8px; padding:8px 12px; margin-top:10px; }
       #grpo-screen .grp-note { margin:6px 0 0; }
       #grpo-screen ul.grp-rules { margin:6px 0 0; padding-left:1.2rem; }
+      #grpo-screen .grp-best { white-space:pre-wrap; overflow-wrap:anywhere; max-height:10rem; overflow:auto; margin:4px 0 0; padding:8px; border:1px solid var(--line); border-radius:8px; }
       #grpo-screen progress { width:100%; height:1rem; margin-top:8px; }
       #grpo-screen .grp-tablebox { max-height:16rem; overflow:auto; }
       #grpo-screen table { border-collapse:collapse; margin-top:8px; }
@@ -186,6 +201,7 @@
       if (st.defaults) S.defaults = st.defaults;
       if (st.limits) S.limits = st.limits;
       if (Array.isArray(st.reward_lines)) S.rewardLines = st.reward_lines;
+      if (st.form) S.form = String(st.form);
       if (st.run) S.run = st.run;
     }
   }
@@ -239,7 +255,7 @@
     fileBtn.onclick = () => browseDocs((p) => { S.file = p; fileOut.textContent = T("grp_file_chosen", { name: baseName(p) }); announce(fileOut.textContent); paintAct(); });
 
     // the scoring rules, in words, exactly as the server applies them
-    const rules = h("ul", { class: "grp-rules", id: "grp-rules" }, ...S.rewardLines.map((l) => h("li", {}, l)));
+    const rules = h("ul", { class: "grp-rules", id: "grp-rules" }, ...S.rewardLines.map((l) => h("li", {}, ruleText(l))));
     const weights = h("div", { class: "grp-grid" },
       field("grp-exact", "grp_exact_w", numInput("grp-exact", "exactWeight", D.exact_weight, 0.1, 10, 0.1)),
       field("grp-format", "grp_format_w", numInput("grp-format", "formatWeight", D.format_weight, 0, 10, 0.1)));
@@ -254,7 +270,7 @@
 
     const block = (id, key, kids) => h("div", { class: "grp-block", role: "group", "aria-labelledby": "grp-b-" + id }, h("h5", { id: "grp-b-" + id }, T(key)), ...kids);
     const card = h("div", { class: "grp-card", role: "group", "aria-labelledby": "grp-h" }, ...top,
-      block("model", "grp_b_model", [field("grp-model", "grp_model", msel), h("p", { class: "hint" }, T("grp_file_hint")), h("div", { class: "grp-row" }, fileBtn), fileOut]),
+      block("model", "grp_b_model", [field("grp-model", "grp_model", msel), h("p", { class: "hint" }, T("grp_file_hint")), S.form ? h("p", { class: "hint", id: "grp-form" }, T("grp_form", { form: S.form })) : "", h("div", { class: "grp-row" }, fileBtn), fileOut]),
       block("reward", "grp_reward_h", [h("p", { class: "hint" }, T("grp_reward_hint")), rules, weights, checkbox("grp-len", "grp_length", "lengthPenalty"), h("p", { class: "hint grp-note", id: "grp-hack" }, T("grp_hack"))]),
       block("set", "grp_set_h", [settings, mk("act"), mk("run")]));
     root.replaceChildren(card);
@@ -308,6 +324,8 @@
           h("tbody", {}, ...rows.map((x) => h("tr", {}, h("td", {}, x.step), h("td", {}, x.reward), h("td", {}, x.kl)))));
         kids.push(h("div", { class: "grp-tablebox", tabindex: "0", role: "group", "aria-label": T("grp_table_caption") }, tb));
       }
+      if (r.no_signal) kids.push(h("p", { class: "grp-warn", id: "grp-nosignal", role: "note" }, T("grp_no_signal")));
+      if (Array.isArray(r.best) && r.best[1]) kids.push(h("p", { class: "hint grp-note" }, T("grp_best", { score: fmt3(r.best[0]) })), h("pre", { class: "grp-best", id: "grp-best", tabindex: "0", dir: "auto" }, r.best[1]));
       const line = resultLine(r);
       if (line) kids.push(h("p", { class: "grp-state", id: "grp-result" }, T(line.key, line.vars)), resultNote(r) ? h("p", { class: "hint grp-note" }, T("grp_result_avg", resultNote(r).vars)) : "", h("p", { class: "hint grp-note", id: "grp-where" }, T("grp_where")));
     }

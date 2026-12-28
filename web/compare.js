@@ -377,9 +377,9 @@
   let LIM = DEFAULT_LIMITS;
   const S = { models: null, loaded: "", a: "", b: "", prompt: "", system: "", temp: "0", run: null, err: "", loadErr: "", sig: "", polling: 0, picked: false };
   let root = null, resultsBox = null, startBtn = null, cancelBtn = null, whyEl = null;
-  let panelText = null, panelImg = null, panelVid = null, tabText = null, tabImg = null, tabVid = null, tabsEl = null;
+  let panelText = null, panelOwn = null, panelImg = null, panelVid = null, tabText = null, tabOwn = null, tabImg = null, tabVid = null, tabsEl = null;
   let TAB = "text";
-  const TABS = ["text", "img", "vid"];
+  const TABS = ["text", "img", "vid", "own"]; // "own" = the own questions with the expected answer (evals.js)
 
   const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (o && o[k] != null ? o[k] : "{" + k + "}"));
   const T = (k, o) => sub(t(k), o);
@@ -588,11 +588,12 @@
     injectCss();
     if (tabsEl) return;
     const mk = (id) => h("button", { type: "button", role: "tab", class: "cmp-tab", id: "cmp-tab-" + id, "aria-controls": "cmp-panel-" + id, "aria-selected": "false", tabindex: "-1" });
-    tabText = mk("text"); tabImg = mk("img"); tabVid = mk("vid");
+    tabText = mk("text"); tabOwn = mk("own"); tabImg = mk("img"); tabVid = mk("vid");
     tabText.onclick = () => setTab("text", false);
+    tabOwn.onclick = () => setTab("own", false);
     tabImg.onclick = () => setTab("img", false);
     tabVid.onclick = () => setTab("vid", false);
-    tabsEl = h("div", { class: "cmp-tabs", role: "tablist", id: "cmp-tablist" }, tabText, tabImg, tabVid);
+    tabsEl = h("div", { class: "cmp-tabs", role: "tablist", id: "cmp-tablist" }, tabText, tabImg, tabVid, tabOwn);
     tabsEl.addEventListener("keydown", (ev) => {
       const j = tabNav(ev.key, TABS.indexOf(TAB), TABS.length, document.documentElement.dir === "rtl");
       if (j < 0) return;
@@ -600,19 +601,22 @@
       setTab(TABS[j], true);
     });
     panelText = h("div", { id: "cmp-panel-text", role: "tabpanel", "aria-labelledby": "cmp-tab-text" });
+    panelOwn = h("div", { id: "cmp-panel-own", role: "tabpanel", "aria-labelledby": "cmp-tab-own", hidden: "" });
     panelImg = h("div", { id: "cmp-panel-img", role: "tabpanel", "aria-labelledby": "cmp-tab-img", hidden: "" });
     panelVid = h("div", { id: "cmp-panel-vid", role: "tabpanel", "aria-labelledby": "cmp-tab-vid", hidden: "" });
-    root.replaceChildren(tabsEl, panelText, panelImg, panelVid);
+    root.replaceChildren(tabsEl, panelText, panelImg, panelVid, panelOwn);
     paintTabs();
   }
   function paintTabs() {
     tabText.textContent = T("cmp_tab_text");
+    tabOwn.textContent = T("cmp_tab_own");
     tabImg.textContent = T("cmp_tab_img");
     tabsEl.setAttribute("aria-label", T("cmp_tabs_aria"));
     tabVid.textContent = T("cmp_tab_vid");
     const img = TAB === "img", vid = TAB === "vid";
-    for (const [b, sel] of [[tabText, TAB === "text"], [tabImg, img], [tabVid, vid]]) { b.setAttribute("aria-selected", String(sel)); b.setAttribute("tabindex", sel ? "0" : "-1"); }
+    for (const [b, sel] of [[tabText, TAB === "text"], [tabOwn, TAB === "own"], [tabImg, img], [tabVid, vid]]) { b.setAttribute("aria-selected", String(sel)); b.setAttribute("tabindex", sel ? "0" : "-1"); }
     panelText.hidden = TAB !== "text";
+    panelOwn.hidden = TAB !== "own";
     panelImg.hidden = !img;
     panelVid.hidden = !vid;
   }
@@ -620,10 +624,11 @@
     if (name !== TAB) {
       TAB = name;
       paintTabs();
+      if (name === "own") window.evalsOpen(panelOwn);
       if (name === "img") activateImg();
       if (name === "vid") activateVid();
     }
-    if (focus) ({ text: tabText, img: tabImg, vid: tabVid })[name].focus();
+    if (focus) ({ text: tabText, own: tabOwn, img: tabImg, vid: tabVid })[name].focus();
   }
 
   // ---------------------------------------------------------------------------------------- the images tab: state
@@ -1302,6 +1307,7 @@
     if (run) S.run = run;
     render();
     if (running()) poll();
+    if (TAB === "own") window.evalsOpen(panelOwn);
     if (TAB === "img") activateImg();
     if (TAB === "vid") activateVid();
   }
@@ -1319,6 +1325,7 @@
     if (S.models) render();
     if (I.cat) renderImg();
     if (V.cat) renderVid();
+    if (window.evalsRelang) window.evalsRelang();
   };
   init();
 })();

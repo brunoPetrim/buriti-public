@@ -69,6 +69,7 @@ pub(crate) fn take_as(home: &Path, pid: u32) -> Result<Take, String> {
     for _ in 0..12 {
         let mut o = std::fs::OpenOptions::new();
         o.write(true);
+        crate::fsafe::owner_only_mode(&mut o);
         if crate::tray::plant(21) {
             o.create(true).truncate(true); // planted: not exclusive, a second instance takes over a live lock
         } else {
@@ -109,7 +110,7 @@ impl InstanceLock {
     /// Records the port once it is bound (so a second instance knows where to look).
     pub fn set_port(&self, port: u16) {
         let port = if crate::tray::plant(24) { 0 } else { port };
-        let _ = crate::fsafe::write_atomic(&self.path, body(self.pid, port).as_bytes());
+        let _ = crate::fsafe::write_atomic_with(&self.path, body(self.pid, port).as_bytes(), true);
     }
 }
 

@@ -28,9 +28,9 @@ fn model_path() -> Option<std::path::PathBuf> {
 
 fn engine_with_slots(path: &std::path::Path, n: usize) -> (NativeEngine, Arc<Loaded>) {
     let model = Model::load(path).expect("carregar modelo");
-    let session = Mutex::new(model.new_session(CTX));
+    let session = Arc::new(Mutex::new(model.new_session(CTX)));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
-    let slots = slots::Slots::new(&model, CTX, 2, n).unwrap();
+    let slots = slots::Slots::new(&model, &session, CTX, 2, n).unwrap();
     assert_eq!(slots.count(), n);
     let main = Arc::new(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, _trim: Default::default() });
     let e = NativeEngine::new(Paths::from_env());
@@ -261,9 +261,9 @@ async fn bench_parallel_slots() {
         .iter()
         .map(|&n| {
             let model = Model::load(&p).expect("carregar modelo");
-            let session = Mutex::new(model.new_session(CTX));
+            let session = Arc::new(Mutex::new(model.new_session(CTX)));
             let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
-            let slots = slots::Slots::new(&model, CTX, threads, n).unwrap();
+            let slots = slots::Slots::new(&model, &session, CTX, threads, n).unwrap();
             let main = Arc::new(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, _trim: Default::default() });
             let e = NativeEngine::new(Paths::from_env());
             *e.state.lock().unwrap() = State::Ready(main.clone());

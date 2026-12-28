@@ -28,7 +28,11 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use crate::native::{gguf::Dtype, quant::dequant_row, vision::ops};
+use crate::native::{
+    gguf::Dtype,
+    quant::dequant_row,
+    vision::{gemm, ops},
+};
 
 /// `0x67676d6c`, "ggml" as a number.
 pub const GGML_MAGIC: i32 = 0x6767_6d6c;
@@ -178,6 +182,15 @@ impl WTensor {
         }
     }
 
+    /// `linear_shaped` for MANY vectors (the 1500 of an audio window): the blocked product of `vision::gemm`, about twice as fast (a69). Its sums run in
+    /// another order, so the last bits differ from `matmul_row`: only for products that are never repeated one vector at a time.
+    pub fn linear_wide(&self, rows: usize, cols: usize, x: &[f32], n: usize, bias: Option<&[f32]>, out: &mut [f32]) {
+        let (be, bb) = self.kind.block();
+        assert!(rows * cols == self.n_elements() && cols % be == 0, "tensor shape does not fit the requested matrix");
+        let (dt, rb) = (self.kind.dtype(), cols / be * bb);
+        gemm::linear(rows, cols, |o, row| ops::row_f32(dt, &self.data[o * rb..(o + 1) * rb], row), x, n, bias, out)
+    }
+
     /// The general entry: the tensor read as a `rows x cols` matrix (`rows * cols == n_elements()`, `cols` a multiple
     /// of the block size) with an optional bias per row. The encoder reads a convolution kernel `[3, C, D]` as a
     /// `D x 3C` matrix this way. For one vector the rows are split in chunks across the rayon pool (the result of a row
@@ -188,9 +201,9 @@ impl WTensor {
         assert!(x.len() == n * cols && out.len() == n * rows, "activation or output size mismatch");
         assert!(bias.map_or(true, |b| b.len() == rows), "bias size mismatch");
         let dt = self.kind.dtype();
-        if n == 1 && rows >= 1024 {
+        const CH: usize = 128;
+        if n == 1 && rows > CH && rows * cols >= 1 << 18 {
             let rb = cols / be * bb;
-            const CH: usize = 256;
             out.par_chunks_mut(CH).enumerate().for_each(|(ci, oc)| {
                 let r0 = ci * CH;
                 let rn = oc.len();

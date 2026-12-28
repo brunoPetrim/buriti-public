@@ -11,7 +11,7 @@
 #  - The runner's GPU is a paravirtual device: every time printed here is NOISE, never a speed figure.
 #
 # RULES: contents: read only; no secrets, no cache, no artifact upload; official actions pinned by hash; no third-party program runs (no llama.cpp).
-# The model files are data, checked by the SHA-256 of src/catalog.rs before use. A test that finds no GPU prints SKIP and still "passes" in cargo:
+# The model files are data, checked by the SHA-256 of src/catalog/data.json before use. A test that finds no GPU prints SKIP and still "passes" in cargo:
 # the last step refuses that, so a green job means the kernels really ran on Metal.
 # First run (2026-12-25): the build passed in 15 min and the job stopped looking for the executable in target/debug/deps, which cargo 1.101 no
 # longer writes. Nothing after that step has run on a real runner yet.
@@ -38,6 +38,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   RUST_BACKTRACE: "1"
   KERNEL_TESTS: "kernels::tests::real_adapter_kernels matvec::tests::real_adapter_matvec matvec::tests::real_adapter_lanes ops::tests::real_adapter_ops batch::tests::real_adapter_batch_ops gemm::tests::real_adapter_gemm attention::tests::real_adapter_attention attention::tests::real_adapter_kv_write attention::tests::real_adapter_decode_loop"
+  # the faster variants (0.9.5) and the matrix instructions (0.9.6); the last one prints a table with the speed and the error of every variant
+  FAST_TESTS: "fast::tests::gpu::real_adapter_fast_kernels fast::tests::gpu::real_adapter_fast_choice fast::tests::gpu::real_adapter_fast_bench"
   PLANT_TESTS: "gemm::tests::real_adapter_planted_bugs attention::tests::real_adapter_planted_bugs"
   MODEL_TESTS: "model::tests::gpu_matches_cpu_engine model::tests::gpu_prefill_matches_sequential"
   MODEL_IDS: "qwen2.5-0.5b llama3.2-1b"
@@ -81,8 +83,8 @@ jobs:
         timeout-minutes: 90
         run: |
           node tools/ci-report.js run gpu -- perl -e 'alarm shift; exec @ARGV' 120 "$TEST_EXE" ci_gpu_adapters --ignored --nocapture
-          for t in $KERNEL_TESTS $PLANT_TESTS; do
-            phase="metal_$(echo "$t" | sed 's/::tests::real_adapter//; s/::/_/g')"
+          for t in $KERNEL_TESTS $PLANT_TESTS $FAST_TESTS; do
+            phase="metal_$(echo "$t" | sed 's/::tests::gpu::real_adapter_fast//; s/::tests::real_adapter//; s/::/_/g')"
             node tools/ci-report.js run "$phase" -- perl -e 'alarm shift; exec @ARGV' 420 "$TEST_EXE" "gpu::$t" --exact --ignored --nocapture
           done
       - name: "Two small real models: GPU against CPU, and batched prefill against token by token"
@@ -130,8 +132,13 @@ jobs:
           {
             echo '```'
             for t in $KERNEL_TESTS; do check "metal_$(echo "$t" | sed 's/::tests::real_adapter//; s/::/_/g')" 1; done
+            for t in $FAST_TESTS; do check "metal_$(echo "$t" | sed 's/::tests::gpu::real_adapter_fast//; s/::/_/g')" 1; done
             for t in $PLANT_TESTS; do check "metal_$(echo "$t" | sed 's/::tests::real_adapter//; s/::/_/g')" 0; done
             if [ -n "$WITH_MODELS" ]; then for id in $MODEL_IDS; do for t in $MODEL_TESTS; do check "metal_${id}_${t##*::}" 1; done; done; fi
+            echo '```'
+            echo 'Every GPU kernel variant (GFLOPS or GB/s and the error; a virtual GPU: the errors count, the speeds are noise):'
+            echo '```'
+            sed -n 's/.*gpu-fast | //p' ci-out/metal_fast_bench.log 2>/dev/null || echo 'not measured'
             echo '```'
           } > ci-out/metal-verdict.md
           cat ci-out/metal-verdict.md

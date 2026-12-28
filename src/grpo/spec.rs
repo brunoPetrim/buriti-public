@@ -73,6 +73,8 @@ pub struct Update {
     pub mean_kl: Option<f64>,
     pub clip_fraction: Option<f64>,
     pub zero_std_groups: Option<f64>,
+    /// the best answer of the step: its score and its text
+    pub best: Option<(f64, String)>,
     /// why it waits: `user` or `memory`
     pub paused_for: Option<&'static str>,
     pub secs: f64,
@@ -80,7 +82,7 @@ pub struct Update {
 
 impl Update {
     pub fn phase(phase: &'static str, steps: u64) -> Update {
-        Update { phase, step: 0, steps, mean_reward: None, loss: None, mean_kl: None, clip_fraction: None, zero_std_groups: None, paused_for: None, secs: 0.0 }
+        Update { phase, step: 0, steps, mean_reward: None, loss: None, mean_kl: None, clip_fraction: None, zero_std_groups: None, best: None, paused_for: None, secs: 0.0 }
     }
 }
 
@@ -120,7 +122,7 @@ pub fn encode_update(u: &Update) -> String {
     json!({
         "v": PROTO_VERSION, "t": "update", "phase": u.phase, "step": u.step, "steps": u.steps,
         "mean_reward": num(u.mean_reward), "loss": num(u.loss), "mean_kl": num(u.mean_kl), "clip_fraction": num(u.clip_fraction),
-        "zero_std_groups": num(u.zero_std_groups), "paused_for": u.paused_for, "secs": num(Some(u.secs)),
+        "zero_std_groups": num(u.zero_std_groups), "best": u.best, "paused_for": u.paused_for, "secs": num(Some(u.secs)),
     })
     .to_string()
 }
@@ -180,6 +182,7 @@ pub fn decode_event(line: &str, max_line: usize) -> Result<Event, ProtoErr> {
             mean_kl: f("mean_kl"),
             clip_fraction: f("clip_fraction"),
             zero_std_groups: f("zero_std_groups"),
+            best: v.get("best").cloned().and_then(|b| serde_json::from_value(b).ok()).flatten(),
             paused_for: v.get("paused_for").and_then(Value::as_str).and_then(static_pause),
             secs: f("secs").unwrap_or(0.0),
         })),

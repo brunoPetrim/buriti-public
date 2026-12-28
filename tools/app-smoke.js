@@ -3,7 +3,7 @@
 // downloads ONE small catalog model through the program's own route (the program checks the SHA-256 before it keeps the file).
 // Nothing third-party is started. Manual workflow only (validate-real.yml).
 //
-//   node tools/app-smoke.js [--bin target/release/buriti] [--out ci-out] [--catalog-src src/catalog.rs] [--download-timeout-min 20]
+//   node tools/app-smoke.js [--bin target/release/buriti] [--out ci-out] [--catalog-src src/catalog/data.json] [--download-timeout-min 20]
 //   (local runs only: --home <folder> keeps the data folder; with --allow-installed a model already in <folder>/models is used instead of
 //   downloaded, and the report says that the download route was NOT exercised)
 //
@@ -12,7 +12,7 @@
 //
 // What it checks, in order: the page is served and has a title; the API refuses a call without the session token; settings and engine
 // status answer; the catalog answers and the smallest native chat model is picked; the model is downloaded by the app (SHA-256 checked
-// by the app, and again here against src/catalog.rs when that file is present); the own engine (engine_kind native) is selected with
+// by the app, and again here against src/catalog/data.json when that file is present); the own engine (engine_kind native) is selected with
 // that model and started; POST /api/chat with max_tokens 8 streams a non-empty answer and ends; GET /v1/models and POST
 // /v1/chat/completions work with the stable key from api-key.txt and are refused without it; a saved conversation file exists and is
 // not plain text; the engine is stopped. The session token and the API key are redacted from everything that is written.
@@ -23,6 +23,7 @@ const { spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const CATALOG = require("./catalog-data.js");
 const crypto = require("crypto");
 
 const SCHEMA = "buriti-app-smoke/1";
@@ -42,13 +43,10 @@ function makeRedactor(secrets, paths = true) {
 }
 const freePort = () => new Promise((res, rej) => { const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); s.on("error", rej); });
 
-// "sha256" of the catalog entry `id` in the source of src/catalog.rs (the entries are written one field per line)
+// "sha256" of the catalog entry `id` in the text of src/catalog/data.json
 function catalogSha(src, id) {
-  for (const e of String(src).split("CatalogEntry {").slice(2)) {
-    const m = /(?:^|\s)id:\s*"([^"]+)"/.exec(e);
-    if (m && m[1] === id) { const h = /(?:^|\s)sha256:\s*"([0-9a-f]{64})"/.exec(e); return h ? h[1] : null; }
-  }
-  return null;
+  const e = CATALOG.lenient(src).models.find((m) => m.id === id);
+  return e && /^[0-9a-f]{64}$/.test(e.sha256) ? e.sha256 : null;
 }
 
 // the smallest model the own engine runs that is a plain chat model (no embedder, reranker, vision, audio, translation, split shards)
@@ -204,9 +202,9 @@ async function run(opts) {
         R.model.sha256 = sha;
         let want = null;
         if (opts.catalogSrc) want = catalogSha(opts.catalogSrc, pick.id);
-        if (want) { need(sha === want, "SHA-256 of the file differs from src/catalog.rs"); R.model.sha256_matches_catalog_source = true; }
-        else R.notes.push("the SHA-256 was not compared with src/catalog.rs (file not given or entry not found); the program's own check still ran");
-        return `${size} bytes, SHA-256 ${want ? "matches src/catalog.rs" : "computed (not compared)"}, ${R.timings_noisy.download_seconds} s (noisy)`;
+        if (want) { need(sha === want, "SHA-256 of the file differs from src/catalog/data.json"); R.model.sha256_matches_catalog_source = true; }
+        else R.notes.push("the SHA-256 was not compared with src/catalog/data.json (file not given or entry not found); the program's own check still ran");
+        return `${size} bytes, SHA-256 ${want ? "matches src/catalog/data.json" : "computed (not compared)"}, ${R.timings_noisy.download_seconds} s (noisy)`;
       });
     }
     let started = false;
@@ -351,7 +349,7 @@ async function finish(R, out, home, app, redact = makeRedactor([home]), secrets 
 
 async function main() {
   const exe = arg("bin", process.env.BURITI_BIN || path.join("target", "release", process.platform === "win32" ? "buriti.exe" : "buriti"));
-  const srcPath = arg("catalog-src", path.join("src", "catalog.rs"));
+  const srcPath = arg("catalog-src", CATALOG.DATA);
   const R = await run({ exe, out: arg("out", process.env.BURITI_CI_OUT || "ci-out"), catalogSrc: exists(srcPath) ? fs.readFileSync(srcPath, "utf8") : null, downloadTimeoutMin: +arg("download-timeout-min", "20"), home: arg("home", ""), allowInstalled: process.argv.includes("--allow-installed") });
   console.log(JSON.stringify({ binary: R.binary, startup_ms: R.startup_ms, summary: R.summary }));
   for (const s of R.steps) console.log((s.ok === true ? "PASS " : s.ok === false ? "FAIL " : "SKIP ") + s.name + (s.detail ? "  " + s.detail : ""));

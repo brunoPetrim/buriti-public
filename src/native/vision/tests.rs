@@ -998,6 +998,10 @@ fn several_images_in_one_message_get_one_marker_each() {
     assert_eq!(out[1].content, "ok");
     assert_eq!(out[2].content, format!("{IMAGE_MARKER}b"));
     assert_eq!(prompt::mark_messages(&msgs, &[])[0].content, "a");
+    // a69: marked by `/v1`: where it was written
+    let mark = crate::media_order::IMAGE;
+    let out = prompt::mark_messages(&[m("user", &format!("a{mark}b{mark}"))], &[&i0a, &i0b]);
+    assert_eq!(out[0].content, format!("a{IMAGE_MARKER}b{IMAGE_MARKER}"));
 }
 
 fn tile_of(kind: &str) -> Vec<u8> {

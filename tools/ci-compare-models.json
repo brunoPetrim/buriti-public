@@ -1,6 +1,6 @@
 {
  "schema": "buriti-ci-compare-models/1",
- "note": "Files for the comparison workflows (D164). source `catalog:<id>` = copied from src/catalog.rs (tools/check-ci-hashes.js compares them); `hub:<repo>` = size and SHA-256 from the Hugging Face tree API (lfs.oid) on 2026-12-04, verified again at every download. A file whose hash differs is deleted and not used.",
+ "note": "Files for the comparison workflows (D164). source `catalog:<id>` = copied from src/catalog/data.json (tools/check-ci-hashes.js compares them); `hub:<repo>` = size and SHA-256 from the Hugging Face tree API (lfs.oid) on 2026-12-04, verified again at every download. A file whose hash differs is deleted and not used.",
  "models": {
   "qwen2.5-0.5b": {
    "title": "Qwen 2.5 0.5B Instruct",

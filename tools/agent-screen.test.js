@@ -54,12 +54,16 @@ function newsScenario(X) {
   assert.equal(X.news(run({ status: "asking", pending: { call: 1 } }), run({ status: "asking", pending: { call: 1, left_secs: 3 } })), null);
   assert.equal(X.news(run({}), run({ status: "limit" })).key, "agent_st_limit");
 }
+function warnScenario(X) {
+  const run = { entries: [{ kind: "note", note: "n" }, { kind: "answer", note: "unchecked", note2: "no file" }] };
+  assert.deepEqual([X.warnings(run), X.warnings(null), X.warnings({ entries: [{ kind: "answer", note: "" }] })], [["unchecked", "no file"], [], []], "what the program knows about the answer is shown with it");
+}
 function bodyScenario(X) {
   const p = { ...X.emptyPicks(), program: true, folder: "C:/old", index: "i1" };
   const b = X.bodyOf(" go ", p, { steps: "99", tokens: "" }, LIM, false);
   assert.deepEqual([b.goal, b.steps, b.tokens, b.tools.folder, b.tools.index, b.review], ["go", 30, 8000, "", "", false], "an unticked tool sends no folder");
 }
-const ALL = { offScenario, whyScenario, visibleScenario, argsScenario, newsScenario, bodyScenario };
+const ALL = { offScenario, whyScenario, visibleScenario, argsScenario, newsScenario, warnScenario, bodyScenario };
 for (const [n, f] of Object.entries(ALL)) test(n, () => f(load(SRC)));
 
 test("planted bugs are caught", () => {
@@ -69,6 +73,7 @@ test("planted bugs are caught", () => {
     ["visibleScenario", "(c >= 0x2028 && c <= 0x202e)", "false"],
     ["argsScenario", 'typeof args[k] === "string" ? args[k]', 'typeof args[k] === "string" ? args[k].slice(0, 100)'],
     ["newsScenario", "pa.call !== pb.call", "true"],
+    ["warnScenario", "[e.note, e.note2]).filter", "[e.note]).filter"],
     ["bodyScenario", 'folder: p.read || p.write ? p.folder : ""', "folder: p.folder"],
   ];
   for (const [n, a, b] of plants) {

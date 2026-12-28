@@ -282,6 +282,7 @@ function boot(src, opts) {
     Date, JSON, Math, Set, Promise, Error, String, Number, Array, Object, Map, RegExp, Infinity, isFinite,
   };
   ctx.window = ctx;
+  ctx.evalsOpen = () => { ctx.ownOpened = true; }; // web/evals.js, tested in evals.test.js
   vm.createContext(ctx);
   vm.runInContext(PAGE_FUNCS + "\nthis.h = h; this.api = api; this.post = post;", ctx);
   const origAppend = doc.body.append.bind(doc.body);
@@ -308,7 +309,7 @@ async function tabsScenario(src) {
   const p = boot(src);
   await p.open();
   const tabs = p.$("cmp-tablist").all((n) => n.tag === "button");
-  assert.deepEqual(tabs.map((b) => b.id), ["cmp-tab-text", "cmp-tab-img", "cmp-tab-vid"], "Video is the third tab");
+  assert.deepEqual(tabs.map((b) => b.id), ["cmp-tab-text", "cmp-tab-img", "cmp-tab-vid", "cmp-tab-own"], "Video is the third tab");
   assert.equal(tabs[2].textContent, "Video");
   assert.equal(tabs[2].getAttribute("aria-controls"), "cmp-panel-vid");
   const vp = p.$("cmp-panel-vid");
@@ -317,14 +318,16 @@ async function tabsScenario(src) {
   assert.equal(vp.hidden, true);
   assert.equal(p.calls("/compare/video").length, 0, "the video tab loads only when it is opened");
   await p.key("End");
+  assert.deepEqual(p.selected(), ["cmp-tab-own"]);
+  await p.key("ArrowLeft");
   assert.deepEqual(p.selected(), ["cmp-tab-vid"]);
   assert.equal(p.doc.active.id, "cmp-tab-vid", "the focus follows the key");
   assert.equal(vp.hidden, false); assert.equal(p.$("cmp-panel-text").hidden, true); assert.equal(p.$("cmp-panel-img").hidden, true);
-  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["-1", "-1", "0"], "one tab stop");
+  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["-1", "-1", "0", "-1"], "one tab stop");
   assert.ok(p.calls("/compare/video/models").length >= 1, "opening the tab loads the models");
-  await p.key("ArrowRight");
-  assert.deepEqual(p.selected(), ["cmp-tab-vid"], "no wrap");
-  await p.key("ArrowLeft");
+  await p.key("ArrowRight"); await p.key("ArrowRight");
+  assert.deepEqual(p.selected(), ["cmp-tab-own"], "no wrap");
+  await p.key("ArrowLeft"); await p.key("ArrowLeft");
   assert.deepEqual(p.selected(), ["cmp-tab-img"]);
   assert.equal(vp.hidden, true);
   await p.key("Home");
@@ -523,7 +526,7 @@ const SCREEN_PLANTS = [
   ["the clip has no controls", `controls: "", playsinline: ""`, `playsinline: ""`, videoScenario],
   ["an animated picture gets a player", `vidIsPlayer(V.kinds[i] || s.mime)`, `true`, animatedScenario],
   ["the hidden panel stays visible", `panelVid.hidden = !vid;`, ``, tabsScenario],
-  ["the tab key does not move the focus", `if (focus) ({ text: tabText, img: tabImg, vid: tabVid })[name].focus();`, ``, tabsScenario],
+  ["the tab key does not move the focus", `if (focus) ({ text: tabText, own: tabOwn, img: tabImg, vid: tabVid })[name].focus();`, ``, tabsScenario],
   ["End does not reach the video tab", `const j = tabNav(ev.key, TABS.indexOf(TAB), TABS.length,`, `const j = tabNav(ev.key, TABS.indexOf(TAB), 2,`, tabsScenario],
   ["the video loads before the tab is opened", `    if (TAB === "vid") activateVid();\n  }\n\n  function init`, `    activateVid();\n  }\n\n  function init`, tabsScenario],
   ["one video model: no message", `h("p", { class: "hint", id: "cmp-vid-few", role: "status" }, T("cmp_vid_few"))`, `h("p", { class: "hint" })`, fewScenario],

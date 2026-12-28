@@ -1300,8 +1300,8 @@
     </ol>
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
-      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_offline"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_translate2"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li><li data-i18n="help_f_connect"></li><li data-i18n="help_f_speed"></li><li data-i18n="help_f_tools"></li><li data-i18n="help_f_cached"></li>
+      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_think"></li><li data-i18n="help_f_longchat"></li><li data-i18n="help_f_facts"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_offline"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_translate2"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_sheet"></li><li data-i18n="help_f_agent"></li><li data-i18n="help_f_recipes"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_teach"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_split"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_video"></li><li data-i18n="help_f_compare"></li><li data-i18n="help_f_evals"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li><li data-i18n="help_f_connect"></li><li data-i18n="help_f_speed"></li><li data-i18n="help_f_tools"></li><li data-i18n="help_f_cached"></li>
     </ul>
 
     <div id="helpme"></div>
@@ -1480,6 +1480,7 @@
           <p class="hint" data-i18n="qz_adv_hint"></p>
           <fieldset id="qz-plan"><legend data-i18n="qz_plan_h"></legend>
             <p class="hint" data-i18n="qz_plan_hint"></p>
+            <p class="hint" data-i18n="qz_plan_note"></p>
             <div class="qz-ovrow">
               <div><label for="qz-plan-bpw" data-i18n="qz_plan_bpw"></label><input type="number" id="qz-plan-bpw" min="1.5" max="16" step="0.1" value="4.5" aria-describedby="qz-plan-out"></div>
               <button class="btn sec sm" id="qz-plan-go" type="button" data-i18n="qz_plan_go"></button>
@@ -3631,6 +3632,11 @@ function lastAudio(list) {
   for (let i = list.length - 1; i >= 0; i--) { const f = (list[i]._files || []).find((x) => x.audio); if (f) return { at: i, audio: f.audio }; }
   return null;
 }
+// the order in which the picture and the sound of ONE message were attached; null when it does not have both (a69)
+function mediaOrder(files) {
+  const o = (files || []).filter((x) => x.img || x.audio).map((x) => (x.img ? "image" : "audio"));
+  return o.includes("image") && o.includes("audio") ? o : null;
+}
 function setNote(msg) { $("attach-note").textContent = msg || ""; }
 function reject(msg) { setNote(msg); announce(msg); }
 function updateMeter() {
@@ -4123,7 +4129,7 @@ $("chat-form").onsubmit = async (ev) => {
     // another model may want another shape or size: prepare the kept image again
     const kept = imgAt >= 0 ? history[imgAt]._files.find((x) => x.img) : null;
     if (kept && VISION && kept.file && kept.img.rule !== JSON.stringify(VISION)) kept.img = await prepareImage(kept.file);
-    const r = await post("/chat", convBody(jsonAnswer.apply(wanted, thinkBody((window.Remember ? window.Remember.body : (b) => b)(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; if (window.Remember) window.Remember.mark(o, m); return o; }).filter((o) => !isNote(o)) }), text)))), CHAT_CTL.signal);
+    const r = await post("/chat", convBody(jsonAnswer.apply(wanted, thinkBody((window.Remember ? window.Remember.body : (b) => b)(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; if (o.images && o.audios) o.media_order = mediaOrder(m._files); if (window.Remember) window.Remember.mark(o, m); return o; }).filter((o) => !isNote(o)) }), text)))), CHAT_CTL.signal);
     if (window.Remember) window.Remember.took(r.headers, entry);
     // D234: the server left the oldest messages out because the conversation does not fit the context; say so (seen and announced)
     const cut = +(r.headers.get("x-buriti-context-dropped") || 0);
@@ -5299,6 +5305,7 @@ applyLang(); tab("chat");
 <script src="/chatio.js"></script>
 <script src="/lora.js"></script>
 <script src="/distill.js"></script>
+<script src="/evals.js"></script>
 <script src="/guard.js"></script>
 <script src="/autostart.js"></script>
 <script src="/connect.js"></script>

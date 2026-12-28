@@ -454,7 +454,7 @@ fn image_url(b64: &str) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{b64}"))
 }
 
-/// A user content: the text, or text plus the images as `image_url` parts.
+/// A user content: the text, or the images as `image_url` parts and then the text (`images` has no place in the text, and Ollama puts them first).
 fn user_content(text: &str, images: &Value, where_: &str) -> Result<Value, String> {
     let list = match images {
         Value::Null => return Ok(json!(text)),
@@ -464,11 +464,12 @@ fn user_content(text: &str, images: &Value, where_: &str) -> Result<Value, Strin
     if list.is_empty() {
         return Ok(json!(text));
     }
-    let mut parts = vec![json!({ "type": "text", "text": text })];
+    let mut parts = Vec::with_capacity(list.len() + 1);
     for i in list {
         let s = i.as_str().ok_or_else(|| format!("{where_}`images` must be a list of base64 strings."))?;
         parts.push(json!({ "type": "image_url", "image_url": { "url": image_url(s)? } }));
     }
+    parts.push(json!({ "type": "text", "text": text }));
     Ok(Value::Array(parts))
 }
 

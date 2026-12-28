@@ -28,6 +28,32 @@ fn plant(n: u8) -> bool {
 }
 
 impl Session {
+    /// How many leading tokens of `prompt` this session holds in a form that another session of the same model can copy (0 = none).
+    pub(crate) fn shareable(&self, prompt: &[u32], lora_key: u64, rows: &[usize]) -> usize {
+        let plain = self.cache_owner == 1 && self.lora_key == lora_key && self.img_key == 0 && self.spans.is_empty() && self.tokens.len() <= self.ctx;
+        if !plain || self.prefix_kv_rows().as_deref() != Some(rows) {
+            return 0;
+        }
+        self.tokens.iter().zip(prompt).take_while(|(a, b)| a == b).count()
+    }
+
+    /// Gives the memory of the cache back to the system. The session holds nothing afterwards and cannot compute until it is replaced.
+    pub(crate) fn drop_kv(&mut self) {
+        for t in self.k.iter_mut().chain(&mut self.v).chain(&mut self.ix) {
+            *t = Vec::new();
+        }
+        for t in self.kq.iter_mut().chain(&mut self.vq) {
+            *t = Vec::new();
+        }
+        for t in &mut self.gidx {
+            *t = Vec::new();
+        }
+        (self.rec, self.ds41, self.mtp, self.stash) = (None, None, None, None);
+        self.tokens = Vec::new();
+        self.cache_owner = 0;
+        self.hollow = true;
+    }
+
     /// Number of 16-bit units per position of every cache tensor, in the fixed order "K of every layer, then V of every layer"
     /// (0 for a layer without cache; V is empty for the MLA models). `None` = this session is not supported.
     pub(crate) fn prefix_kv_rows(&self) -> Option<Vec<usize>> {

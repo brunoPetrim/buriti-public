@@ -9,9 +9,13 @@ use crate::{
     native::vision::qwen3vl,
 };
 
-const IMG_VOCAB: [(&str, &str); 3] = [("x", "<|image>"), ("y", "<|image|>"), ("z", "<image|>")];
+// a69: pictures and sound in one prompt (reuses the vocabulary and the synthetic model of this file)
+#[path = "gemma4_mix_tests.rs"]
+mod mix_tests;
 
-/// The synthetic vocabulary of `gemma4_tests` with three letters turned into the image tokens (the length does not change, so the weights fit).
+const IMG_VOCAB: [(&str, &str); 6] = [("x", "<|image>"), ("y", "<|image|>"), ("z", "<image|>"), ("u", "<|audio>"), ("v", "<|audio|>"), ("w", "<audio|>")];
+
+/// The synthetic vocabulary of `gemma4_tests` with six letters turned into the image and audio tokens (the length does not change, so the weights fit).
 fn vis_parts() -> (Vec<String>, Vec<i32>, Vec<String>) {
     let (mut tokens, mut types, merges) = g4_vocab_parts();
     for (from, to) in IMG_VOCAB {

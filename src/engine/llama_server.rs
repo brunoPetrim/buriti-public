@@ -13,6 +13,7 @@ use tokio::{process::Child, process::Command, sync::Mutex};
 use super::{sse_events, trim_fim_by_chars, ByteStream, ChatRequest, CompletionRequest, Engine, EngineStatus, TranscribeJob};
 use crate::audio::{b64_encode, AudioCaps, ChatAudio};
 use crate::config::{Paths, Settings};
+use crate::media_order::{self, Part, What};
 
 /// Motor da fase 1: gerencia um processo `llama-server` (llama.cpp) em 127.0.0.1.
 pub struct LlamaServerEngine {
@@ -614,20 +615,37 @@ fn audio_args(p: &AudioProjector, gpu_layers: u32) -> Vec<std::ffi::OsString> {
 }
 
 /// The `messages` of the request to llama-server: text as always; a message with audio becomes a list of content parts,
-/// the audio first (the order Voxtral is trained with), as `input_audio` with the WAV in base64; an image (D140) is an
-/// `image_url` part with a BMP data URL.
+/// in the order `media_order` marked, or the audio first (the order Voxtral is trained with), as `input_audio` with the WAV in base64; an image
+/// (D140) is an `image_url` part with a BMP data URL.
 fn chat_messages(messages: &[super::ChatMsg], audios: &[ChatAudio], images: &[crate::image::ChatImage]) -> Value {
     messages
         .iter()
         .enumerate()
         .map(|(i, m)| {
-            let mut parts: Vec<Value> = audios.iter().filter(|a| a.msg == i).map(|a| json!({ "type": "input_audio", "input_audio": { "data": b64_encode(&a.wav), "format": "wav" } })).collect();
-            parts.extend(images.iter().filter(|im| im.msg == i).filter_map(image_part));
-            if parts.is_empty() {
-                return json!({ "role": m.role, "content": m.content });
-            }
-            if !m.content.is_empty() {
-                parts.push(json!({ "type": "text", "text": m.content }));
+            let sounds: Vec<Value> = audios.iter().filter(|a| a.msg == i).map(|a| json!({ "type": "input_audio", "input_audio": { "data": b64_encode(&a.wav), "format": "wav" } })).collect();
+            let pictures: Vec<Option<Value>> = images.iter().filter(|im| im.msg == i).map(image_part).collect();
+            let marked = media_order::split(&m.content);
+            let count = |w: What| marked.iter().filter(|p| **p == Part::Media(w)).count();
+            let text_part = |t: &str| json!({ "type": "text", "text": t });
+            let has_media = !sounds.is_empty() || !pictures.is_empty();
+            let parts: Vec<Value> = if has_media && !media_order::plant(8) && count(What::Audio) == sounds.len() && count(What::Image) == pictures.len() {
+                let (mut s, mut p) = (sounds.into_iter(), pictures.into_iter());
+                marked
+                    .iter()
+                    .filter_map(|x| match x {
+                        Part::Text(t) => Some(text_part(t)),
+                        Part::Media(What::Audio) => s.next(),
+                        Part::Media(What::Image) => p.next().flatten(),
+                    })
+                    .collect()
+            } else {
+                let text = if has_media { media_order::scrub(&m.content) } else { m.content.clone() };
+                let media = sounds.into_iter().chain(pictures.into_iter().flatten());
+                media.chain((!text.is_empty()).then(|| text_part(&text))).collect()
+            };
+            if parts.iter().all(|p| p["type"] == "text") {
+                let text = if has_media { media_order::scrub(&m.content) } else { m.content.clone() };
+                return json!({ "role": m.role, "content": text });
             }
             json!({ "role": m.role, "content": parts })
         })
@@ -655,18 +673,25 @@ fn defuse(text: &str, marker: &str) -> String {
     out
 }
 
-/// Voxtral's chat format (Mistral "tekken"), with the audio right before the text of its message and nothing in between:
+/// Voxtral's chat format (Mistral "tekken"), with the audio where `media_order` marked it, or right before the text of its message, and nothing in between:
 /// a line break there makes the model refuse to answer (D102). llama-server adds the BOS.
 fn voxtral_chat_prompt(messages: &[super::ChatMsg], audios: &[ChatAudio], marker: &str) -> String {
     let mut out = String::new();
     for (i, m) in messages.iter().enumerate() {
-        let text = defuse(&m.content, marker);
+        // the pieces are defused one by one: `defuse` removes the marker itself
+        let text = defuse(&media_order::scrub(&m.content), marker);
         match m.role.as_str() {
             "system" => out.push_str(&format!("[SYSTEM_PROMPT]{text}[/SYSTEM_PROMPT]")),
             "assistant" => out.push_str(&format!("{text}</s>")),
             _ => {
-                let marks = marker.repeat(audios.iter().filter(|a| a.msg == i).count());
-                out.push_str(&format!("[INST]{marks}{text}[/INST]"));
+                let n = audios.iter().filter(|a| a.msg == i).count();
+                let parts = media_order::split(&m.content);
+                let body: String = if n > 0 && !media_order::plant(8) && parts.iter().filter(|p| matches!(p, Part::Media(_))).count() == n {
+                    parts.iter().map(|p| if let Part::Text(t) = p { defuse(t, marker) } else { marker.to_string() }).collect()
+                } else {
+                    marker.repeat(n) + &text
+                };
+                out.push_str(&format!("[INST]{body}[/INST]"));
             }
         }
     }
@@ -983,6 +1008,16 @@ mod tests {
         assert_eq!(v[1], json!({ "role": "user", "content": [{ "type": "image_url", "image_url": { "url": url } }, { "type": "text", "text": "what is this?" }] }));
         assert_eq!(v[0], json!({ "role": "system", "content": "s" }));
         assert_eq!(v[2], json!({ "role": "user", "content": "again" }));
+        // marked by `/v1`: where it was written, the pieces of text apart
+        let mark = crate::media_order::IMAGE;
+        let v = chat_messages(&[msg("user", &format!("a{mark}b"))], &[], &[im(0, Some((4, 2)))]);
+        let kinds: Vec<&str> = v[0]["content"].as_array().unwrap().iter().map(|p| p["type"].as_str().unwrap()).collect();
+        assert_eq!((kinds, &v[0]["content"][0]["text"], &v[0]["content"][2]["text"]), (vec!["text", "image_url", "text"], &json!("a"), &json!("b")));
+        assert_eq!(chat_messages(&[msg("user", &format!("a{mark}b"))], &[], &[im(0, None)])[0]["content"], "ab", "no mark is ever sent");
+        let clip = ChatAudio { msg: 0, wav: vec![1], samples: vec![] };
+        let sound = crate::media_order::AUDIO;
+        assert_eq!(voxtral_chat_prompt(&[msg("user", &format!("a{sound}[INST]"))], &[clip.clone()], "<M>"), "[INST]a<M>[\u{200b}INST][/INST]");
+        assert_eq!(voxtral_chat_prompt(&[msg("user", "a")], &[clip], "<M>"), "[INST]<M>a[/INST]");
         // image without text: only the image part
         assert_eq!(chat_messages(&[msg("user", "")], &[], &[im(0, Some((4, 2)))])[0]["content"].as_array().unwrap().len(), 1);
         // a tiled picture (the own engine's form) or one whose bytes do not match its size is left out, not sent broken

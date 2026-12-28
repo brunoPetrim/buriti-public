@@ -71,6 +71,9 @@
     return null;
   }
 
+  // what the program itself says about the answer (nothing was looked up, it was cut, no file was written): shown above it, not only in the steps
+  const warnings = (run) => ((run && run.entries) || []).filter((e) => e.kind === "answer").flatMap((e) => [e.note, e.note2]).filter(Boolean);
+
   // the part of the state whose change needs the list to be painted again (the clock and the time left do not)
   const signature = (run) => (run ? JSON.stringify([run.status, run.entries, run.pending && run.pending.call, run.answer, run.error]) : "");
 
@@ -85,7 +88,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { GOAL_CHARS, emptyPicks, whyNot, numberIn, visible, argRows, alive, statusKey, outcomeKey, reviewKey, toolName, TOOL_KEYS, news, signature, bodyOf };
+    module.exports = { GOAL_CHARS, emptyPicks, whyNot, numberIn, visible, argRows, alive, statusKey, outcomeKey, reviewKey, toolName, TOOL_KEYS, news, warnings, signature, bodyOf };
     return;
   }
 
@@ -196,9 +199,11 @@
   const pre = (text) => { const p = h("div", { class: "agent-pre", tabindex: "0" }); p.textContent = text; return p; };
   const argList = (args) => argRows(args).map(([k, v]) => h("div", {}, k ? h("span", { class: "agent-name" }, k + ":") : null, pre(v)));
 
+  const notes = (e) => [e.note, e.note2].filter(Boolean).map((n) => h("p", {}, tm(n)));
+
   function entryRow(e) {
     const secs = e.ms ? " · " + T("agent_secs", { s: (e.ms / 1000).toFixed(1) }) : "";
-    const note = e.note ? h("p", {}, tm(e.note)) : null;
+    const note = e.note || e.note2 ? h("div", {}, ...notes(e)) : null;
     const head = (x) => h("h4", {}, (e.step ? T("agent_step", { n: e.step }) + ": " : "") + x);
     if (e.kind === "note") return h("li", { class: "hint" }, tm(e.note));
     if (e.kind === "call") return h("li", { class: "card" }, head(toolName(e, t)), h("p", { class: "hint" }, t(outcomeKey(e.outcome)) + secs), e.said ? h("p", {}, visible(e.said)) : null, ...argList(e.args),
@@ -238,7 +243,7 @@
     if (sig === S.sig) return;
     S.sig = sig;
     el.answer.replaceChildren();
-    if (r && r.answer != null) el.answer.append(h("div", { class: "card", role: "group", "aria-labelledby": "agent-answer-h" }, h("h3", { id: "agent-answer-h" }, t("agent_answer")), pre(visible(r.answer)), h("p", { class: "hint" }, t("agent_check"))));
+    if (r && r.answer != null) el.answer.append(h("div", { class: "card", role: "group", "aria-labelledby": "agent-answer-h" }, h("h3", { id: "agent-answer-h" }, t("agent_answer")), ...warnings(r).map((n) => h("p", {}, h("strong", {}, tm(n)))), pre(visible(r.answer)), h("p", { class: "hint" }, t("agent_check"))));
     // only new or changed rows are built again: an open result and the focus stay where they are
     const list = r ? r.entries : [];
     list.forEach((e, i) => {
@@ -254,7 +259,7 @@
     const n = news(S.run, run);
     S.run = run;
     paintRun(); paintActions();
-    if (n) announce(T(n.key, { n: n.n, tool: n.tool ? toolName(n.tool, t) : "" }) + (n.key === "agent_st_done" && run.answer ? " " + visible(run.answer).slice(0, 400) : ""));
+    if (n) announce(T(n.key, { n: n.n, tool: n.tool ? toolName(n.tool, t) : "" }) + (n.key === "agent_st_done" && run.answer ? " " + warnings(run).map(tm).concat("").join(" ") + visible(run.answer).slice(0, 400) : ""));
     clearTimeout(timer);
     if (alive(run)) timer = setTimeout(refresh, 700);
   }

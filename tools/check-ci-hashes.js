@@ -1,5 +1,5 @@
 // Compares every revision and SHA-256 written in .github/workflows/validate-real.yml with the catalogs of the program
-// (src/catalog_mlx.rs for MLX folders, src/catalog.rs for GGUF files) and with tools/mlx-bf16-manifest.txt. Reads files only.
+// (src/catalog_mlx.rs for MLX folders, src/catalog/data.json for GGUF files) and with tools/mlx-bf16-manifest.txt. Reads files only.
 // Usage: node tools/check-ci-hashes.js [--self-test]   (exit 1 when anything differs or a hash has no source)
 "use strict";
 const fs = require("fs");
@@ -18,8 +18,8 @@ function mlxCatalog(src) {
   return map;
 }
 function ggufCatalog(src) {
-  const map = new Map(); // url -> sha
-  for (const m of src.matchAll(/url: "(https:\/\/huggingface\.co\/[^"]+)",\s*size: [\d_]+,\s*sha256: "([0-9a-f]{64})"/g)) map.set(m[1], m[2]);
+  const c = require("./catalog-data.js").lenient(src), map = new Map(); // url -> sha
+  for (const m of [...c.models, ...c.mmproj, ...c.splits.flatMap((s) => s.parts)]) map.set(m.url, m.sha256);
   return map;
 }
 function manifest(text) {
@@ -65,7 +65,7 @@ function check(yml, mlxSrc, ggufSrc, bf16Text) {
     } else {
       const want = gg.get(c.url);
       if (!c.sha) problems.push(`line ${c.line}: no hash after ${c.url}`);
-      else if (want === undefined) problems.push(`line ${c.line}: ${c.url} is not in src/catalog.rs`);
+      else if (want === undefined) problems.push(`line ${c.line}: ${c.url} is not in src/catalog/data.json`);
       else if (want !== c.sha) problems.push(`line ${c.line}: ${c.url} hash ${c.sha} differs from the catalog ${want}`);
       else ok++;
     }
@@ -75,7 +75,7 @@ function check(yml, mlxSrc, ggufSrc, bf16Text) {
 }
 
 function run() {
-  const r = check(rd(".github/workflows/validate-real.yml"), rd("src/catalog_mlx.rs"), rd("src/catalog.rs"), fs.existsSync(path.join(root, "tools/mlx-bf16-manifest.txt")) ? rd("tools/mlx-bf16-manifest.txt") : "");
+  const r = check(rd(".github/workflows/validate-real.yml"), rd("src/catalog_mlx.rs"), rd("src/catalog/data.json"), fs.existsSync(path.join(root, "tools/mlx-bf16-manifest.txt")) ? rd("tools/mlx-bf16-manifest.txt") : "");
   console.log(`${r.ok}/${r.claims} hashes of validate-real.yml match the catalogs`);
   for (const p of r.problems) console.log("PROBLEM " + p);
   // D164: the compare-llama workflows, their model list and the llama.cpp manifest (tools/check-ci-compare.js)
@@ -91,7 +91,7 @@ function run() {
 
 if (require.main === module && process.argv.includes("--self-test")) {
   const assert = require("assert");
-  const yml = rd(".github/workflows/validate-real.yml"), a = rd("src/catalog_mlx.rs"), b = rd("src/catalog.rs"), c = fs.existsSync(path.join(root, "tools/mlx-bf16-manifest.txt")) ? rd("tools/mlx-bf16-manifest.txt") : "";
+  const yml = rd(".github/workflows/validate-real.yml"), a = rd("src/catalog_mlx.rs"), b = rd("src/catalog/data.json"), c = fs.existsSync(path.join(root, "tools/mlx-bf16-manifest.txt")) ? rd("tools/mlx-bf16-manifest.txt") : "";
   assert.strictEqual(check(yml, a, b, c).problems.length, 0, "the real workflow must be clean");
   const flip = (s) => s.replace(/[0-9a-f]/, (d) => (d === "0" ? "1" : "0"));
   const i = yml.indexOf("model.safetensors 392e8d46");

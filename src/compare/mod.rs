@@ -16,6 +16,7 @@
 //! stream (one piece is one token for both engines, but that is an approximation, so the screen says "about").
 
 pub mod api;
+pub mod evals; // the own questions with an expected answer (ROADMAP 90)
 pub mod images;
 pub mod video;
 pub mod video_glue;

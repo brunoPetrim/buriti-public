@@ -173,7 +173,7 @@ fn a44_connect_new_file_is_mode_0600() {
 #[test]
 fn a44_connect_env_names_are_the_ones_of_the_page_snippet() {
     // one truth: every variable written here is shown by the snippet of the API screen (`apiTexts()` in web/index.html)
-    let page = include_str!("../web/index.html");
+    let page = crate::embed::embed_text!("web/index.html");
     for (k, _) in env() {
         assert!(page.contains(&format!("export {k}=")), "{k} is not in the macOS/Linux snippet of the page");
         assert!(page.contains(&format!("$env:{k} = ")), "{k} is not in the PowerShell snippet of the page");

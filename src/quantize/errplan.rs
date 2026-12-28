@@ -74,17 +74,36 @@ pub fn default_candidates(has_imatrix: bool) -> Vec<Dtype> {
     v
 }
 
+/// What a bit is spent for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aim {
+    /// the least total (weighted) squared error of the weights
+    Absolute,
+    /// the least total noise-to-signal ratio: the error of each tensor against the size of its own output, so a tensor of small weights in
+    /// a late layer counts as much as one of large weights (the norms of the model rescale both)
+    Relative,
+}
+
 #[derive(Clone, Debug)]
 pub struct Request {
     /// size target: average bits per weight over the tensors that are planned
     pub target_bpw: f64,
     pub candidates: Vec<Dtype>,
     pub sample_rows: usize,
+    pub aim: Aim,
+    /// leave the word table and the output matrix to the mix rules. The error of a weight says little about them: in a model that uses one
+    /// matrix for both, the plan gave it 2 bits (it is the largest one) and the answers got worse than those of the usual mix (D529)
+    pub keep_output: bool,
 }
 
 impl Request {
     pub fn new(target_bpw: f64, has_imatrix: bool) -> Request {
-        Request { target_bpw, candidates: default_candidates(has_imatrix), sample_rows: SAMPLE_ROWS }
+        Request { target_bpw, candidates: default_candidates(has_imatrix), sample_rows: SAMPLE_ROWS, aim: Aim::Absolute, keep_output: false }
+    }
+
+    /// What the window asks for: the error of each tensor against its own output, without the word table and the output matrix.
+    pub fn for_page(target_bpw: f64, has_imatrix: bool) -> Request {
+        Request { aim: Aim::Relative, keep_output: true, ..Request::new(target_bpw, has_imatrix) }
     }
 }
 
@@ -132,7 +151,7 @@ fn cancelled() -> String {
 }
 
 /// The steps (hull of error against bytes, cheapest first) of one tensor; empty for a tensor that is not planned.
-fn eval_tensor(data: &[u8], data_start: usize, t: &super::header::RawTensor, cands: &[Dtype], im: Option<&Imatrix>, sample_rows: usize, cancel: &AtomicBool) -> Result<Vec<Step>, String> {
+fn eval_tensor(data: &[u8], data_start: usize, t: &super::header::RawTensor, cands: &[Dtype], im: Option<&Imatrix>, sample_rows: usize, aim: Aim, cancel: &AtomicBool) -> Result<Vec<Step>, String> {
     let from = match Fmt::from_id(t.ty) {
         Some(Fmt::Dt(d)) => d,
         _ => return Ok(Vec::new()),
@@ -177,7 +196,7 @@ fn eval_tensor(data: &[u8], data_start: usize, t: &super::header::RawTensor, can
         let rd = kernels::row_size(d, ne0);
         let mut q = vec![0u8; rd];
         let mut y = vec![0f32; ne0];
-        let (mut wsum, mut plain, mut sig) = (0f64, 0f64, 0f64);
+        let (mut wsum, mut plain, mut sig, mut wsig) = (0f64, 0f64, 0f64, 0f64);
         for (row, x) in &rows {
             let w: Option<&[f32]> = qw.as_deref().map(|q| {
                 let e = row / nrpe;
@@ -192,9 +211,15 @@ fn eval_tensor(data: &[u8], data_start: usize, t: &super::header::RawTensor, can
                 wsum += wj * diff * diff;
                 plain += diff * diff;
                 sig += (x[j] as f64) * (x[j] as f64);
+                wsig += wj * (x[j] as f64) * (x[j] as f64);
             }
         }
-        let score = wsum / (rows.len() * ne0) as f64;
+        let score = match aim {
+            Aim::Absolute => wsum / (rows.len() * ne0) as f64,
+            // divided by the weights because the greedy multiplies by them: the total is the sum of the ratios of the tensors
+            Aim::Relative if wsig > 0.0 => wsum / wsig / n as f64,
+            Aim::Relative => 0.0,
+        };
         if !score.is_finite() {
             continue;
         }
@@ -282,6 +307,8 @@ pub fn plan_by_error(input: &Path, req: &Request, im: Option<&Imatrix>, cancel: 
     let candidates: Vec<usize> = (0..tensors.len())
         .filter(|&i| rules::allows_quantization(&tensors[i].name, tensors[i].dims.len()) && matches!(Fmt::from_id(tensors[i].ty), Some(Fmt::Dt(_))))
         .collect();
+    let (kept, candidates): (Vec<usize>, Vec<usize>) =
+        candidates.into_iter().partition(|&i| req.keep_output && matches!(rules::category(&tensors[i].name), rules::Cat::Output | rules::Cat::TokenEmbd));
     if candidates.is_empty() {
         return Err(coded("err_quant_plan_nothing", &[], "This model has no tensor the plan can measure."));
     }
@@ -293,11 +320,11 @@ pub fn plan_by_error(input: &Path, req: &Request, im: Option<&Imatrix>, cancel: 
     std::thread::scope(|s| {
         let handles: Vec<_> = (0..nt)
             .map(|w| {
-                let (cands_idx, cl, rq) = (&candidates, &req.candidates, req.sample_rows);
+                let (cands_idx, cl, rq, aim) = (&candidates, &req.candidates, req.sample_rows, req.aim);
                 s.spawn(move || {
                     let mut out = Vec::new();
                     for k in (w..cands_idx.len()).step_by(nt) {
-                        out.push((k, eval_tensor(data, data_start, &tensors[cands_idx[k]], cl, im, rq, cancel)));
+                        out.push((k, eval_tensor(data, data_start, &tensors[cands_idx[k]], cl, im, rq, aim, cancel)));
                     }
                     out
                 })
@@ -319,7 +346,7 @@ pub fn plan_by_error(input: &Path, req: &Request, im: Option<&Imatrix>, cancel: 
         }
     });
     let mut planned: Vec<Planned> = Vec::new();
-    let mut unplanned: Vec<String> = Vec::new();
+    let mut unplanned: Vec<String> = kept.iter().map(|&i| tensors[i].name.clone()).collect();
     for (k, r) in results.into_iter().enumerate() {
         let i = candidates[k];
         let hull = r.unwrap_or_else(|| Ok(Vec::new()))?;

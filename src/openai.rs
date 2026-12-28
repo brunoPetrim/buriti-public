@@ -187,6 +187,19 @@ pub(crate) fn parse_enable_thinking(v: &Value) -> Option<bool> {
         })
 }
 
+/// `temperature`: a number from 0 to 2, as OpenAI documents it. Outside that range, or with another type, the request is refused
+/// (the other APIs of Buriti already did; this one took -5 without a word). Absent or null = the model's own value.
+pub(crate) fn parse_temperature(v: &Value) -> Result<Option<f32>, String> {
+    #[cfg(test)]
+    if std::env::var("BURITI_PLANT_A69_TEMP").ok().as_deref() == Some("1") {
+        return Ok(v.get("temperature").and_then(Value::as_f64).map(|x| x as f32)); // planted defect: no range check
+    }
+    match v.get("temperature") {
+        None | Some(Value::Null) => Ok(None),
+        Some(x) => x.as_f64().filter(|x| (0.0..=2.0).contains(x)).map(|x| Some(x as f32)).ok_or_else(|| "`temperature` must be a number from 0 to 2.".to_string()),
+    }
+}
+
 /// Parâmetros de amostragem do corpo do pedido. Valores fora da faixa são limitados à faixa válida (não viram erro:
 /// os editores mandam valores estranhos de vez em quando). `null` equivale a ausente.
 pub(crate) fn parse_sampling(v: &Value) -> SamplingOpts {
@@ -630,12 +643,14 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
     if forces && !uses_tools {
         return Err(bad_request("`tool_choice` forces a function call, but there are no `tools`."));
     }
+    // a69: the text of the messages keeps the place of each picture and clip; `mixed` = both kinds (with `tools`: `place_images`, and audio is refused below)
+    let mixed = !uses_tools && crate::media_order::mark_v1(&mut body);
     // D103: `image_url` parts leave the messages here; they are decoded once the engine says what it takes
     // A21-S26: with `tools` the images stay in the text as sentinels until the template has rendered the messages (`place_images`)
     let mut images = crate::v1_images::take_images_tagged(&mut body, uses_tools).map_err(bad_request)?;
     let audios = take_audios(&mut body).map_err(bad_request)?;
-    if !audios.is_empty() && (uses_tools || !images.is_empty()) {
-        return Err(bad_request("Audio cannot be combined with `tools` or images in this version."));
+    if !audios.is_empty() && uses_tools {
+        return Err(bad_request(crate::media_order::REFUSED));
     }
     let plain = if uses_tools { None } else { Some(parse_messages(&body).map_err(bad_request)?) };
     // saída restrita (D82): `response_format` com `json_object` ou `json_schema`
@@ -646,6 +661,9 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
     let keep = crate::idle::parse_keep_alive(&body).map_err(bad_request)?;
     let (engine, lease) = ready_engine_for(st, body.get("model").and_then(Value::as_str)).await?;
     engine.set_keep_alive(keep);
+    if mixed && (engine.vision().is_none() || engine.audio().is_none()) {
+        return Err(bad_request(crate::media_order::REFUSED)); // only a model that sees AND hears takes both
+    }
     // D129: typed translation content becomes the template's instruction, only for a model whose template takes it
     let mut plain = plain;
     if plain.is_some() && engine.typed_translation() && crate::translate_typed::rewrite(&mut body).map_err(|e| bad_request(crate::errcode::english(&e)))? {
@@ -717,6 +735,7 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         crate::attach::check_context(&messages, st.settings.read().await.ctx_size, tokens).map_err(|e| bad_request(crate::errcode::english(&e)))?;
         decoded
     };
+    let temperature = parse_temperature(&body).map_err(bad_request)?;
     crate::reasoning_effort::parse_request(&body).map_err(bad_request)?; // A21: an invalid `reasoning_effort` is a 400, not a silent default
     // D234: what happens when the conversation does not fit (images and audio keep their size check above)
     let (messages, dropped) = if images.is_empty() && audios.is_empty() {
@@ -727,7 +746,7 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
     };
     let req = ChatRequest {
         messages,
-        temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
+        temperature,
         max_tokens: parse_max_tokens(&body),
         stop: parse_stop(&body),
         sampling: SamplingOpts { logprobs, ..parse_sampling(&body) },
@@ -950,6 +969,10 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         Ok(l) => l,
         Err(e) => return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", e),
     };
+    let temperature = match parse_temperature(&body) {
+        Ok(t) => t,
+        Err(e) => return bad_request(e),
+    };
     // `prompt`: texto, ou lista de textos (usa o primeiro); listas de tokens não são suportadas
     let prompt = match body.get("prompt") {
         Some(Value::String(s)) => s.clone(),
@@ -970,7 +993,7 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
     let req = CompletionRequest {
         prompt,
         suffix,
-        temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
+        temperature,
         max_tokens: parse_max_tokens(&body),
         stop: parse_stop(&body),
         sampling: SamplingOpts { logprobs, ..parse_sampling(&body) },
@@ -1081,6 +1104,17 @@ mod tests {
         assert_eq!(p(json!({ "reasoning_effort": "high", "enable_thinking": false })), Some(false));
         assert_eq!(p(json!({ "reasoning_effort": "high", "thinking": { "type": "disabled" } })), Some(false));
         assert_eq!(parse_sampling(&json!({ "reasoning_effort": "none" })).enable_thinking, Some(false));
+    }
+
+    #[test]
+    fn a69_temperature_outside_zero_to_two_is_refused() {
+        for bad in [json!(-5), json!(-0.01), json!(2.01), json!("0.7"), json!(true), json!([1])] {
+            assert!(parse_temperature(&json!({ "temperature": bad.clone() })).is_err(), "{bad} was accepted");
+        }
+        assert_eq!(parse_temperature(&json!({ "temperature": 0 })), Ok(Some(0.0)));
+        assert_eq!(parse_temperature(&json!({ "temperature": 2 })), Ok(Some(2.0)));
+        assert_eq!(parse_temperature(&json!({ "temperature": null })), Ok(None));
+        assert_eq!(parse_temperature(&json!({})), Ok(None));
     }
 
     #[test]

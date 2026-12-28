@@ -241,6 +241,20 @@ fn a_name_that_is_part_of_another_name_is_not_given_as_a_name_choice() {
 }
 
 #[test]
+fn a69_the_plan_of_the_page_leaves_the_word_table_and_the_output_to_the_usual_mix() {
+    let src = tmp("a69-keepout.gguf");
+    outlier_model(&src, false);
+    let all = plan_of(&src, 4.5, None);
+    let page = errplan::plan_by_error(&src, &Request::for_page(4.5, false), None, &AtomicBool::new(false)).unwrap();
+    let special = |n: &str| n == "output.weight" || n == "token_embd.weight";
+    assert!(all.choices.iter().any(|c| special(&c.name)), "the model of the test has one of the two");
+    assert!(!page.choices.iter().any(|c| special(&c.name)));
+    assert!(page.unplanned.iter().any(|n| special(n)));
+    assert_eq!(page.choices.len() + page.unplanned.len(), all.choices.len() + all.unplanned.len());
+    rm(&src);
+}
+
+#[test]
 fn plan_ids_follow_the_choices_and_the_marker_expands_only_for_the_same_file() {
     use crate::download::quantize_job as job;
     let src = tmp("a55-id.gguf");
@@ -249,7 +263,7 @@ fn plan_ids_follow_the_choices_and_the_marker_expands_only_for_the_same_file() {
     outlier_model(&other, true);
     let a = plan_of(&src, 4.0, None);
     // the same size target with a shorter list of candidates is another plan
-    let b = errplan::plan_by_error(&src, &Request { target_bpw: 4.0, candidates: vec![Dtype::Q4K, Dtype::Q8_0], sample_rows: 16 }, None, &AtomicBool::new(false)).unwrap();
+    let b = errplan::plan_by_error(&src, &Request { target_bpw: 4.0, candidates: vec![Dtype::Q4K, Dtype::Q8_0], sample_rows: 16, aim: errplan::Aim::Absolute, keep_output: false }, None, &AtomicBool::new(false)).unwrap();
     assert_ne!(render_overrides(&a.overrides), render_overrides(&b.overrides));
     let (ia, _) = errplan::store(a.clone());
     let (ib, _) = errplan::store(b.clone());

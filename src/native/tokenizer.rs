@@ -2944,7 +2944,7 @@ impl Tokenizer {
                     }
                     _ => msgs,
                 };
-                let mut media_k = 0usize; // `<__media__>` in a user message becomes the ids of `expand(k)`: an image (a20 G4VIS) or an audio clip (a20 G4AUD); ONE kind per prompt (the closure is built for one)
+                let mut media_k = 0usize; // `<__media__>` in a user message becomes the ids of `expand(k)`: an image (a20 G4VIS) or an audio clip (a20 G4AUD); a prompt with both kinds has one closure that knows which is which (`gemma4_mix.rs`)
                 for m in rest.iter().filter(|m| m.role != "tool") {
                     if m.role == crate::tools::gemma4::FRAG_ROLE || m.role == crate::tools::gemma4::OPEN_ROLE {
                         self.gemma4_marked(&mut segs, &m.content);

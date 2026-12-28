@@ -1,0 +1,101 @@
+# Buriti "validate-doors": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request, so it cannot affect ci.yml.
+#
+# The same engine is reached through four doors: the page, the command line, the OpenAI format and the Anthropic format (ROADMAP 131). On Linux
+# x86-64, Linux ARM64 and macOS Apple Silicon this builds the release program and then:
+#   1. pull      the program downloads two small catalog models by itself (Qwen 2.5 0.5B and Qwen3 0.6B, about 0.9 GB; it checks the SHA-256)
+#   2. doors     the same questions through the four doors: same text, and no door more than 10% (plus the noise) behind the page (tools/four-doors.js)
+#   3. day       a day of use: long conversation, cancelled answers, requests at once, model swaps, tools, bad requests, about 30 commands, a kill and a
+#                restart, memory (tools/day-of-use.js)
+#   4. together  1 and 4 requests at once on one long text: time, memory, same answers as one by one (tools/shared-prefix.js)
+#   5. clients   the official OpenAI and Anthropic Python libraries against the program (tools/ci-clients.py)
+# A failed part is a red step with a notice that says which check failed; the parts do not stop each other.
+#
+# Security (same rules as ci.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by commit hash, NO actions/cache, NO
+# artifact upload, timeouts. Third-party code that runs here: the two libraries and what they need, in a virtual environment, wheels only, exact versions
+# and SHA-256 in tools/ci-clients-requirements.txt (pip refuses any other file). They talk to 127.0.0.1 only. llama.cpp is not used.
+name: validate-doors
+
+on:
+  workflow_dispatch:
+    inputs:
+      clients:
+        description: "Also run the official OpenAI and Anthropic Python libraries"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-doors-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  doors:
+    name: ${{ matrix.name }}
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86-64 (doors)", os: ubuntu-latest }
+          - { name: "Linux ARM64 (doors)", os: ubuntu-24.04-arm }
+          - { name: "macOS Apple Silicon (doors)", os: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version && node --version && python3 --version
+      - name: Checks of the helpers (no program needed)
+        timeout-minutes: 5
+        shell: bash
+        run: node tools/doors-lib.test.js
+      - name: Build the RELEASE program (the one under test)
+        timeout-minutes: 60
+        shell: bash
+        run: cargo build --release --locked
+      - name: The program downloads the two models
+        id: pull
+        timeout-minutes: 30
+        shell: bash
+        run: node tools/ci-doors.js pull --exe target/release/buriti --dir "$RUNNER_TEMP/doors"
+      - name: The same question through the four doors
+        if: always() && steps.pull.outcome == 'success'
+        timeout-minutes: 20
+        shell: bash
+        run: node tools/ci-doors.js doors --exe target/release/buriti --dir "$RUNNER_TEMP/doors"
+      - name: A day of use
+        if: always() && steps.pull.outcome == 'success'
+        timeout-minutes: 20
+        shell: bash
+        run: node tools/ci-doors.js day --exe target/release/buriti --dir "$RUNNER_TEMP/doors"
+      - name: Requests together on one long text
+        if: always() && steps.pull.outcome == 'success'
+        timeout-minutes: 20
+        shell: bash
+        run: node tools/ci-doors.js together --exe target/release/buriti --dir "$RUNNER_TEMP/doors"
+      - name: The official libraries, exact versions, SHA-256 checked
+        id: libs
+        if: always() && inputs.clients && steps.pull.outcome == 'success'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir --only-binary :all: --require-hashes -r tools/ci-clients-requirements.txt
+      - name: The official libraries against the program
+        if: always() && steps.libs.outcome == 'success'
+        timeout-minutes: 20
+        shell: bash
+        run: node tools/ci-doors.js clients --exe target/release/buriti --dir "$RUNNER_TEMP/doors" --python "$RUNNER_TEMP/venv/bin/python"

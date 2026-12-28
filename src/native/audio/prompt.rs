@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     engine::ChatMsg,
+    media_order::{place, Usual},
     native::tokenizer::{Tokenizer, IMAGE_MARKER},
 };
 
@@ -83,7 +84,7 @@ fn finish(ids: Vec<u32>, audio_id: u32, want: usize, clips: Vec<AudioClip>, pool
 
 const NO_FORMAT: &str = "this text model has no audio format (only Voxtral)";
 
-/// Chat prompt. The audio goes before the text of its message; a `<__media__>` typed by the user is removed.
+/// Chat prompt. The audio goes where `media_order` marked it (`/v1`), or before the text of its message; a `<__media__>` typed by the user is removed.
 pub fn build_chat_prompt(tok: &Tokenizer, m: &AudioMmproj, msgs: &[ChatMsg], clips: &[AudioClip], pooling: Pooling) -> Result<(Vec<u32>, AudioPrompt), String> {
     let marks = tok.audio_marks().ok_or(NO_FORMAT)?;
     check(clips)?;
@@ -96,9 +97,8 @@ pub fn build_chat_prompt(tok: &Tokenizer, m: &AudioMmproj, msgs: &[ChatMsg], cli
         .iter()
         .enumerate()
         .map(|(i, msg)| {
-            let text = msg.content.replace(IMAGE_MARKER, "");
-            let markers = IMAGE_MARKER.repeat(order.iter().filter(|c| c.msg == i).count());
-            ChatMsg { role: msg.role.clone(), content: format!("{markers}{text}") }
+            let n = order.iter().filter(|c| c.msg == i).count();
+            ChatMsg { role: msg.role.clone(), content: place(&msg.content, n, IMAGE_MARKER, Usual::Before) }
         })
         .collect();
     let expand = |k: usize| -> Vec<u32> {

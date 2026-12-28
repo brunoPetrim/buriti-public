@@ -85,7 +85,7 @@ async function runWith(bugs, extra = {}) {
   } finally { f.stop(); }
 }
 const failed = (R) => R.steps.filter((s) => s.ok === false).map((s) => s.name);
-const CATALOG_SRC = (sha) => `pub struct CatalogEntry {\n}\nCatalogEntry {\n id: "other",\n sha256: "${"0".repeat(64)}",\n}\nCatalogEntry {\n id: "tiny",\n sha256: "${sha}",\n}\n`;
+const CATALOG_SRC = (sha) => JSON.stringify({ models: [{ id: "other", sha256: "0".repeat(64) }, { id: "tiny", sha256: sha }] });
 
 test("catalogSha and pickModel", () => {
   assert.strictEqual(S.catalogSha(CATALOG_SRC("a".repeat(64)), "tiny"), "a".repeat(64));
@@ -136,7 +136,7 @@ test("teeth: /v1 without a key check, an API without the token check, a wrong fi
   assert.ok(sz.includes("the program downloads the model with its own SHA-256 check"), sz.join("|"));
   const sha = (await runWith({}, { catalogSrc: CATALOG_SRC("b".repeat(64)) })).R;
   assert.ok(failed(sha).includes("the program downloads the model with its own SHA-256 check"));
-  assert.ok(sha.steps.find((s) => s.ok === false).detail.includes("differs from src/catalog.rs"));
+  assert.ok(sha.steps.find((s) => s.ok === false).detail.includes("differs from src/catalog/data.json"));
 });
 
 test("steps that depend on a failed one are skipped, not run: an engine that never gets ready", async () => {

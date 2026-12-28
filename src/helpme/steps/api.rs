@@ -99,6 +99,13 @@ pub async fn run(ctx: &Ctx, model: &str) {
         Err(e) => item(Status::Fail, "GET /api/ps (Ollama), model loaded", &clip(&e, 200)),
     }
 
+    // the page, the command line and the two APIs: the same text, none slower than the page
+    super::doors::run(ctx, model).await;
+    if j.stopped() {
+        return;
+    }
+    j.step("api", "Local API");
+
     // keep_alive 0: the model leaves memory when the answer is over
     match ctx.post(&me, "/api/chat", json!({ "model": model, "messages": msg, "stream": false, "keep_alive": 0, "options": { "num_predict": 8, "temperature": 0 } }), Duration::from_secs(300)).await {
         Ok(r) if r.status == 200 => {

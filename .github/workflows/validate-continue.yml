@@ -1,0 +1,76 @@
+# Buriti "validate-continue": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request, so it cannot affect ci.yml.
+#
+# A real program that other people wrote uses Buriti as its model: the command line of Continue, an open source coding assistant (ROADMAP 52). On one
+# Linux x86-64 machine this builds the release program and then:
+#   1. pull   Buriti downloads one small catalog model by itself (it checks the SHA-256)
+#   2. fetch  one exact version of the client from the npm registry, SHA-512 checked against tools/ci-continue.js before it is unpacked; no npm, no
+#             install script, no other package
+#   3. run    three small tasks: a plain answer, read a file, write a file (tools/ci-continue.js)
+# FAIL = the two programs did not understand each other. FINDING = they did, and the small model did not do the task.
+#
+# Security (same rules as ci.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by commit hash, NO actions/cache, NO
+# artifact upload, timeouts. The client sends an identifier of the machine at every start and has no setting for that, so step 3 runs in a network
+# namespace where only 127.0.0.1 exists, as the normal user, without a way to get more rights (no-new-privs), with an empty environment, and without its
+# tools that run commands or fetch addresses. The script checks that the outside cannot be reached before it starts the client.
+name: validate-continue
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Catalog id of the model (it must be able to call tools)"
+        type: string
+        default: "qwen3-1.7b"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-continue-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  continue:
+    name: Linux x86-64 (Continue)
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version && node --version
+      - name: Checks of the helper (no program needed)
+        timeout-minutes: 5
+        shell: bash
+        run: node tools/ci-continue.test.js
+      - name: Build the RELEASE program (the one under test)
+        timeout-minutes: 60
+        shell: bash
+        run: cargo build --release --locked
+      - name: The program downloads the model
+        timeout-minutes: 30
+        shell: bash
+        env:
+          MODEL: ${{ inputs.model }}
+        run: node tools/ci-continue.js pull --exe target/release/buriti --dir "$RUNNER_TEMP/cont" --model "$MODEL"
+      - name: The client, one exact version, SHA-512 checked
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-continue.js fetch --dir "$RUNNER_TEMP/cont"
+      - name: Three tasks, with no network outside the machine
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          sudo unshare --net -- sh -c 'ip link set lo up && exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs -- env -i PATH=/usr/bin:/bin HOME="$3/home" "$4" tools/ci-continue.js run --exe target/release/buriti --dir "$3"' \
+            sh "$(id -u)" "$(id -g)" "$RUNNER_TEMP/cont" "$(command -v node)"

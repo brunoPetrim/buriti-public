@@ -6,4 +6,5 @@
 *.jinja text=auto eol=lf
 tools/fixtures/** text=auto eol=lf
 tools/llama-cpp-ci-manifest.txt text=auto eol=lf
+tools/ci-clients-requirements.txt text=auto eol=lf
 src/imatrix/calib.txt text=auto eol=lf

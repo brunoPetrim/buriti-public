@@ -11,15 +11,16 @@
 //      the walk (`stale`), the update picks them up, and the real background loop (interval of the machine + one 30 s tick) does
 //      too. A runner has no battery: the battery rule is read from the program and from /sys/class/power_supply.
 // The program downloads both models itself through `POST /api/catalog/download` (it checks the SHA-256; this script checks the
-// size and, against src/catalog.rs, the hash again). Own program only: nothing third-party is started. Manual workflow only.
+// size and, against src/catalog/data.json, the hash again). Own program only: nothing third-party is started. Manual workflow only.
 //
-//   node tools/ci-visiondocs.js [--bin target/debug/buriti] [--out ci-out] [--parts vision,docs,watcher] [--catalog-src src/catalog.rs] [--diag-image]
+//   node tools/ci-visiondocs.js [--bin target/debug/buriti] [--out ci-out] [--parts vision,docs,watcher] [--catalog-src src/catalog/data.json] [--diag-image]
 //        [--watch-wait-min 25] [--download-timeout-min 25] [--home <folder> --allow-installed]   (the last two: local dry runs only)
 // Output: <out>/vision-docs.json (report section `vision_docs`). Exit code 0 when every step passed, 1 otherwise.
 "use strict";
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const CATALOG = require("./catalog-data.js");
 const zlib = require("zlib");
 const crypto = require("crypto");
 const smoke = require("./app-smoke");
@@ -122,10 +123,8 @@ function tally(rows) {
 
 // ---------------------------------------------------------------- catalog source helpers
 function mmprojSha(src, id) {
-  const i = String(src).indexOf(`model_id: "${id}"`);
-  if (i < 0) return null;
-  const m = /sha256:\s*"([0-9a-f]{64})"/.exec(String(src).slice(i, i + 900));
-  return m ? m[1] : null;
+  const e = CATALOG.lenient(src).mmproj.find((m) => m.model_id === id);
+  return e && /^[0-9a-f]{64}$/.test(e.sha256) ? e.sha256 : null;
 }
 
 // ---------------------------------------------------------------- the run
@@ -214,7 +213,7 @@ async function run(opts) {
       const h = crypto.createHash("sha256");
       await new Promise((res, rej) => fs.createReadStream(f).on("data", (c) => h.update(c)).on("end", res).on("error", rej));
       const sha = h.digest("hex"), want = opts.catalogSrc ? smoke.catalogSha(opts.catalogSrc, id) : null;
-      if (want) need(sha === want, "SHA-256 differs from src/catalog.rs");
+      if (want) need(sha === want, "SHA-256 differs from src/catalog/data.json");
       let mm = null;
       if (label === "vision") {
         const mf = path.join(home, "models", e.file.replace(/\.gguf$/i, "") + ".mmproj.gguf");
@@ -222,7 +221,7 @@ async function run(opts) {
         const h2 = crypto.createHash("sha256");
         await new Promise((res, rej) => fs.createReadStream(mf).on("data", (c) => h2.update(c)).on("end", res).on("error", rej));
         const s2 = h2.digest("hex"), w2 = opts.catalogSrc ? mmprojSha(opts.catalogSrc, id) : null;
-        if (w2) need(s2 === w2, "mmproj SHA-256 differs from src/catalog.rs");
+        if (w2) need(s2 === w2, "mmproj SHA-256 differs from src/catalog/data.json");
         mm = { bytes: fs.statSync(mf).size, sha256_matches_catalog_source: !!w2 };
       }
       R.timings_noisy["download_" + id + "_seconds"] = Math.round((Date.now() - t0) / 100) / 10;
@@ -518,7 +517,7 @@ module.exports = { ALL_PARTS, resolveParts, waitIndexJob, run, finish, makeImage
 
 if (require.main === module) {
   const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
-  const srcPath = arg("catalog-src", path.join("src", "catalog.rs"));
+  const srcPath = arg("catalog-src", CATALOG.DATA);
   run({ exe: arg("bin", process.env.BURITI_BIN || path.join("target", "debug", process.platform === "win32" ? "buriti.exe" : "buriti")), out: arg("out", process.env.BURITI_CI_OUT || "ci-out"), parts: arg("parts", "vision,docs,watcher"), catalogSrc: exists(srcPath) ? fs.readFileSync(srcPath, "utf8") : null, downloadTimeoutMin: +arg("download-timeout-min", "25"), watchWaitMin: +arg("watch-wait-min", "25"), home: arg("home", ""), allowInstalled: process.argv.includes("--allow-installed"), diagImage: process.argv.includes("--diag-image") })
     .then((R) => {
       console.log(JSON.stringify({ binary: R.binary, startup_ms: R.startup_ms, summary: R.summary }));

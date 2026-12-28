@@ -10,7 +10,7 @@
 use rayon::prelude::*;
 
 use super::ops::has_avx2;
-use crate::native::vmath;
+use crate::native::{gguf::Dtype, vmath};
 
 /// outputs per panel
 const W: usize = 16;
@@ -131,6 +131,16 @@ unsafe impl Sync for SyncPtr {}
 #[allow(clippy::too_many_arguments)]
 pub fn linear(rows: usize, cols: usize, load: impl Fn(usize, &mut [f32]) + Sync, x: &[f32], n: usize, bias: Option<&[f32]>, out: &mut [f32]) {
     linear_isa(has_avx2(), rows, cols, load, x, n, bias, out)
+}
+
+/// `ops::linear` (a matrix of the file, any type) with the tiled product: for MANY vectors at once. The sums run in another order, so the last bits differ.
+#[allow(clippy::too_many_arguments)]
+pub fn linear_bytes(wbytes: &[u8], dtype: Dtype, rows: usize, cols: usize, x: &[f32], n: usize, bias: Option<&[f32]>, out: &mut [f32]) {
+    let (be, bb) = dtype.block();
+    assert_eq!(cols % be, 0);
+    let rb = cols / be * bb;
+    assert_eq!(wbytes.len(), rows * rb);
+    linear(rows, cols, |o, row| super::ops::row_f32(dtype, &wbytes[o * rb..(o + 1) * rb], row), x, n, bias, out)
 }
 
 #[allow(clippy::too_many_arguments)]

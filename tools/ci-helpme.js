@@ -20,6 +20,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const CATALOG = require("./catalog-data.js");
 const { execFileSync } = require("child_process");
 
 const SCHEMA = "buriti-helpme-ci/1";
@@ -34,14 +35,9 @@ function splitList(s) {
   return String(s == null ? "" : s).split(/[,\s]+/).map((x) => x.trim()).filter((x) => x && x.toLowerCase() !== "none");
 }
 
-// The catalog ids written in src/catalog.rs (one `id: "..."` per entry of CatalogEntry).
+// The catalog ids of src/catalog/data.json.
 function catalogIds(src) {
-  const ids = [];
-  for (const e of String(src).split("CatalogEntry {").slice(2)) {
-    const m = /(?:^|\s)id:\s*"([^"]+)"/.exec(e);
-    if (m) ids.push(m[1]);
-  }
-  return ids;
+  return CATALOG.lenient(src).models.map((m) => m.id);
 }
 
 // Checks the requested ids: plain shape, at most 8, known to the catalog. Returns { ids, errors }.
@@ -435,7 +431,7 @@ if (require.main === module) {
   const arg = (n, d) => { const i = a.indexOf("--" + n); return i >= 0 && a[i + 1] !== undefined ? a[i + 1] : d; };
   (async () => {
     let known = null;
-    try { known = catalogIds(fs.readFileSync(path.join(__dirname, "..", "src", "catalog.rs"), "utf8")); } catch (_) { /* validated by the program anyway */ }
+    try { known = catalogIds(fs.readFileSync(path.join(__dirname, "..", CATALOG.DATA), "utf8")); } catch (_) { /* validated by the program anyway */ }
     const v = validateModels(splitList(arg("models", "qwen3-0.6b")), known && known.length ? known : null);
     if (v.errors.length) { console.error("ci-helpme: " + v.errors.join("; ")); process.exit(2); }
     const mlx = splitList(arg("mlx-download", ""));

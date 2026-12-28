@@ -11,18 +11,21 @@
 //!
 //! Reuse: the layer loop, the convolution by im2col and the f32 kernels (`vision::ops::{layer_norm, attention, gelu}`)
 //! follow `native/audio/encoder.rs`, COPIED here rather than shared so the Voxtral path is untouched. The matrix products
-//! go through `WTensor::linear_shaped` (`ops::linear`: weights stay in their storage type, f32 activations, the result does
-//! not depend on the thread count). whisper.cpp scales Q and K each by `d_head^-1/4`; this code scales the scores by
+//! go through `WTensor::linear_wide` and the attention through `gemm::attention` (`vision::gemm`: weights stay in their storage type,
+//! f32 activations, the result does not depend on the thread count). whisper.cpp scales Q and K each by `d_head^-1/4`; this code scales the scores by
 //! `1/sqrt(d_head)`: the same value up to float rounding.
 //!
-//! Speed: plain f32 with the weights converted row by row (no int8 activation path). Nothing was measured; the spec
-//! (section 5.4) expects roughly 1.5 to 3 times slower than whisper.cpp for the big models.
+//! Speed: plain f32 with the weights converted row by row (no int8 activation path). Until a69 the products used the kernels of
+//! `vision::ops` (one weight row against four vectors); the numbers before and after are in docs/DECISIONS.md, D528.
 #![allow(dead_code)]
 
 use rayon::prelude::*;
 
 use super::reader::{plant, Hparams, WTensor, WhisperBin};
-use crate::native::vision::ops::{self, GeluMode};
+use crate::native::vision::{
+    gemm,
+    ops::{self, GeluMode},
+};
 
 /// frames of one window (30 s at 10 ms)
 pub const N_FRAMES: usize = 3000;
@@ -41,10 +44,10 @@ struct Lin {
 
 impl Lin {
     fn apply(&self, x: &[f32], n: usize, out: &mut [f32]) {
-        self.w.linear_shaped(self.w.rows(), self.w.cols(), x, n, self.b.as_deref(), out);
+        self.w.linear_wide(self.w.rows(), self.w.cols(), x, n, self.b.as_deref(), out);
     }
     fn apply_no_bias(&self, x: &[f32], n: usize, out: &mut [f32]) {
-        self.w.linear_shaped(self.w.rows(), self.w.cols(), x, n, None, out);
+        self.w.linear_wide(self.w.rows(), self.w.cols(), x, n, None, out);
     }
 }
 
@@ -161,7 +164,7 @@ impl WhisperEncoder {
             }
         });
         let mut out = vec![0f32; out_len * out_c];
-        l.w.linear_shaped(out_c, k, &cols, out_len, l.b.as_deref(), &mut out);
+        l.w.linear_wide(out_c, k, &cols, out_len, l.b.as_deref(), &mut out);
         (out, out_len)
     }
 
@@ -216,7 +219,7 @@ impl WhisperEncoder {
             } else {
                 l.v.apply(&normed, np, &mut v);
             }
-            ops::attention(&q, &k, &v, np, hp.n_audio_head, head, scale, &mut att);
+            gemm::attention(&q, &k, &v, np, hp.n_audio_head, head, scale, &mut att);
             l.o.apply(&att, np, &mut out);
             x.iter_mut().zip(&out).for_each(|(a, b)| *a += *b);
             norm(&x, &l.mlp_ln, &mut normed);

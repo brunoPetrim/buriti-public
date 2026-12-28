@@ -10,6 +10,7 @@
 
 use super::{
     mmproj::Mmproj,
+    gemm,
     ops::{self, GeluMode},
 };
 
@@ -88,7 +89,7 @@ pub fn encode(m: &Mmproj, pixels: &[f32], opts: EncodeOpts, mut sink: Option<Sin
         }
     }
     let mut x = vec![0f32; np * n];
-    ops::linear(m.bytes(&m.patch_w), m.patch_w.dtype, n, k, &cols, np, Some(&m.patch_b), &mut x);
+    gemm::linear_bytes(m.bytes(&m.patch_w), m.patch_w.dtype, n, k, &cols, np, Some(&m.patch_b), &mut x);
     drop(cols);
     emit("patch_bias", &x);
 
@@ -121,7 +122,7 @@ pub fn encode(m: &Mmproj, pixels: &[f32], opts: EncodeOpts, mut sink: Option<Sin
         emit(&nm("Kcur"), &kk);
         emit(&nm("Vcur"), &v);
         let vsrc = if opts.bug == Bug::UseKAsV { &kk } else { &v };
-        ops::attention(&q, &kk, vsrc, np, hp.n_head, hp.head_dim(), scale, &mut att);
+        gemm::attention(&q, &kk, vsrc, np, hp.n_head, hp.head_dim(), scale, &mut att);
         emit(&nm("kqv_out"), &att);
         lin(m, &l.o, &att, np, &mut proj);
         emit(&nm("attn_out"), &proj);
@@ -154,7 +155,7 @@ pub fn encode(m: &Mmproj, pixels: &[f32], opts: EncodeOpts, mut sink: Option<Sin
     emit("pixel_shuffle", &shuffled);
     let nt = hp.n_tokens();
     let mut out = vec![0f32; nt * hp.proj_dim];
-    ops::linear(m.bytes(&m.fc), m.fc.dtype, hp.proj_dim, n * s * s, &shuffled, nt, None, &mut out);
+    gemm::linear_bytes(m.bytes(&m.fc), m.fc.dtype, hp.proj_dim, n * s * s, &shuffled, nt, None, &mut out);
     emit("mm_out", &out);
     if out.iter().any(|v| !v.is_finite()) {
         return Err("the vision tower produced non-finite values".into());
@@ -163,7 +164,7 @@ pub fn encode(m: &Mmproj, pixels: &[f32], opts: EncodeOpts, mut sink: Option<Sin
 }
 
 fn lin(m: &Mmproj, l: &super::mmproj::Linear, x: &[f32], n: usize, out: &mut [f32]) {
-    ops::linear(m.bytes(&l.w), l.w.dtype, l.w.rows, l.w.cols, x, n, l.b.as_deref(), out);
+    gemm::linear_bytes(m.bytes(&l.w), l.w.dtype, l.w.rows, l.w.cols, x, n, l.b.as_deref(), out);
 }
 
 fn norm(x: &[f32], nm: &super::mmproj::Norm, eps: f32, opts: EncodeOpts, out: &mut [f32]) {

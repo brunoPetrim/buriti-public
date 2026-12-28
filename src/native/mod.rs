@@ -20,6 +20,7 @@ mod splitmap;
 mod gguf_split_tests;
 #[cfg(test)]
 mod a39_tests; // round a39 security fixes: GGUF array bounds, layer shape check (PARSE-03, PARSE-04)
+mod gemma4_mix; // Gemma 4: pictures and sound in one prompt (a69)
 mod kernels;
 mod mxfp4;
 mod nvfp4; // NVFP4 weights (ggml 40): UE4M3 sub-block scales + E2M1 nibbles, and the per-expert outer scale (round a47)
@@ -40,6 +41,7 @@ mod repack_avx512; // the same repacked kernels with 512-bit registers (a68)
 pub(crate) mod x512; // the 512-bit operations, their emulation and the decision to use them (a68)
 pub(crate) mod repack_iq; // the IQ formats in 8-row interleaved blocks, adaptive (A38)
 mod loadmem;
+mod prefix_share;
 mod slots;
 mod warm;
 mod chat_stash; // the KV of the conversation left behind, in memory (P25)
@@ -154,7 +156,7 @@ struct Loaded {
     audio: Option<(audio::AudioMmproj, Vec<String>, audio::Pooling)>,
     /// Gemma 4 audio tower (A20-G4AUD) of the same mmproj file; CPU only
     g4audio: Option<audio::g4::G4Mmproj>,
-    session: Mutex<Session>,
+    session: Arc<Mutex<Session>>,
     pool: rayon::ThreadPool,
     /// extra sessions for requests that run at the same time (D92); empty = one request at a time
     slots: slots::Slots,
@@ -514,7 +516,7 @@ fn load_fim(job: &FimJob) -> Result<Loaded, String> {
         return Err("this model has no fill-in-the-middle (FIM) tokens; choose a code model such as Qwen2.5-Coder".into());
     }
     let ctx = job.ctx.min(model.cfg.n_ctx_train).max(256);
-    let session = Mutex::new(model.new_session(ctx));
+    let session = Arc::new(Mutex::new(model.new_session(ctx)));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(job.threads.max(1)).build().map_err(|e| format!("pool de threads: {e}"))?;
     Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, _trim: Default::default() })
 }
@@ -594,6 +596,8 @@ impl NativeEngine {
                     };
                     if req.audios.is_empty() {
                         generate(&loaded.model, loaded.vision.as_ref(), loaded.gpu.as_ref(), sess, &req, &tx, constraint)
+                    } else if let (false, Some(a), Some(vision::Tower::G4(v, _))) = (req.images.is_empty(), loaded.g4audio.as_ref(), loaded.vision.as_ref()) {
+                        gemma4_mix::generate(&loaded.model, &gemma4_mix::Towers { v, a }, loaded.gpu.as_ref(), sess, &req, &tx, constraint)
                     } else if let Some(g4a) = loaded.g4audio.as_ref() {
                         audio::g4::generate(&loaded.model, g4a, loaded.gpu.as_ref(), sess, &req, asr.as_ref(), &tx, constraint)
                     } else {
@@ -722,7 +726,7 @@ impl Engine for NativeEngine {
                 if let Some(from) = split {
                     session.drop_kv_below(from); // the KV cache of those layers is in video memory
                 }
-                let session = Mutex::new(session);
+                let session = Arc::new(Mutex::new(session));
                 let pool = rayon::ThreadPoolBuilder::new()
                     .num_threads(threads)
                     .build()
@@ -765,7 +769,7 @@ impl Engine for NativeEngine {
                     reserved_mb: fim_reserve + model.lora_memory_bytes().div_ceil(1 << 20),
                 });
                 model::qwen35::set_parallel_hint(plan.slots as usize);
-                let slots = slots::Slots::new(&model, ctx, threads, plan.slots)?;
+                let slots = slots::Slots::new(&model, &session, ctx, threads, plan.slots)?;
                 eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
                 slot_plan = Some(crate::parallel::Live { engine: "native", setting: parallel.clone(), ctx: want_ctx as u32, model: file_label(&path), plan });
                 let identity = crate::convstate::model_identity(&path);
@@ -780,6 +784,7 @@ impl Engine for NativeEngine {
                         let l = Arc::new(l);
                         *state.lock().unwrap() = State::Ready(l.clone());
                         crate::parallel::set_live(slot_plan);
+                        slots::watch_idle(&l);
                         warm::spawn(l.clone(), epoch.clone(), my_epoch, Some(prefix_cache::PrefixSite { model_file: path.clone(), dir: prefix_dir.clone() })); // D269: a long fixed chat prefix is computed while the user opens the chat
                         // o chat já atende; o modelo FIM (se o plano de memória o permitir) carrega agora, nesta mesma thread
                         let vram = plan.as_ref().and_then(|p| {
@@ -1365,6 +1370,8 @@ enum Media<'a> {
     Glm(&'a vision::qwen3vl::QwenPrompt, &'a vision::glm4v::GlmMmproj),
     /// Gemma 4: the same prompt structure (a block of image vectors per image), the Gemma 4 tower; no 3D positions
     G4(&'a vision::qwen3vl::QwenPrompt, &'a vision::gemma4v::G4Mmproj),
+    /// Gemma 4 with pictures and sound in the same prompt (a69)
+    G4Mix(&'a gemma4_mix::MixPrompt, &'a dyn gemma4_mix::MixEncoders),
 }
 
 impl Media<'_> {
@@ -1375,6 +1382,7 @@ impl Media<'_> {
             Media::Audio(p, _) => p.key,
             Media::G4Audio(p, _) => p.key,
             Media::Qwen(p, _) | Media::Glm(p, _) | Media::G4(p, _) => p.key,
+            Media::G4Mix(p, _) => p.key,
         }
     }
     fn slots(&self) -> &[usize] {
@@ -1383,6 +1391,7 @@ impl Media<'_> {
             Media::Audio(p, _) => &p.slots,
             Media::G4Audio(p, _) => &p.slots,
             Media::Qwen(p, _) | Media::Glm(p, _) | Media::G4(p, _) => &p.slots,
+            Media::G4Mix(p, _) => &p.slots,
         }
     }
     fn dim(&self) -> usize {
@@ -1393,6 +1402,7 @@ impl Media<'_> {
             Media::Qwen(_, m) => m.out_dim(),
             Media::Glm(_, m) => m.out_dim(),
             Media::G4(_, m) => m.out_dim(),
+            Media::G4Mix(_, e) => e.dim(),
         }
     }
     fn embeddings(&self, cancel: &(dyn Fn() -> bool + Sync)) -> Result<Vec<f32>, String> {
@@ -1401,6 +1411,7 @@ impl Media<'_> {
             Media::Audio(p, m) => p.embeddings(m, Some(cancel)),
             Media::G4Audio(p, m) => p.embeddings(m, Some(cancel)),
             Media::Qwen(p, m) => p.embeddings(m, Some(cancel)),
+            Media::G4Mix(p, e) => p.embeddings(*e, cancel),
             Media::Glm(p, m) => {
                 let mut out = Vec::with_capacity(p.slots.len() * m.out_dim());
                 for im in &p.images {
@@ -1693,6 +1704,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             eprintln!("[native] saved conversation state: {n} tokens restored in {:.1}s", t.elapsed().as_secs_f32());
         }
     }
+    // ROADMAP 115: the start that this prompt has in common with a request of another slot is taken from it, not computed again
+    let share = if gpu.is_none() && media.is_none() { prefix_share::Turn::begin(sess, &prompt, model.lora_key(), &|| tx.is_closed()) } else { None };
     let common = reusable_prefix(sess, &prompt, gpu.is_some(), image_limit);
     // A68: a Qwen3.5 file with its own multi-token-prediction block (CPU, text only)
     let q35_head = spec::enabled() && gpu.is_none() && media.is_none() && model.spec_supported() && model.q35_head_on();
@@ -1719,11 +1732,12 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                     if tx.is_closed() {
                         return;
                     }
-                    let (code, what) = match m {
-                        Media::Image(..) | Media::Qwen(..) | Media::Glm(..) | Media::G4(..) => ("err_img_process", "image"),
-                        Media::Audio(..) | Media::G4Audio(..) => ("err_audio_invalid", "audio"),
+                    let (code, what, e) = match m {
+                        Media::G4Mix(..) => gemma4_mix::blame(&e),
+                        Media::Image(..) | Media::Qwen(..) | Media::Glm(..) | Media::G4(..) => ("err_img_process", "image", e.as_str()),
+                        Media::Audio(..) | Media::G4Audio(..) => ("err_audio_invalid", "audio", e.as_str()),
                     };
-                    let _ = tx.blocking_send(sse_error(kind, code, &[&e], &format!("Failed to process the {what}: {e}"), Some("stop"), Some((0, 0))));
+                    let _ = tx.blocking_send(sse_error(kind, code, &[e], &format!("Failed to process the {what}: {e}"), Some("stop"), Some((0, 0))));
                     return;
                 }
             }
@@ -1785,6 +1799,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         }
         sess.tokens.extend_from_slice(&prompt[i..end]);
         i = end;
+        if let Some(t) = &share {
+            t.progress(sess);
+        }
         if let Some(r) = sess.rec.as_mut() {
             r.mark(rec_cut); // D198: ring snapshot on a multiple of the stride
             if i == rec_cut {
@@ -1862,6 +1879,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         if tx.is_closed() {
             finish = "cancelled"; // o cliente (editor) fechou a conexão: não gasta mais CPU
             break;
+        }
+        if let Some(t) = &share {
+            t.progress(sess);
         }
         let recent_from = sess.tokens.len().saturating_sub(64);
         // logprobs: the raw logits, before the grammar mask and the penalties change them in place

@@ -747,15 +747,16 @@ fn gemma4_refusals_and_gates() {
 }
 
 #[test]
-fn gemma4_catalog_entries_are_experimental_apache_and_never_native() {
+fn gemma4_catalog_entries_say_their_state() {
     for (id, ram, ctx_k) in [("gemma4-e2b", 4u32, 128u32), ("gemma4-e4b", 8, 128), ("gemma4-12b", 16, 256)] {
         let e = crate::catalog::find(id).unwrap_or_else(|| panic!("{id} missing"));
-        assert!(!e.native, "{id}: native only after a comparison with llama.cpp");
-        assert_eq!(crate::catalog::native_state(e), "experimental", "{id}");
+        // the 12B: both engines are equally far from its float run (D529), and the owner took the mark off (2026-12-28)
+        let verified = id == "gemma4-12b";
+        assert_eq!(crate::catalog::native_state(e), if verified { "verified" } else { "experimental" }, "{id}");
         assert_eq!((e.license, e.non_commercial, e.min_ram_gb, e.ctx_k), ("Apache 2.0", false, ram, ctx_k), "{id}");
         assert!(e.sha256.len() == 64 && e.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
         assert!(e.url.starts_with("https://huggingface.co/unsloth/") && e.url.ends_with(e.file), "{id}");
-        assert!(e.desc.contains("EXPERIMENTAL"), "{id}: the state must be visible");
+        assert_eq!(e.desc.contains("EXPERIMENTAL"), !verified, "{id}: the state must be visible");
     }
 }
 

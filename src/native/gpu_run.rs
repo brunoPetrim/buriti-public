@@ -36,7 +36,7 @@ pub(super) fn prefill(model: &Model, g: &Gpu, sess: &mut Session, tokens: &[u32]
     let batch = prefill_batch();
     let mut done = from;
     gpu_split::prefill_divided(tokens, from, cap, gpu_split::overlap(), cancelled, &|t, p| g.prefill_hidden(t, p), &mut |t, p, hidden, last| {
-        model.forward_tail(sess, lo, &hidden, p, want && last, batch)?;
+        g.awake_while(|| model.forward_tail(sess, lo, &hidden, p, want && last, batch))?;
         sess.tokens.extend_from_slice(t);
         done = p + t.len();
         Ok(())
@@ -49,7 +49,10 @@ pub(super) fn prefill(model: &Model, g: &Gpu, sess: &mut Session, tokens: &[u32]
 pub(super) fn decode(model: &Model, g: &Gpu, sess: &mut Session, token: u32, pos: usize) -> Result<(), String> {
     match g.split_at() {
         None => sess.logits.copy_from_slice(&g.forward(token, pos)?),
-        Some(lo) => model.forward_tail(sess, lo, &g.forward_hidden(token, pos)?, pos, true, 1)?,
+        Some(lo) => {
+            let hidden = g.forward_hidden(token, pos)?;
+            g.awake_while(|| model.forward_tail(sess, lo, &hidden, pos, true, 1))?
+        }
     }
     Ok(())
 }

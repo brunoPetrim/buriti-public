@@ -404,6 +404,7 @@ mod tests {
         assert_eq!(code("pt-PT", "pt-BR", "Oi"), "err_tr_bad_request", "one tag for both");
         assert_eq!(code("en", "pt-BR", "  "), "err_tr_bad_request");
         assert_eq!(code("en", "pt-BR", &"x".repeat(MAX_CHARS + 1)), "err_tr_bad_request");
+        assert!(seq2seq_message("en", "pt", "x", 1).is_ok() && seq2seq_message("pt", "zh", "x", 1).is_ok(), "the plain tag");
         assert_eq!(code("en", "klingon", "x"), "err_tr_lang_model");
         assert_eq!(code("klingon", "en", "x"), "err_tr_lang_model");
         assert_eq!(code("en", "auto", "x"), "err_tr_lang_model");

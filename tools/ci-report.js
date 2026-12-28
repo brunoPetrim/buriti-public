@@ -85,6 +85,7 @@ const EXTRA_PHASE_NAMES = {
   helpme_run: "the 'Help us' battery of the release program driven headless over its own routes (tools/ci-helpme.js; the result is the section helpme)",
   // D164: the llama.cpp comparison workflows (tools/ci-compare-run.js writes compare.json)
   compare: "own engine against the pinned llama.cpp (tokens, logits, interleaved speed); the result is the section comparison (which names the build)",
+  build_unit: "macOS only: the unit test executable built alone, before the program and the other tests (7 GB of RAM)",
   build_tests: "cargo test --locked --bin buriti --no-run: the test target, built once, that provides the ignored test dump_tokens (the token ids of the own tokenizer)",
   // a37: the manual perf-arm workflow (tools/ci-perf-arm.js writes perf_arm.json; the result is the section arm_perf)
   perf_arm: "ARM64 performance candidates against the pinned llama.cpp, A/B inside the job (tools/ci-perf-arm.js); the result is the section arm_perf",
@@ -283,7 +284,7 @@ function parseBenchRepack(text) {
   let headerEmulated = false;
   for (const l of stripAnsi(text).split(/\r?\n/)) {
     if (/^bench_repack: EMULATED/.test(l)) { headerEmulated = true; continue; }
-    const m = /^(\w+) x(\d+) (plain sdot|plain legacy vmull|repacked sdot|repacked smmla): (.*)$/.exec(l);
+    const m = /^(\w+) x(\d+) (plain sdot|plain legacy vmull|repacked sdot|repacked smmla|batched sdot a69|plain decode a69): (.*)$/.exec(l);
     if (!m) continue;
     const rest = m[4];
     if (headerEmulated || /\[EMULATED, not speed\]/.test(l)) { emulated.push(l.trim()); continue; }
@@ -881,7 +882,7 @@ function renderRealMd(L, r) {
     if (ap.status === "measured") {
       if (ap.binary) L.push("- executable: " + ap.binary.file + ", " + ap.binary.bytes + " bytes = " + ap.binary.mib + " MiB (documented ~" + ap.binary.documented_mib + " MB; last measurement " + ap.binary.last_measurement + ")");
       L.push("- start-up (wall time until the address line): " + ap.startup_ms + " ms; platform " + ap.platform + "/" + ap.arch);
-      if (ap.model) L.push("- model: " + ap.model.id + " (" + ap.model.size_bytes + " bytes), SHA-256 " + (ap.model.sha256_matches_catalog_source ? "matches src/catalog.rs" : "computed, not compared") + "; download " + (ap.timings_noisy && ap.timings_noisy.download_seconds) + " s, engine ready " + (ap.timings_noisy && ap.timings_noisy.engine_ready_seconds) + " s (noisy)");
+      if (ap.model) L.push("- model: " + ap.model.id + " (" + ap.model.size_bytes + " bytes), SHA-256 " + (ap.model.sha256_matches_catalog_source ? "matches src/catalog/data.json" : "computed, not compared") + "; download " + (ap.timings_noisy && ap.timings_noisy.download_seconds) + " s, engine ready " + (ap.timings_noisy && ap.timings_noisy.engine_ready_seconds) + " s (noisy)");
       if (ap.chat) L.push("- chat: " + ap.chat.characters + " characters in " + ap.chat.content_chunks + " chunks, [DONE] " + ap.chat.done_marker + ", first chunk " + ap.chat.first_chunk_ms + " ms, total " + ap.chat.total_ms + " ms, excerpt " + JSON.stringify(ap.chat.excerpt_40_chars) + ", tokens/s " + ap.chat.tokens_per_second_noisy + " (noisy)");
       if (ap.history) L.push("- history file: " + ap.history.file_bytes + " bytes, header " + JSON.stringify(ap.history.magic) + ", plain text found: " + ap.history.plain_text_found);
       for (const l of ap.engine_log_lines) L.push("- engine log: " + l);

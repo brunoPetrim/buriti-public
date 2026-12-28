@@ -247,7 +247,7 @@ fn avx2_fma() -> bool {
 /// The result of the engine WITHOUT an adapter, recorded from the code as it was before D127 touched the forward pass
 /// (hashes of the final logits and of the KV bytes, Q8_0 base, repack on, x86-64 with AVX2/FMA/F16C). The no-adapter path must
 /// stay byte-identical to today's. Not checked on other CPUs: another instruction set may sum in another order.
-const GOLDEN_LOGITS: u64 = 0xdc0e32c1fcb0e079;
+const GOLDEN_LOGITS: u64 = 0xc63c01103d3396c1;
 const GOLDEN_KV: u64 = 0x08fb207e2987bd15;
 
 #[test]

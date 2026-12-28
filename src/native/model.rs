@@ -301,7 +301,7 @@ pub(crate) fn moe_select(logits: &[f32], k: usize, norm: bool) -> Vec<(usize, f3
 
 /// Pontuações do roteador para um token (produto em f32, sem quantizar a entrada).
 pub(crate) fn moe_logits(gate_inp: &[f32], h: &[f32]) -> Vec<f32> {
-    gate_inp.chunks_exact(h.len()).map(|row| row.iter().zip(h).map(|(a, b)| a * b).sum()).collect()
+    gate_inp.chunks_exact(h.len()).map(|row| dot_f32(row, h)).collect()
 }
 
 /// Planted bugs of the round a19 tests: the value of `BURITI_PLANT_A19_<name>` (0 = off). Test builds only.
@@ -737,6 +737,10 @@ pub struct Session {
     pub logits: Vec<f32>,
     /// the rows of the conversation left behind (`chat_stash.rs`), in memory only
     pub(crate) stash: Option<Box<super::chat_stash::Stash>>,
+    /// its place among the sessions that run at the same time (`prefix_share.rs`); `None` with one request at a time
+    pub(crate) seat: Option<super::prefix_share::Seat>,
+    /// the KV cache was given back to the system (`drop_kv`): `with_slot` makes a new one before the next request
+    pub(crate) hollow: bool,
 }
 
 impl Session {
@@ -1495,6 +1499,8 @@ impl Model {
         let q8_len = |i: usize| if q8 && self.has_kv(i) { ctx * kv_dim / kvq8::QB } else { 0 };
         Session {
             stash: None,
+            seat: None,
+            hollow: false,
             tokens: Vec::new(),
             img_key: 0,
             cache_owner: 0,
@@ -1563,8 +1569,17 @@ impl Model {
             // rows is computed by the same call, so the bytes of `out` cannot depend on either.
             let rows_per_task = super::armperf::decode_rows();
             let groups_per_task = rows_per_task / 8;
+            // a69 (BURITI_ARM_PLAIN_DECODE, off): the original rows of a mapped file, same bits
+            let plain = super::armperf::switches().plain_decode && self.gguf.mmap.is_map() && rp.plain_decode();
             let work = |ci: usize, chunk: &mut [f32]| {
                 for (gi, o8) in chunk.chunks_exact_mut(8).enumerate() {
+                    if plain {
+                        let r0 = (ci * groups_per_task + gi) * 8;
+                        for (j, o) in o8.iter_mut().enumerate() {
+                            *o = super::kernels::plain_decode_row(t.dtype, t.row(mm, r0 + j), a);
+                        }
+                        continue;
+                    }
                     let mut r = [[0f32; 8]; 1];
                     rp.gemm::<1>(ci * groups_per_task + gi, [a], &mut r);
                     o8.copy_from_slice(&r[0]);

@@ -18,12 +18,12 @@ pub const LANGS: &[(&str, &str)] = &[
 /// authors): expect weaker translations.
 pub const NO_PARALLEL: &[&str] = &["om", "sn", "ht", "pap"];
 
-/// The tag of a code of the window.
+/// The tag of a code of the window; the plain tag (`pt`, `zh`) is accepted too, for a program that calls the route.
 pub fn tag_of(code: &str) -> Option<&'static str> {
     if plant(12) && code == "zh-Hant" {
         return Some("zh"); // planted 12: traditional Chinese answered in simplified
     }
-    LANGS.iter().find(|l| l.0 == code).map(|l| l.1)
+    LANGS.iter().find(|l| l.0 == code).or_else(|| LANGS.iter().find(|l| l.1 == code)).map(|l| l.1)
 }
 
 /// Both codes name the same language for this model (its tags do not tell European from Brazilian Portuguese).
@@ -33,5 +33,5 @@ pub fn same(a: &str, b: &str) -> bool {
 
 /// Written without spaces between sentences.
 pub fn joins_without_space(code: &str) -> bool {
-    matches!(code, "zh-Hans" | "zh-Hant" | "ja")
+    matches!(code, "zh-Hans" | "zh" | "zh-Hant" | "ja")
 }

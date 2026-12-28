@@ -66,8 +66,8 @@ test("splitList and validateModels refuse unknown and malformed ids", () => {
   assert.ok(H.validateModels(Array.from({ length: 9 }, (_, i) => "m" + i), null).errors.some((e) => /at most 8/.test(e)));
 });
 
-test("catalogIds reads the ids of src/catalog.rs and qwen3-0.6b is among them", () => {
-  const src = fs.readFileSync(path.join(__dirname, "..", "src", "catalog.rs"), "utf8");
+test("catalogIds reads the ids of src/catalog/data.json and qwen3-0.6b is among them", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "catalog", "data.json"), "utf8");
   const ids = H.catalogIds(src);
   assert.ok(ids.length > 10 && ids.includes("qwen3-0.6b"), "ids: " + ids.length);
 });

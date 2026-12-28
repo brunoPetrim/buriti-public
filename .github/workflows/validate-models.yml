@@ -18,7 +18,7 @@
 # Security (same rules as ci.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by commit hash (copied from
 # ci.yml, the tag is in the comment), a timeout on every job, no cache of models (the cache holds the cargo registry sources only), and
 # NOTHING THIRD-PARTY IS EXECUTED: llama.cpp is not downloaded or run here. The only downloads are DATA files (.gguf, safetensors, json)
-# from huggingface.co; the URL, the size and the SHA-256 come from src/catalog.rs, tools/fixtures/models/formats.json and
+# from huggingface.co; the URL, the size and the SHA-256 come from src/catalog/data.json, tools/fixtures/models/formats.json and
 # tools/mlx-bf16-manifest.txt (never invented: an entry without a valid hash is SKIPPED with a message), every file is hashed before
 # anything uses it, and a mismatch deletes it (tools/ci-fetch.sh). `node tools/ci-models.js check` verifies the tables, the goldens and
 # this file against those rules.
@@ -179,6 +179,8 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
+          # macOS: 7 GB of RAM. With debug information and two big executables compiled at once it swaps: 49 to 86 min here, 15 to 17 in validate-metal
+          if [ "$RUNNER_OS" = macOS ]; then echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"; fi
       - name: Record versions and the disk at the start
         if: always()
         shell: bash
@@ -194,7 +196,7 @@ jobs:
           . tools/ci-fetch.sh
           need_disk 5 "release build" || exit 1
           node tools/ci-report.js run build_release -- cargo build --release --locked
-      - name: Download the model (URL, size and SHA-256 from src/catalog.rs; SKIPS with a message when the hash is missing or the disk is too small)
+      - name: Download the model (URL, size and SHA-256 from src/catalog/data.json; SKIPS with a message when the hash is missing or the disk is too small)
         if: always()
         continue-on-error: true
         shell: bash
@@ -254,6 +256,7 @@ jobs:
         run: |
           . tools/ci-fetch.sh
           need_disk 5 "test build for the batch check" || exit 0
+          if [ "$RUNNER_OS" = macOS ]; then node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run; fi
           node tools/ci-report.js run build -- cargo test --locked --no-run
           node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
           if [ ! -f "$REAL_DATA/model/last-file" ]; then echo "SKIPPED: the model is not verified on disk, so the batch check is not started (it would only skip itself)."; exit 0; fi
@@ -325,6 +328,8 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
+          # macOS: 7 GB of RAM. With debug information and two big executables compiled at once it swaps: 49 to 86 min here, 15 to 17 in validate-metal
+          if [ "$RUNNER_OS" = macOS ]; then echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"; fi
       - name: Record versions and the disk at the start
         if: always()
         shell: bash

@@ -64,6 +64,7 @@ struct GpuLayer {
 }
 
 pub struct GpuModel {
+    awake: super::awake::Awake,
     dev: Arc<GpuDevice>,
     pub n_vocab: usize,
     pub ctx: usize,
@@ -469,6 +470,7 @@ impl GpuModel {
         let kv_bytes = layers.len() as u64 * 2 * shape.cache_bytes();
         dev.check_health()?;
         Ok(GpuModel {
+            awake: Default::default(),
             n_vocab,
             ctx,
             embd,
@@ -544,6 +546,11 @@ impl GpuModel {
         } else {
             (&self.logits, self.n_vocab)
         }
+    }
+
+    /// Divided model: runs `work` (the CPU half) while the card is kept at its working clock (`awake.rs`).
+    pub fn awake_while<R>(&self, work: impl FnOnce() -> R) -> R {
+        self.awake.run(&self.dev, work)
     }
 
     /// Divided model: the hidden vector (`n_embd` floats) of one token after the last layer of the GPU half.

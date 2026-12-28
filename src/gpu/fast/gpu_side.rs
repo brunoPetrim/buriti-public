@@ -33,12 +33,14 @@ fn yes(b: bool) -> &'static str {
 }
 
 fn features(dev: &GpuDevice) -> String {
-    format!("{}, f16 {}, subgroup {}", dev.report.backend, yes(dev.caps.shader_f16), yes(dev.caps.subgroup))
+    format!("{}, f16 {}, subgroup {}, matrix instructions {}", dev.report.backend, yes(dev.caps.shader_f16), yes(dev.caps.subgroup), yes(dev.caps.coop_matrix))
 }
 
 // ------------------------------------------------------------------ variants: GEMM
 
 pub(crate) const GEMM_VARIANTS: [&str; 5] = ["nz", "pk", "split", "f16", "f16x"];
+/// With the matrix instructions of the GPU (`shaders/gemm_coop.wgsl`). `coop_t` reads the memory the other way round: only the bench tries it.
+pub(crate) const COOP_VARIANTS: [&str; 2] = ["coop", "coop_t"];
 
 /// Formats that add a minimum to every weight.
 fn has_min(d: Dtype) -> bool {
@@ -92,6 +94,7 @@ pub(crate) fn gemm_kernel(d: Dtype, variant: &str) -> Result<GemmKernel, String>
             return Ok(plain);
         }
         "pk" | "split" | "f16" | "f16x" => {}
+        "coop" | "coop_t" if !wide => {}
         _ => return Err(format!("unknown prefill variant '{variant}'")),
     }
     if d == Dtype::F32 {
@@ -101,6 +104,9 @@ pub(crate) fn gemm_kernel(d: Dtype, variant: &str) -> Result<GemmKernel, String>
     let mut decoder = section(&include_str!("../shaders/gemm_fast_decoders.wgsl").replace("\r\n", "\n"), pack::name(d))?;
     if plant(8) {
         decoder = decoder.replace(" ^ 0x80808080u", "");
+    }
+    if base.starts_with("coop") {
+        return Ok(coop_kernel(d, variant, nbuf, &decoder));
     }
     let tm = if wide { 128u32 } else { gemm::TILE };
     let min = has_min(d);
@@ -151,6 +157,35 @@ pub(crate) fn gemm_kernel(d: Dtype, variant: &str) -> Result<GemmKernel, String>
     Ok(GemmKernel { tile_rows: tm, zero_init: plant(6), dtype: d, key: format!("gemmf_{}_{variant}", pack::name(d)), wgsl: format!("{enable}{decoder}\n{BYTE_HELPERS}{}{main}\n", tile_types(d, base)) })
 }
 
+/// The tile with matrix instructions: `variant` is `coop` or `coop_t` (the same with the two memory orders exchanged).
+fn coop_kernel(d: Dtype, variant: &str, nbuf: usize, decoder: &str) -> GemmKernel {
+    let (row, col, st) = if variant == "coop" { ("coopLoadT", "coopLoad", "coopStoreT") } else { ("coopLoad", "coopLoadT", "coopStore") };
+    let (mut init, mut step, mut store) = (String::new(), String::new(), String::new());
+    for j in 0..8u32 {
+        init.push_str(&format!("    var c{j} = {row}<CC>(&ot[0], 8u);\n"));
+        let second = if plant(9) { 0 } else { 8 };
+        for (a, k) in [("a0", 0), ("a1", second)] {
+            step.push_str(&format!("        c{j} = coopMultiplyAdd({a}, {col}<CB>(&xt[{}u], 16u), c{j});\n", j * 128 + k));
+        }
+        store.push_str(&format!("    {st}(c{j}, &ot[oa + {}u], 64u);\n", j * 8));
+    }
+    let main = include_str!("../shaders/gemm_coop.wgsl")
+        .replace("\r\n", "\n")
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("@X@", &nbuf.to_string())
+        .replace("@Y@", &(nbuf + 1).to_string())
+        .replace("@P@", &(nbuf + 2).to_string())
+        .replace("@T@", &(nbuf + 3).to_string())
+        .replace("@LA@", row)
+        .replace("@INIT@\n", &init)
+        .replace("@STEP@\n", &step)
+        .replace("@STORE@\n", &store);
+    GemmKernel { tile_rows: gemm::TILE, zero_init: false, dtype: d, key: format!("gemmf_{}_{variant}", pack::name(d)), wgsl: format!("enable wgpu_cooperative_matrix;\n{decoder}\n{BYTE_HELPERS}{}{main}\n", tile_types(d, "pk")) }
+}
+
 /// Bytes of shared memory a prefill variant needs.
 pub(crate) fn gemm_shared_bytes(d: Dtype, variant: &str) -> u32 {
     let (base, wide) = split_wide(variant);
@@ -160,6 +195,7 @@ pub(crate) fn gemm_shared_bytes(d: Dtype, variant: &str) -> u32 {
         "f16" => (8, 16),
         "f16x" => (8, 8),
         "split" => (16, 16),
+        "coop" | "coop_t" => return (1024 + 1024 + 4096) * 4,
         _ => return 2 * 256 * 16, // the plain tile
     };
     tm * 4 * w + 256 * x + tm * 8
@@ -174,6 +210,14 @@ pub(crate) fn gemm_allowed(caps: &Caps, d: Dtype, variant: &str) -> Result<(), S
         }
         if switched_off("BURITI_NO_GPU_F16") {
             return Err("switched off".into());
+        }
+    }
+    if base.starts_with("coop") {
+        if switched_off("BURITI_NO_GPU_COOP") {
+            return Err("switched off".into());
+        }
+        if !caps.coop_matrix || !caps.subgroup {
+            return Err("no matrix instructions on this adapter".into());
         }
     }
     if (base == "split" && switched_off("BURITI_NO_GPU_SUBMIT_SPLIT")) || (base == "pk" && switched_off("BURITI_NO_GPU_U8")) || (wide && switched_off("BURITI_NO_GPU_WIDE")) {
@@ -290,6 +334,7 @@ pub(crate) fn mv_kernel(d: Dtype, variant: &str) -> Result<MvKernel, String> {
     if matches!(rest, "" | "plain") {
         return Ok(k);
     }
+    k.wgsl = k.wgsl.replace("\r\n", "\n"); // the patches look for whole lines, and a checkout on Windows can bring the shaders with CRLF
     for part in rest.split('_').filter(|p| !p.is_empty()) {
         k.wgsl = match part {
             "nz" => k.wgsl,
@@ -764,11 +809,12 @@ fn tune_gemm_format(dev: &GpuDevice, mats: &[&GpuMatrix], slot: &mut GemmEntry, 
     let names: Vec<String> = match &forced {
         Some(f) => vec![f.clone()],
         None if d == Dtype::F32 => vec!["nz".into()],
-        None => ["nz", "pk", "split", "f16"].map(String::from).to_vec(),
+        // first, so that a slow compiler does not eat its time
+        None => COOP_VARIANTS[..dev.caps.coop_matrix as usize].iter().chain(&["nz", "pk", "split", "f16"]).map(|s| s.to_string()).collect(),
     };
     let (mut e, mut new) = decide(dev, &what, "plain", base.clone(), &names, &allowed, &make, &prove, &time, forced.is_some(), until);
     // the taller tile, only for the staging type that won
-    if forced.is_none() && !matches!(e.choice.as_str(), "plain" | "nz") {
+    if forced.is_none() && !matches!(e.choice.as_str(), "plain" | "nz" | "coop") {
         let wide = format!("{}_wide", e.choice);
         let now = new.clone().unwrap_or(base);
         let (e2, new2) = decide(dev, &what, &e.choice, now, &[wide], &allowed, &make, &prove, &time, false, until);
@@ -1100,6 +1146,7 @@ impl Bench {
         let mut names: Vec<String> = vec!["plain".into()];
         names.extend(GEMM_VARIANTS.iter().map(|s| s.to_string()));
         names.extend(GEMM_VARIANTS[1..].iter().map(|s| format!("{s}_wide")));
+        names.extend(COOP_VARIANTS.iter().map(|s| s.to_string()));
         if d == Dtype::F32 {
             names.truncate(2);
         }

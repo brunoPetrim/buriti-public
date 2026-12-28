@@ -43,7 +43,7 @@ async fn errplan(State(st): State<Shared>, Query(q): Query<PlanQuery>) -> Result
         Some(crate::quantize::imatrix::read(&p).map_err(bad)?)
     };
     let out = tokio::task::spawn_blocking(move || {
-        let req = crate::quantize::errplan::Request::new(bpw, im.is_some());
+        let req = crate::quantize::errplan::Request::for_page(bpw, im.is_some());
         let cancel = AtomicBool::new(false);
         let plan = crate::quantize::errplan::plan_by_error(&src, &req, im.as_ref(), &cancel)?;
         let (id, arc) = crate::quantize::errplan::store(plan);

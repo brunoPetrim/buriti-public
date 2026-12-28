@@ -907,7 +907,7 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q4_1 | Dtype::Q5_1 | Dtype::MXFP4) {
+        if matches!(dtype, Dtype::Q4_1 | Dtype::Q5_1 | Dtype::MXFP4) || (neon::BATCH_MAIN.contains(&dtype) && neon_batch_on()) {
             if let Some(r) = neon_q4_1_batch::<4>(dtype, row, a, neon_ready(dtype)) {
                 return r;
             }
@@ -954,7 +954,7 @@ pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q4_1 | Dtype::Q5_1 | Dtype::MXFP4) {
+        if matches!(dtype, Dtype::Q4_1 | Dtype::Q5_1 | Dtype::MXFP4) || (neon::BATCH_MAIN.contains(&dtype) && neon_batch_on()) {
             if let Some(r) = neon_q4_1_batch::<8>(dtype, row, a, neon_ready(dtype)) {
                 return r;
             }
@@ -963,6 +963,26 @@ pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
     let lo = dot_row_q_x4(dtype, row, [a[0], a[1], a[2], a[3]]);
     let hi = dot_row_q_x4(dtype, row, [a[4], a[5], a[6], a[7]]);
     [lo[0], lo[1], lo[2], lo[3], hi[0], hi[1], hi[2], hi[3]]
+}
+
+/// The batch kernels of the main formats (a69) are on unless `BURITI_NO_NEON_BATCH=1` (environment only, diagnostic: the same answer, one token at a time).
+#[cfg(target_arch = "aarch64")]
+fn neon_batch_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("BURITI_NO_NEON_BATCH").is_none_or(|v| v != "1"))
+}
+
+/// One row of a repacked Q8_0 or Q6_K tensor from the ORIGINAL bytes (`BURITI_ARM_PLAIN_DECODE`, see `neon::dot_plain_decode`).
+pub(crate) fn plain_decode_row(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
+    #[cfg(any(target_arch = "aarch64", test))]
+    {
+        // SAFETY: the caller asked `Repacked::plain_decode`: a repacked ARM64 tensor exists only on a CPU with `dotprod`; elsewhere (tests) it is emulated.
+        unsafe { neon::dot_plain_decode(dtype, row, a) }
+    }
+    #[cfg(not(any(target_arch = "aarch64", test)))]
+    {
+        dot_row_q(dtype, row, a)
+    }
 }
 
 /// Q4_1 NEON batch kernel (N = 4 or 8) gated by the runtime self-test result: `None` means "use the
@@ -2209,7 +2229,8 @@ pub(super) fn state_lines() -> Vec<String> {
         vec![
             format!("NEON kernel mode in use: {mode}"),
             format!("Repacked Q4_K/Q6_K kernels in use: {fl}"),
-            format!("Experimental ARM switches: prefetch {} blocks, spin pool {} us, decode rows per task {}, decode ILP {}, M1 tile {}", sw.prefetch, sw.spin_us, sw.decode_rows, sw.decode_ilp, sw.m1_tile),
+            format!("Experimental ARM switches: prefetch {} blocks, spin pool {} us, decode rows per task {}, decode ILP {}, M1 tile {}, plain decode {}", sw.prefetch, sw.spin_us, sw.decode_rows, sw.decode_ilp, sw.m1_tile, sw.plain_decode),
+            format!("One row decoded once per 4 or 8 prompt tokens (formats that are not repacked): {}", if neon_batch_on() { "on" } else { "off (BURITI_NO_NEON_BATCH)" }),
         ]
     }
     #[cfg(not(target_arch = "aarch64"))]

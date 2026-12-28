@@ -93,14 +93,14 @@
     <h1 data-i18n="d028e6e3">在你自己的电脑上(本地)运行 AI 模型</h1>
     <p data-i18n="c0c84080" class="tagline">无需账号，无需云端，无遥测。</p>
     <p data-i18n="f71c6ed2" class="lead">下载一个小文件，选个模型，就能开始聊天。一切都在你的电脑上运行，配置一般的电脑也行，聊天记录加密保存在你的硬盘里。</p>
-    <p data-i18n="c7264dc2" class="lead detail">一个轻量、友好的本地 AI 模型运行器，人人可用，并能适应不同的计算条件和经济条件。它是一个用 Rust 编写的小型本地服务器，带有支持 34 种语言的网页界面，可运行 <strong>GGUF</strong>、<strong>MLX</strong> 和 <strong>safetensors</strong> 模型，并提供两种引擎供选择：Buriti 自带的<strong>纯 Rust 引擎</strong>（主引擎）或 <strong>llama.cpp</strong>（备选）。它还内置命令行 <strong>Buriti CLI</strong>，并同时支持三种 API 格式（OpenAI、Anthropic 和 Ollama）。0.6.0 新增：CLI、兼容 Anthropic 的 API 和 Ollama 格式的 API，以及 Safetensors 模型。</p>
-    <p data-i18n="960779b4" class="sub">单个可执行文件，大小约 35 至 41 MiB。你的聊天记录加密保存在你的机器上。没有遥测：只有在你点击下载时才会使用网络。</p>
+    <p data-i18n="b6b90487" class="lead detail">一个轻量、友好的本地 AI 模型运行器，人人可用，并能适应不同的计算条件和经济条件。它是一个用 Rust 编写的小型本地服务器，带有支持 34 种语言的网页界面，可运行 <strong>GGUF</strong>、<strong>MLX</strong> 和 <strong>safetensors</strong> 模型，并提供两种引擎供选择：Buriti 自带的<strong>纯 Rust 引擎</strong>（主引擎）或 <strong>llama.cpp</strong>（备选）。它还内置命令行 <strong>Buriti CLI</strong>，并同时支持三种 API 格式（OpenAI、Anthropic 和 Ollama）。它还能搜索你的文档、转写语音和朗读文本、绘制图片以及训练小型适配器，全部在你的电脑上完成。</p>
+    <p data-i18n="dc3f72fb" class="sub">单个可执行文件，大小约 45 至 50 MB。你的聊天记录加密保存在你的机器上。没有遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
       <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn primary" href="download/">下载</a> <a class="btn secondary" href="#build">从源码构建</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.9.5</strong>
+      <strong class="ver" translate="no" id="site-version">v0.9.6</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
-      <li data-i18n="8ae55adc"><strong>获取方式。</strong>单个可执行文件，大小约 35 至 41 MiB：<a href="download/">下载适用于你系统的测试版本</a>（尚未签名），或在几分钟内从源代码构建（见<a href="#build">从源代码构建</a>）。</li>
+      <li data-i18n="3cb46ebe"><strong>获取方式。</strong>单个可执行文件，大小约 45 至 50 MB：<a href="download/">下载适用于你系统的测试版本</a>（尚未签名），或从源代码构建（见<a href="#build">从源代码构建</a>）。</li>
       <li data-i18n="01a7684f"><strong>选一个模型。</strong> 从目录中挑选（GGUF、MLX 或 safetensors 语言模型，以及图像模型），并附有适合你电脑的提示；也可以指向你磁盘上已有的模型：不会复制任何文件。</li>
       <li data-i18n="4ddbf97e"><strong>开始使用。</strong> 运行 <code translate="no">buriti</code>：浏览器会自动打开，一切都可离线使用。可以聊天、生成图片，或通过 Buriti Code 连接你的代码编辑器（OpenAI、Anthropic 和 Ollama API）。</li>
     </ol>
@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">要使用你已有的模型，只需让 Buriti 指向 <code>.gguf</code> 文件，或指向 MLX 或 safetensors 文件夹。文件就在原处使用：<strong>不会上传，也不会复制</strong>。</p>
       </div>
     </div>
-    <div data-i18n="1c59f7e3" class="note"><strong>状态:</strong>积极开发中。已在 Windows 10 x64 上手动测试。在虚拟机上,每次推送代码时,该程序都会在 <strong>Linux x86-64、Linux ARM64 和 macOS Apple Silicon</strong> 上构建并运行(首轮在 2026-12-06):首次运行和配置文件夹、通过代理和 TLS 下载、真实模型、文档搜索,以及在 Chrome、Firefox 和 Safari 中的各个界面(Chrome 和 Safari 通过了全部检查;Firefox 除 9 项外全部通过,这 9 项源于测试的窗口焦点问题),范围以下方所列限制为准。其他系统上已知的未解决差异:有一个模型在 macOS Apple Silicon 上给出不同的第一个 token。适用于 Windows、Linux 和 macOS 的未签名测试构建已放在下载页面上,其他人已经在自己的电脑上使用过并且运行正常;该程序尚未在每个系统和每项功能上手动检查过,且 Windows 不在 CI 中。</div>
+    <div data-i18n="74afc969" class="note"><strong>状态:</strong>积极开发中。已在 Windows 10 x64 上手动测试。在虚拟机上,每次推送代码时,该程序都会在 <strong>Linux x86-64、Linux ARM64 和 macOS Apple Silicon</strong> 上构建并运行(首轮在 2026-12-06):首次运行和配置文件夹、通过代理和 TLS 下载、真实模型、文档搜索,以及在 Chrome、Firefox 和 Safari 中的各个界面(2026-12-25 除一项外全部检查通过,该项出现在 macOS 上的 Chrome 中,可能是测试的时间问题),范围以下方所列限制为准。已知的未解决差异:面向 Apple 处理器的更快的注意力代码会改变某个模型一条测试回答的第一个词,因此在这些处理器上默认关闭。适用于 Windows、Linux 和 macOS 的未签名测试构建已放在下载页面上,其他人已经在自己的电脑上使用过并且运行正常;该程序尚未在每个系统和每项功能上手动检查过,且 Windows 不在 CI 中。</div>
   </div>
 </section>
 
@@ -143,10 +143,10 @@
     <h2 data-i18n="fc338f87">功能</h2>
     <ul>
       <li data-i18n="42b54377">聊天界面，侧边栏列出历史对话，<strong>静态加密存储</strong>。</li>
-      <li data-i18n="4c34693f"><strong>格式化的回答</strong>（0.6.1 新增）：用围栏标出的代码会显示在带有语言名称和<strong>复制</strong>按钮的方框中，并为 JavaScript、TypeScript、JSON、Go、Rust、Python、Java、PHP、HTML（其中的 <code>&lt;script&gt;</code> 和 <code>&lt;style&gt;</code> 也会着色）、CSS、shell 和 <code>curl</code> 以及 markdown 着色。标题、列表、表格、引用、粗体、斜体和行内代码会按各自样式绘制。每条回答都有<strong>显示原始文本 / 显示格式化内容</strong>切换和<strong>复制消息</strong>按钮。保存和复制的始终是原始文本。模型的文本绝不会被转换为 HTML，链接也无法点击（链接显示为纯文本，后面跟着其地址）。颜色只是阅读辅助，并非完整的解析器：不常见的写法可能得到错误的颜色，但绝不会出现错误的字符。尚未在真实浏览器中或使用屏幕阅读器测试过。</li>
+      <li data-i18n="9aaf7985"><strong>格式化的回答</strong>：用围栏标出的代码会显示在带有语言名称和<strong>复制</strong>按钮的方框中，并为 JavaScript、TypeScript、JSON、Go、Rust、Python、Java、PHP、HTML（其中的 <code>&lt;script&gt;</code> 和 <code>&lt;style&gt;</code> 也会着色）、CSS、shell 和 <code>curl</code> 以及 markdown 着色。标题、列表、表格、引用、粗体、斜体和行内代码会按各自样式绘制。每条回答都有<strong>显示原始文本 / 显示格式化内容</strong>切换和<strong>复制消息</strong>按钮。保存和复制的始终是原始文本。模型的文本绝不会被转换为 HTML，链接也无法点击（链接显示为纯文本，后面跟着其地址）。颜色只是阅读辅助，并非完整的解析器：不常见的写法可能得到错误的颜色，但绝不会出现错误的字符。尚未使用屏幕阅读器测试过。</li>
       <li data-i18n="5cdaacbf"><strong>模型目录</strong>，包含提供方、发布日期、大小、许可证、优势和“最适合”说明，以及“适合你的电脑”的推荐提示。你也可以让 Buriti 指向磁盘上已有的任意 <code>.gguf</code> 文件或 MLX 文件夹。</li>
       <li data-i18n="a95c507f"><strong>从您网络中的另一台电脑使用：</strong>顶部栏中的一个按钮（默认关闭，每次启动后再次关闭）可让同一家庭或办公室网络中的其他电脑打开网页、运行 CLI，或让它们的代码编辑器指向您的 Buriti。它会显示要输入的地址和 6 位 PIN，只接受私有地址（绝不接受互联网），并且每次开启以及每次断开设备时 PIN 都会更换。您保存的对话仍然是私密的：每台设备都从自己的空历史记录开始，除非您勾选一个框来显示您的历史记录。</li>
-      <li data-i18n="a260a0b3"><strong>帮助我们测试 Buriti</strong>（0.7.0 新增）：帮助界面上的一个按钮会在您的电脑上运行一组简短的检查（加载您选择的模型，将几个回答与已知正确的回答比较，并调用本地 API 路由；显卡以及与 llama.cpp 的比较是可选的），并带有停止按钮。它会生成一份英文报告，只包含硬件信息，不含任何个人信息，您可以复制、下载或附加到 issue 中。它还从未在真实浏览器中试过。</li>
+      <li data-i18n="1971795c"><strong>帮助我们测试 Buriti</strong>：帮助界面上的一个按钮会在你的电脑上运行一组检查：将模型与已知正确的回答比较，以及速度、内存、语音、Whisper 和本地 API；显卡、更大的模型以及与 llama.cpp 的比较是可选的。只需一个按钮“全部”，就会下载所需的小模型，最后一部分会询问只有你才能看到的内容。你可以随时停止，每一步之后都会保存报告。报告为英文，只包含硬件信息，不含任何个人信息，你可以复制、下载或附加到 issue 中。这组检查已在开发用笔记本电脑、GitHub 的机器上运行过，并以较早的版本在一台真实的 Mac 上运行过。</li>
       <li data-i18n="dd936ca2">图像生成(模型,图像生成标签页):小型图像模型(SD-Turbo、SDXS-512)在这台电脑上根据文字绘制图片,无需云端,也无需账号。只有自有引擎在 CPU 上运行它们,在配置较低的电脑上一张图需要几分钟。商用前请查看每个模型的许可证;你对所生成的内容负责。提示词从不写入日志;历史记录保存配方,只有勾选该选项(默认关闭)才会保存图片。</li>
       <li data-i18n="f965d374">手机:开启网络访问后,其窗口会显示地址的二维码。用手机相机(同一 Wi-Fi 网络)扫描,然后输入电脑上显示的 PIN。页面会适配小屏幕。</li>
       <li data-i18n="86f4992d">分步的首次运行向导：选择引擎，选择模型，开始聊天。</li>
@@ -154,23 +154,22 @@
       <li data-i18n="70557916"><strong>Buriti Code</strong>：一个兼容 OpenAI 的 API（<code>/v1</code>），以及 0.6.0 新增的兼容 Anthropic 的 API（<code>POST /v1/messages</code>）和 Ollama 格式的 API（<code>/api/chat</code>、<code>/api/generate</code> 等），全部位于 <code>127.0.0.1</code>，在同一服务器上并行提供，因此为这三者中任何一种编写的编辑器和工具都可以使用已加载的模型进行聊天和中间填充（fill-in-the-middle）自动补全。始终需要应用的 API 密钥。<a href="#code">详情见下文。</a></li>
       <li data-i18n="01795fd1"><strong>Buriti CLI</strong>（0.6.0 新增）：同一个程序也是一个命令行（<code>buriti list</code>、<code>pull</code>、<code>run</code>、<code>chat</code>、<code>config</code>、<code>doctor</code> 等），提供 <code>--json</code> 输出和供脚本使用的退出码。默认情况下 <code>buriti</code> 会启动网页界面，并在同一终端显示提示符（<code>--no-cli</code> 可隐藏）；<code>buriti --cli</code> 只打开提示符，不启动浏览器；<code>buriti serve --no-web</code> 只运行 API。<strong>Buriti CLI</strong> 界面列出了所有命令。<a href="#cli">详情见下文。</a></li>
       <li data-i18n="a7fd07e1"><strong>三种模型格式</strong>：<strong>GGUF</strong>（主要格式，带目录）、来自 Hugging Face 的 <strong>MLX</strong> 文件夹（<code>mlx-community</code>；目前仅限 macOS）以及纯浮点的 <strong>safetensors</strong> 文件夹（0.6.0 新增：模型页中的 Safetensors 标签页，含四个目录模型，可按文件夹或 Hugging Face 地址导入，并可转换为 GGUF；所有系统均可运行）。自带引擎三种都能读取；llama.cpp 只能读取 GGUF。<a href="#engines">详情见下文。</a></li>
-      <li data-i18n="d6f75bc3"><strong>自带引擎上更快的长回答</strong>（0.5.3 新增，两项均为可选）：<strong>8 位 KV 缓存</strong>（设置中的 <code>kv_type</code>；大小为 f16 缓存的 53%；并非无损：在五个小型测试模型中的两个里，约每 54 个位置有 1 个最佳 token 发生了变化）和<strong>提示词查找式推测解码</strong>（默认开启；输出与普通解码完全相同；在我们的测试中，当回答重复提示词中的文字时快 1.2 至 1.7 倍，自由聊天时速度大致相同）。在一台负载较高的共享机器上测得，仅限小型模型。0.6.0 新增：解码步骤的<strong>连续批处理</strong>，使同时到来的多个请求共享对权重的一次遍历（输出已证明相同；在负载较高的机器上，同时 4 个或更多请求时观察到收益，2 个请求时的收益尚未证实）。</li>
+      <li data-i18n="388f0384"><strong>自带引擎上更快的长回答</strong>：可选的 <strong>8 位 KV 缓存</strong>（设置中的 <code>kv_type</code>；大小为 f16 缓存的 53%；并非无损：在五个小型测试模型中的两个里，约每 54 个位置有 1 个最佳 token 发生了变化）；<strong>提示词查找式推测解码</strong>（默认开启，输出与普通解码完全相同；在一台笔记本电脑上，处理代码、改写和引用文档时快 1.1 至 2.5 倍，自由聊天时大致相同，有一种情况慢了最多 8%）；以及<strong>连续批处理</strong>，使同时到来的多个请求共享对权重的一次遍历（输出已证明相同；在同一台笔记本电脑空闲时，2 个请求快 1.4 至 1.6 倍，4 个请求快 2.3 至 2.7 倍）；以相同文本开头的请求<strong>只读取该部分一次</strong>（在同一台笔记本电脑上，关于一份 700 词文档的 8 个问题在 25 秒内全部得到回答，而原来需要 108 秒，文本相同）。仅限小型模型。</li>
       <li data-i18n="dac27670">浅色和深色主题、内置教程，并针对常见的麻烦（电脑配置低、内存不足、SmartScreen、防火墙、丢失历史记录密钥）提供屏幕提示。</li>
       <li data-i18n="d6a1b685">单个可执行文件：网页界面已嵌入二进制文件中。</li>
       <li data-i18n="fffd5504">下载内容（模型和 llama.cpp 引擎）只有在 SHA-256 匹配时才会被接受。</li>
       <li data-i18n="69a5f3b9">可附加文本、代码、PDF 和 Word 文件、音频或图片，也可以指定一个文件夹向自己的文档提问：一切都留在你的电脑上。音频（Voxtral Mini）和图片（Qwen3-VL 2B、SmolVLM）为实验功能。</li>
       <li data-i18n="b5e2d153">导出对话，查看每秒 tokens 和内存占用，并在空闲时卸载模型。</li>
       <li data-i18n="dff2faa8">自带引擎：函数调用（部分模型系列）、嵌入、重排序和 JSON Schema 输出。</li>
-      <li data-i18n="8e56681c"><strong>把模型变小</strong>（“模型”标签页）：用 Buriti 自带的、以 Rust 编写的量化器，为你已有的模型创建一个更小的副本（<code>Q8_0</code>、<code>Q5_K_M</code>、<code>Q4_K_M</code>、<code>Q5_0</code> 或 <code>Q4_0</code>），不使用 <code>llama-quantize</code>。它会先显示确切大小，检查磁盘剩余空间，可以随时取消，并且绝不修改原文件。在两个测试模型上，这些格式的输出与 llama.cpp 逐字节完全相同（在模型的行大小允许的情况下）。尚未在大模型上或 Windows 以外的系统上测试。</li>
-      <li data-i18n="b188c0bc"><strong>LoRA 适配器</strong>：在模型之上添加一个小文件（一种语言、一个主题、一种风格）；它就地使用，不会复制任何内容。在自带引擎中，它适用于 Qwen2、Qwen3 和 Llama 模型，不会合并进权重；使用 llama.cpp 时则原样传递。在一次使用真实适配器的测试中，两个引擎对首选词元的判断一致，变化幅度相近；生成速度慢约 8%，提示词处理慢 12% 到 19%。即使选择了 GPU，它也在 CPU 上计算。</li>
-      <li data-i18n="f22f098a"><strong>翻译按钮</strong>位于消息框旁边：打开一个窗口，使用它自己的翻译模型，并在窗口中选择（TranslateGemma 4B，从“模型”标签页下载；如果尚未安装，窗口会带你到它在“模型”中的条目）。它与聊天模型相互独立，不会改动聊天模型。它支持 51 种语言之间的翻译，并按语言说明该模型的作者对其评测得好、较差还是完全没有评测（依据他们发布的评估）。文本不会保存到你的对话中。</li>
-      <li data-i18n="3633ce98"><strong>重排序 API</strong>：<code>POST /v1/rerank</code> 按文档回答查询的好坏程度对文档排序，可在自有引擎上使用 Qwen3-Reranker 0.6B，或通过 llama.cpp 使用 BGE reranker v2 m3。在我们的 25 个问题的文档测试中它没有带来提升，因此文档搜索默认不使用它，除非请求明确要求。</li>
-      <li data-i18n="95d635bd">自带引擎中<strong>更快的 K-quant 和 IQ 内核</strong>：Q2_K 和 Q3_K 的点积以及 IQ 格式已被重写，结果逐位不变。在内核微基准测试中，预填充宽度（一次 4 个和 8 个 token）快了 12% 至 73%，Q2_K 和 Q3_K 的生成最多快了 42%。在 0.5.3 中，Q2_K 和 Q3_K 还被重新打包为 8 行块（逐位相同）：在 Llama 3.2 1B Q2_K 上，整个模型的预填充快了 1.24 倍（生成在噪声范围内），这是在负载较高的机器上与之前的内核比较的结果，而不是与 llama.cpp 比较，因此性能部分的百分比没有更新。IQ4_NL 的重新打包是可选的，因为它会改变求和顺序。</li>
+      <li data-i18n="bccf23ad"><strong>把模型变小</strong>（“模型”标签页）：用 Buriti 自带的、以 Rust 编写的量化器，为你已有的模型创建一个更小的副本，可选 25 种格式之一，从 <code>Q8_0</code> 一直到 <code>IQ1_S</code>，不使用 <code>llama-quantize</code>。它会先显示确切大小，检查磁盘剩余空间，可以随时取消，并且绝不修改原文件。非常小的格式会用到重要性矩阵，该矩阵也由 Buriti 自己生成。在两个小型测试模型上，其输出与 llama.cpp 逐字节完全相同。尚未在大模型上或 Windows 以外的系统上测试，也没有人评判过最小格式的回答质量。</li>
+      <li data-i18n="d4fde27e"><strong>LoRA 适配器</strong>：在模型之上添加一个小文件（一种语言、一个主题、一种风格）；它就地使用，不会复制任何内容。在自带引擎中，它适用于 Qwen2、Qwen3、Llama、Gemma 3、Phi-3、Granite、SmolLM3、Qwen3-MoE 和 OLMoE 模型，不会合并进权重；使用 llama.cpp 时则原样传递。在一次使用真实适配器的测试中，两个引擎对首选词元的判断一致，变化幅度相近；生成速度慢约 8%，提示词处理慢 12% 到 19%。即使选择了 GPU，它也在 CPU 上计算。</li>
+      <li data-i18n="c59f0f38"><strong>翻译按钮</strong>位于消息框旁边：打开一个窗口，使用它自己的翻译模型，并在窗口中选择（TranslateGemma 4B，或 MADLAD-400 3B，后者在 14 个简短测试句中译对 12 个，斯瓦希里语和约鲁巴语译错；两者都从“模型”标签页下载；如果都没有安装，窗口会带你到它们那里）。它与聊天模型相互独立，不会改动聊天模型。TranslateGemma 支持 51 种语言之间的翻译，窗口会按语言说明该模型的作者对其评测得好、较差还是完全没有评测（依据他们发布的评估）。文本不会保存到你的对话中。</li>
+      <li data-i18n="0a318895"><strong>重排序 API</strong>：<code>POST /v1/rerank</code> 按文档回答查询的好坏程度对文档排序，可在自有引擎上使用 Qwen3-Reranker 0.6B，或通过 llama.cpp 使用 BGE reranker v2 m3。在文档搜索中，搜索窗口里有一项可选检查，会用这类模型剔除没有回答问题的段落（默认关闭；在开发用笔记本电脑上每个问题需要 55 至 90 秒）。</li>
       <li data-i18n="84f9c82b"><strong>将 Hugging Face 文件夹转换为 GGUF</strong>（通过 API，以及 0.6.0 中新的 Safetensors 标签页）：浮点 safetensors 模型无需离开程序即可变成 GGUF 文件（F16、BF16、F32，或量化为 Q8_0、Q4_0、Q5_0、Q4_K_M 或 Q5_K_M）。</li>
       <li data-i18n="43a0630f"><strong>扫描版 PDF</strong>：当 PDF 没有文字层时，会把一页作为图像发送给能看图的模型，一次一页，并提供在页面之间切换的按钮。</li>
-      <li data-i18n="a34fa393"><strong>Whisper 转写（可选的第二引擎）</strong>：whisper.cpp 经 SHA-256 校验后下载，只监听 <code>127.0.0.1</code>，可为 SRT 和 VTT 字幕提供真实的时间戳。macOS 上不可用（没有官方二进制文件）。仅用最小的模型和合成语音做过端到端测试（英语正确，该模型处理葡萄牙语效果较差）。它的本地端口没有密码：见<a href="#security">安全</a>。</li>
+      <li data-i18n="bdb39bf6"><strong>Whisper 转写</strong>：在所有系统上都在 Buriti 内部运行，包括 macOS，提供 SRT 和 VTT 字幕的时间戳、逐词时间、翻译成英语、起始提示词，以及跳过静音的选项。在四段真人语音录音（葡萄牙语和英语）上使用三种大小的模型，12 份文本中有 11 份与 whisper.cpp 的相同，所需时间大致相同或更短：70 秒的语音用 tiny 模型需要 5 秒，base 需要 16 秒，small 需要 53 秒，而 whisper.cpp 分别为 8、16 和 60 秒（一台笔记本电脑，运行一次）。在 Windows 和 Linux 上，仍可在设置中选择 whisper.cpp 程序：见<a href="#security">安全</a>。</li>
       <li data-i18n="e5b5fa63"><strong>建议与问题反馈</strong>：帮助页面说明了如何以 <a href="https://github.com/brunoPetrim/buriti-public/issues">GitHub 上的 issue</a> 形式提交，表单会询问有用的信息（系统、内存、模型、引擎），并提醒不要发送个人数据。</li>
-      <li data-i18n="3121e28f"><strong>通过地址从 Hugging Face 添加模型</strong>：Buriti 会读取仓库、固定提交，只有当文件的 SHA-256 与 Hub 上的一致时才接受；受限（gated）仓库和私有仓库会被拒绝。拆分为多个文件的大模型（<code>-00001-of-0000N</code>）会作为一个任务下载，每个文件都有哈希并支持断点续传。已用本地测试服务器测试，尚未用真实的大型下载测试。</li>
+      <li data-i18n="45c787ef"><strong>通过地址从 Hugging Face 添加模型</strong>：Buriti 会读取仓库、固定提交，只有当文件的 SHA-256 与 Hub 上的一致时才接受；受限（gated）仓库和私有仓库会被拒绝。拆分为多个文件的大模型（<code>-00001-of-0000N</code>）会作为一个任务下载，每个文件都有哈希并支持断点续传。已用一个分为 3 个部分的真实模型（669 MB）试过，中途停止后又恢复；尚未用非常大的下载试过。</li>
       <li data-i18n="709c63ca"><strong>“能否在这台电脑上运行”</strong>：显示在每张模型卡片上，也针对所选的上下文大小，分为能运行、紧张、不能运行或未知，依据模型文件和上下文所需的内存判断。仅针对 CPU 上的自有引擎，用四个模型校准；llama.cpp 和 GPU 显存未经校准。</li>
       <li data-i18n="358ece2b"><strong>CUDA 包</strong>：适用于 Windows 和 Ubuntu 上的 llama.cpp，从“引擎”（Engine）标签页下载并校验 SHA-256；会按 GPU 世代选择 CUDA 版本。尚未在任何 NVIDIA GPU 上运行过。</li>
       <li data-i18n="c996b43f"><strong>助手、文件夹、编辑与重新生成</strong>：可将系统提示词和设置保存为有名称的助手，把对话归入文件夹，编辑已发送的消息，或重新生成最后一条回答。所有内容与历史记录一起加密保存。已通过测试和在一台机器上的脚本化浏览器运行进行检查，未使用屏幕阅读器检查。</li>
@@ -185,44 +184,46 @@
       <li data-i18n="637c323d"><strong>用于推测解码的草稿模型</strong>（可选，默认关闭）：第二个词表相同的小模型提出若干词，由主模型检查，因此输出完全相同。在开发用计算机上，0.5B 模型为 1.5B 模型做草稿反而更慢（每秒 10.9 到 11.4 个 token，对比 14.0），因此除非你在设置中选择草稿模型，否则保持关闭。</li>
       <li data-i18n="45dff80f"><strong>命名模型</strong>：把一个基础模型连同系统提示词和采样设置以一个名称保存（API 界面），并在 <code>/v1</code>、Anthropic 路由和 Ollama 路由中把该名称用作 <code>model</code>；请求中发送的值优先于已保存的值。只有所有者的计算机可以修改它们，网络中的其他设备不行。</li>
       <li data-i18n="b3598534"><strong>开发者面板</strong>：已加载的模型及其卸载前的剩余时间、最近几次回答的速度，以及可复制的服务器日志。各行在存储前会清除密钥、网络 PIN 以及地址中问号之后的文本，日志从不保存提示词或回答，网络中的其他设备也无法读取。这种清理不能保证覆盖所有机密。</li>
-      <li data-i18n="db75217b"><strong>配方</strong>（第一版）：直接在界面上构建并运行一系列步骤，无需编辑文件：获取文本或文件、询问模型、翻译、保存结果。内置十一个现成配方（总结、翻译、查找日期和名称、回答关于文档的问题、用通俗语言改写、修正拼写和语法、从会议记录中提取决定和任务、总结并翻译、学习问题、解释难懂的文档、把笔记写成正式电子邮件），提示词已写好，但尚未用真实模型试过。它每次只向模型发送一个请求，可以停止并恢复，且只能在这台计算机上使用。</li>
+      <li data-i18n="80defc06"><strong>配方</strong>：直接在界面上构建并运行一系列步骤，无需编辑文件：获取文本或文件、询问模型、翻译、保存结果。内置十四个现成配方（总结、翻译、查找日期和名称、回答关于文档的问题、用通俗语言改写、修正拼写和语法、从会议记录中提取决定和任务、总结并翻译、学习问题、解释难懂的文档、把笔记写成正式电子邮件、朗读图片描述、总结录音、根据描述生成图片）。步骤还可以使用录音、一个文件夹中的文件或自己的模型。其中三个文本配方已用真实模型运行过；涉及图片和声音的配方还没有。它每次只向模型发送一个请求，可以停止并恢复，且只能在这台计算机上使用。</li>
       <li data-i18n="9c203036"><strong>用小模型搜索文档</strong>：有标签显示搜索何时开启；如果小模型只用引文作答，聊天会提示不使用搜索重新提问。尚未在真实的小模型上测量。</li>
       <li data-i18n="4220bd0f"><strong>聊天中更多的代码颜色</strong>：Kotlin、C、C++、C#、SQL、YAML、TOML、Dockerfile 和 PowerShell，以及 JavaScript 模板字符串和正则表达式。</li>
-      <li data-i18n="7d751fae"><strong>对比两个模型</strong>：选择两个已安装的模型，输入一个问题，Buriti 会先用第一个模型运行，再用第二个模型运行（内存中一次只有一个模型），并排显示两个回答及各自的速度，然后重新加载你原来已加载的模型。你的聊天中不会保存任何内容。只有运行 Buriti 的那台电脑可以使用。尚未用真实模型试过。</li>
-      <li data-i18n="afd728e6"><strong>工具调用：更多模型支持强制选择，调用可分段流式传输</strong>：将 <code>tool_choice</code> 设为必须调用或指定某个函数，现在也通过语法对 Mistral Nemo、Ministral、Devstral、Granite 3、DeepSeek-R1-0528 和 GigaChat 强制生效（gpt-oss、Gemma 4、MiniCPM5 和 Laguna 仍然拒绝）；对于 JSON 格式（Hermes、Llama 3、Mistral、SmolLM3、Phi-4-mini、Granite 3），调用会先发送名称，再分段发送参数，与 OpenAI 客户端的预期一致。已用解析器检查每一次录制的调用；没有试过真实的编辑器或智能体。把 <code>buriti</code> 作为 <code>model</code> 的名称，现在在所有路由上都表示当前已加载的模型。</li>
-      <li data-i18n="f95ab647"><strong>命令行：更多按键</strong>：Ctrl 和 Alt 加方向键按词移动，Tab 补全命令、选项和已安装的模型名，Ctrl+R 搜索历史，比终端更宽的行会被正确重绘。已编写并通过单元测试；目前还没有人在真实终端中使用过。</li>
+      <li data-i18n="274a511c"><strong>对比两个模型</strong>：选择两个已安装的模型，输入一个问题，Buriti 会先用第一个模型运行，再用第二个模型运行（内存中一次只有一个模型），并排显示两个回答及各自的速度，然后重新加载你原来已加载的模型。你的聊天中不会保存任何内容。只有运行 Buriti 的那台电脑可以使用。</li>
+      <li data-i18n="3c54520c"><strong>工具调用：更多模型支持强制选择，调用可分段流式传输</strong>：将 <code>tool_choice</code> 设为必须调用或指定某个函数，现在也通过语法对 Mistral Nemo、Ministral、Devstral、Granite 3、DeepSeek-R1-0528 和 GigaChat、gpt-oss、Gemma 4、MiniCPM5 和 Laguna 强制生效；对于 JSON 格式（Hermes、Llama 3、Mistral、SmolLM3、Phi-4-mini、Granite 3），调用会先发送名称，再分段发送参数，与 OpenAI 客户端的预期一致。已用解析器检查每一次录制的调用；没有试过真实的编辑器或智能体。把 <code>buriti</code> 作为 <code>model</code> 的名称，现在在所有路由上都表示当前已加载的模型。</li>
+      <li data-i18n="cf4e3211"><strong>命令行：更多按键</strong>：Ctrl 和 Alt 加方向键按词移动，Tab 补全命令、选项和已安装的模型名，Ctrl+R 搜索历史，比终端更宽的行会被正确重绘。一个驱动真实终端的脚本在 Linux x86-64、Linux ARM64 和 macOS 上通过了全部 110 项检查；Windows 控制台没有以这种方式试过。</li>
       <li data-i18n="2ca76f1f"><strong>Qwen3-Reranker 4B</strong> 已加入目录（在自有引擎中为实验性：该文件尚未运行过），Gemma 3 4B、Llama 3.2 3B、Mistral Nemo 和 Mistral 7B 的说明现在会注明它们的模型卡所写明的语言。</li>
-      <li data-i18n="4f59c83e"><strong>自有引擎中的 Gemma 4，第二批（实验性）</strong>：E2B 和 E4B 的图像与音频输入、专家混合的 26B-A4B，以及为推测解码起草 token 的小型辅助模型。所有这些只在小型合成模型上编写和测试：没有运行任何真实的模型文件，也还没有与 llama.cpp 做过任何比较。另外新增：SDXL-Lightning 4 步图像生成（实验性），以及“比较”中的“图像”标签页，它用同一个 prompt 和同一个 seed，让两个图像模型各画一张图。</li>
-      <li data-i18n="2fd27dae"><strong>第三批（实验性；除非另有说明，均为小型合成测试）</strong>：用于推测解码的 Gemma 4 草稿模型已在真实文件上运行（输出与普通解码完全相同；它加快了代码的生成，但没有加快普通文章的生成）、自有引擎中的 Liquid LFM2 和 LFM3、从未在真实 ARM 机器上运行过的 ARM 版 NEON 内核、Phi-3 和 Gemma 3 的 float 与 MLX 文件夹、用于 BERT 式嵌入模型的 WordPiece 分词器、gpt-oss 的推理强度设置、OpenAI 风格路由上的逐词时间戳和每条消息多张图片，以及图像模型上的“实验性”标记。</li>
+      <li data-i18n="8fe2b9c5"><strong>自有引擎中的 Gemma 4（实验性）</strong>：E2B 和 E4B 的图像与音频输入（在 E2B 上，一张图片和一段简短的英语音频给出了与 llama.cpp 相同的回答；E4B 没有比较过）、专家混合的 26B-A4B（从未在其真实文件上运行过），以及为推测解码起草 token 的小型辅助模型（已在真实文件上运行：输出相同，处理代码更快，但处理普通文章不会更快）。另外：SDXL-Lightning 4 步和 SDXL-Turbo 图像生成（实验性，从未在其真实文件上运行过），以及“比较”中的“图像”标签页，它用同一个 prompt 和同一个 seed，让两个图像模型各画一张图。</li>
       <li data-i18n="56b5ff52"><strong>视频生成（实验性）：</strong>Models 中的视频生成标签页、创建视频界面和 Compare 中的视频标签页，使用 Wan 2.2 TI2V-5B 模型，在你自己的电脑上运行。开始之前界面会告诉你所需的内存和时间；在普通电脑上只能生成很短的片段，而且引擎还没有在真实的模型文件上运行过。</li>
-      <li data-i18n="2a379647"><strong>Buriti 内置 Whisper（实验性）：</strong>无需单独的 whisper.cpp 程序即可转写音频，也是在 macOS 上转写的方式。它只在小型合成文件上测试过，所以如果你需要逐词时间戳或旧的行为，请在 Settings 中保留 whisper.cpp 的选择。</li>
-      <li data-i18n="49c7e77c"><strong>Customize 的更多功能（实验性）：</strong>在独立进程中用你自己的数据训练一个小型 LoRA 适配器，现在支持更多稠密模型（Llama 3.x、Mistral v0.3、Gemma 3、Phi-3、Granite 4.2、SmolLM3），并带有一个默认关闭的可选 GPU 复选框。新模型和 GPU 路径只在极小的合成模型上测试过。</li>
-      <li data-i18n="cfcccc24"><strong>关于电子表格的提问：</strong>附加 CSV 或 Excel 文件，用平常的话提问，Buriti 会自己运行只读查询，并显示查询语句和用到的行。还没有在真实模型上试过，所以质量未知。</li>
+      <li data-i18n="7f2722fc"><strong>Customize 的更多功能（实验性）：</strong>在独立进程中用你自己的数据训练一个小型 LoRA 适配器，现在支持更多稠密模型（Llama 3.x、Mistral v0.3、Gemma 3、Phi-3、Granite 4.2、SmolLM3），并带有一个默认关闭的可选 GPU 复选框。真实训练已在 Qwen 2.5 0.5B、Llama 3.2 1B 和 Gemma 3 1B 上运行过；其他模型只在极小的合成文件上测试过，而在测试过的唯一一张显卡上，GPU 比 CPU 慢。</li>
+      <li data-i18n="f69a1979"><strong>关于电子表格的提问：</strong>附加 CSV 或 Excel 文件，用平常的话提问，Buriti 会自己运行只读查询，并显示查询语句和用到的行。小模型经常出错：在一次八个问题的测试中，1.5B 模型在 6 个问题上找到了正确的数字，0.6B 模型在 4 个问题上找到，所以在相信回答之前请先阅读查询语句。</li>
       <li data-i18n="4727abbf"><strong>Windows、Linux 和 macOS 上的托盘图标，以及一个模型跨多台电脑（两者均为实验性）：</strong>Buriti 可以随系统启动并驻留在托盘中（Linux 和 macOS 版本没有使用额外的库，且从未在真实桌面上运行过），Machines 界面可以把一个模型拆分到你的私有网络中的多台电脑上以便装得下（不会让它更快）。</li>
-      <li data-i18n="65e5db3d">“配方”现在可以按条件跳过某个步骤、查询电子表格或搜索你的文档、以文件形式分享（接受前可先预览），并在 Buriti 打开期间按计划运行（默认关闭；新步骤尚未用真实模型试过）。</li>
-      <li data-i18n="7ca06cc0">实验性：文档搜索可以借助你已加载的视觉模型读取图片和扫描页面，你还可以通过描述来查找照片。两项功能都还处于早期；照片模型尚未在其真实文件上运行过。</li>
+      <li data-i18n="a840f5bb">“配方”现在可以按条件跳过某个步骤、查询电子表格或搜索你的文档、以文件形式分享（接受前可先预览），并在 Buriti 打开期间按计划运行（默认关闭；这些功能已用一个小型真实模型运行过一次）。</li>
+      <li data-i18n="2e6d7efb">实验性：文档搜索可以借助你已加载的视觉模型读取图片和扫描页面，你还可以通过描述来查找照片。两项功能都还处于早期：照片模型在 9 个描述中有 9 个都从六张绘制的图片里找到了正确的一张，没有试过真实照片。</li>
       <li data-i18n="462531df">实验性：FLUX.2 klein 4B 和 Z-Image-Turbo（Apache 2.0）是为 Buriti 自研图像引擎编写的。它们从未在真实模型文件上运行过，预计在性能一般的处理器上会非常慢。</li>
-      <li data-i18n="2bfdcfaa">内置 Whisper 引擎新增了逐词时间戳、翻译成英语、起始提示词和束搜索（目前仅用合成文件测试过）。</li>
       <li data-i18n="f00032cf">你可以要求聊天按照你自己的 schema 以 JSON 回答（Buriti 自研引擎）。</li>
       <li data-i18n="cbc6d3f1">现在可以从你选择的图片生成视频，本地 API 也新增了 <code>/v1/videos</code> 路由。两者都尚未在真实的视频模型上运行过。</li>
-      <li data-i18n="815417b6">你可以让 Buriti 在内存中保留最多 4 个聊天模型，用于 <code>/v1</code> 和 Ollama 风格路由的请求（默认仍为 1，并取决于空闲内存）。尚未用任何真实模型这样试过。</li>
+      <li data-i18n="51333fb2">你可以让 Buriti 在内存中保留最多 4 个聊天模型，用于 <code>/v1</code> 和 Ollama 风格路由的请求（默认仍为 1，并取决于空闲内存）。已用两个小型真实模型试过：首次加载之后，在两者之间切换不会再重新加载任何内容。</li>
       <li data-i18n="c47c4ebd">“个性化”页面提供一个引导示例，训练一个小型 LoRA 适配器来回答关于巴西利亚（Brasília）的问题。这只是教学示例：在小模型上，学到的内容可能会渗透到相似的问题中。</li>
       <li data-i18n="958bf14a">三个小型英语嵌入模型 (BGE Small, all-MiniLM-L6-v2, mxbai-embed-large) 现已在 Buriti 自研引擎中通过验证，该引擎是它们的推荐选择。</li>
       <li data-i18n="855f1d98">修复了内置 Whisper 处理长音频以及 Gemma 4 音频输入的问题。在我们用少量音频和小文件做的测试中，它们现在与 whisper.cpp 和 llama.cpp 一致；这并不代表每个文件或语言都已得到验证。</li>
-      <li data-i18n="3eab6419">macOS 列表新增七个 MLX 模型，尚未测试。</li>
-      <li data-i18n="0bdad250"><strong>音频生成（实验性）：</strong>顶部栏的扬声器按钮会打开“创建音频”界面，用你电脑上的小型语音模型把文本转成 .wav 文件（Kitten TTS 2，支持 16 种语言，以及葡萄牙语的 Canora，Apache 2.0；或 Supertonic 3，支持 31 种语言，OpenRAIL-M，使用限制会在应用中显示），程序也可以调用 <code>POST /v1/audio/speech</code>。文件会被标记为合成语音；请勿用这些声音冒充真人。每种语言的发音是在 Buriti 自身中编写的近似实现，母语者尚未检查；Supertonic 的葡萄牙语带有葡萄牙口音。在其他电脑上的速度未知。</li>
+      <li data-i18n="8fec2aec"><strong>音频生成（实验性）：</strong>顶部栏的扬声器按钮会打开“创建音频”界面，用你电脑上的小型语音模型把文本转成 .wav 文件（Kitten TTS 2，支持 16 种语言，以及葡萄牙语的 Canora，Apache 2.0；或 Supertonic 3，支持 31 种语言，OpenRAIL-M，使用限制会在应用中显示），程序也可以调用 <code>POST /v1/audio/speech</code>。文件会被标记为合成语音；请勿用这些声音冒充真人。对于葡萄牙语，Canora 是首选：一位巴西人听过并认为不错；Supertonic 的葡萄牙语带有葡萄牙口音。其他语言没有经过母语者检查。在其他电脑上的速度未知。</li>
       <li data-i18n="b8460791"><strong>来自 Hugging Face 工具的适配器（实验性）：</strong>自带引擎现在可以读取 PEFT 格式的 LoRA 适配器（<code>adapter_model.safetensors</code>，旁边放有 <code>adapter_config.json</code>），适用于 Qwen2、Qwen3、Qwen3-MoE、OLMoE、Gemma 3、Phi-3 和 Llama 模型，包括混合专家模型的专家和路由器。一个真实的 OLMoE 专家适配器已成功加载，改变了输出，并且批量处理与逐个 token 处理给出相同结果；但尚未验证它是否做到了其作者训练它去做的事。llama.cpp 仍然只能读取 <code>.gguf</code> 适配器。</li>
       <li data-i18n="6d45b601"><strong>较小的新增内容：</strong>API 界面上新增“连接使用 Anthropic API 格式的工具”按钮，例如 Claude Code（会显示将在该工具设置文件中更改的内容，并先做备份；写入后，该工具会改用 Buriti 而不是它平常的服务，直到恢复备份）；为内存放不下的已安装模型新增“估算速度”按钮（根据磁盘速度得出的上限，不是对模型的实测）；带有工具的训练数据，用于 Customize，以及命令 <code>buriti lora toolcheck</code>（仅在合成数据上测试过）；以及会说明有多少提示词 token 是从缓存中复用的 API 响应。</li>
       <li data-i18n="d90449f1"><strong>决策模型（实验性）：</strong>决策模型不写文本；你给它一个情境和若干有类型的问题（是或否、选择、评分），它读一遍后为每个答案返回一个概率。Cloudflare 的 Clef-Flash（9B，Apache 2.0，6.7 GB 的文件）是为自有引擎编写的，Clef（27B）和 Clef 2 也已列出，通过 <code>POST /v1/systemone</code> 调用。尚未在真实的 Clef 文件上运行过，概率只是模型的评分，不是保证。</li>
-      <li data-i18n="318a1bb6">第一个 MLX 文件夹已在一台真实的 Mac 上手动运行（Apple M1 Pro，Qwen3 4B Instruct 2507，4 位）：回答合理，重复运行时得到相同文本，速度约每秒 11.5 个 token，当时电脑还在做别的事，所以这不是可用于比较的速度。在同一台 Mac 上，一个 GGUF 模型与 Windows 上记录的 token 一致。</li>
       <li data-i18n="b5633f77">在聊天中，回形针按钮会打开一个菜单（搜索你的文档、附加文件、附加图片、询问电子表格），模型列表有<strong>放得下</strong>和<strong>放不下</strong>按钮。“帮助我们”测试组现在也提供实验性模型。</li>
       <li data-i18n="28a1e8a1">实验性：DeepSeek V4.1 Flash 已接入 Buriti 自研引擎，但从未用真实权重运行过。它需要约 256 GB 内存，请不要指望它可用。</li>
+      <li data-i18n="2f61dc27"><strong>打开和启动更快</strong>（0.9.5）：页面只请求自己的语言，经过压缩，约 0.64 MB，而不是 20 MB；尚未载入内存的模型会先按顺序读取：机械硬盘上的 Llama 3.2 1B 约 9 秒后给出第一个词，而原来需要 57 秒（一台笔记本电脑，运行一到两次）。</li>
+      <li data-i18n="f727ed58"><strong>分步工作的智能体</strong>（实验性）：给它一个任务，并勾选它可以使用的工具：你的文档、一个电子表格、一个文本文件文件夹、一个小程序，或你连接的 MCP 服务器的工具。写入文件之前它会先询问。在两个关于文件的问题上，四个 0.6B 到 4B 的真实模型在 8 次尝试中答对 7 次；写入文件在 4 次中成功 1 次，所以请阅读它想写入的内容。已连接的 MCP 程序以你的用户权限运行：没有沙箱。</li>
+      <li data-i18n="48dc06cd"><strong>控制会思考的模型</strong>：思考上限和“现在回答”按钮。在一个问题上，一个真实的 0.6B 模型在 900 个 token 内没有给出回答；设了上限后，它在 9 秒内给出了正确回答。</li>
+      <li data-i18n="70189f6d"><strong>你选择保存的事实</strong>（默认关闭，加密保存）可以随你的问题一起发送，可选的守卫模型可以在回答之前检查消息。</li>
+      <li data-i18n="6ad38d3d"><strong>教一个小模型</strong>（实验性）：一个引导流程，由较大的模型编写示例，用这些示例训练小模型，再用表格对比训练前后的表现。在一次真实运行中（1.5B 的教师、0.5B 的学生、57 个示例、在笔记本电脑上训练 21 分钟），一项四个标签的分类任务在 24 个新问题上的正确回答数从 6 个升到 23 个。一项范围很窄的任务，运行一次。</li>
+      <li data-i18n="59908539"><strong>图片工具</strong>（实验性）：在你的电脑上去除图片背景或将图片放大四倍。两者都已在真实的模型文件上用小测试图片运行过；没有试过真实照片。</li>
+      <li data-i18n="bad964a9"><strong>显卡与处理器协同</strong>：你可以把模型的一部分层放在显卡上，其余留在处理器上。在这里测试的旧显卡上，这样做回答反而更慢，因此 Buriti 从不自行这样做。</li>
     </ul>
-    <p data-i18n="c25a2357">目录包含从 0.5B 到 30B 的 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat 和 SmolVLM 模型，另有一个用于本地 API 的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 26 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，部分为 8-bit 或 DWQ）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。</p>
+    <p data-i18n="92f8f80d">目录包含 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat、LFM、DeepSeek、gpt-oss 和 SmolVLM 模型，从 0.5B 到非常大的实验性模型都有，另有嵌入、重排序和翻译模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 30 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5、Qwen2.5-Coder、Qwen3-Coder 30B、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，部分为 8-bit 或 DWQ）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。</p>
     <p data-i18n="39fdb93c">仅能在 llama.cpp 引擎上运行的目录模型：<strong>GLM-OCR</strong>（读取文档图像中的文字，MIT 许可证）、<strong>Granite Docling 258M</strong>（仅在一页合成页面上检查过）、<strong>EmbeddingGemma 300M</strong> 和 <strong>bge-m3</strong>（用于搜索的嵌入模型，不用于聊天），以及 <strong>gpt-oss 20B</strong>（12 GB 的推理模型：在一台 16 GB 的电脑上加载约花了 11 分钟，在一次简短测试中每秒生成约 1 到 3 个词元）。</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> 既能在 Buriti 自带的引擎中运行，也能通过 llama.cpp 运行（已与 llama.cpp 对照检查：11 个文本中有 11 个词元 id 完全一致；在四个短文本上，相对于同等大小的浮点参考的误差与 llama.cpp 的相当）。它是社区转换版本，翻译窗口需要用到它。</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B 和 Llama 8B</strong>（在 <code>&lt;think&gt;</code> 标签内思考的推理模型）可在 Buriti 自有引擎中运行，也可通过 llama.cpp 运行。1.5B 已在 F16 文件上与 llama.cpp 对照检查：在四段短文本上 top-10 相同，logits 相差在 0.0011 以内。8B 已在其 Q8_0 和 Q4_K_M 文件上检查：在四段文本上 token id 相同、聊天提示 id 相同、top-1 相同。14B 蒸馏版仅通过 llama.cpp 运行。</p>
-    <p data-i18n="190ea5b1"><strong>自有引擎中的实验功能：</strong>标记为 <em>experimental</em> 的模型，其架构已实现并与 llama.cpp 对照检查，但整个模型尚未达到与已验证模型相同的证明标准（例如没有可供比较的 F16 文件）。目前是 <strong>Qwen 3.5 2B</strong>、<strong>Gemma 4</strong>（E2B、E4B 和 12B）和 <strong>gpt-oss 20B</strong>。gpt-oss 20B 需要 12 GB 的文件和大量内存：在文件位于机械硬盘的 16 GB 电脑上，加载花了数分钟，生成速度远低于每秒 2 个 token。Qwen 3.5 0.8B 已验证：将权重扩展为 F32 后，logits 与 llama.cpp 相差在 0.0006 以内。</p>
+    <p data-i18n="8506138e"><strong>自有引擎中的实验功能：</strong>标记为 <em>experimental</em> 的模型，其架构已实现并与 llama.cpp 对照检查，但整个模型尚未达到与已验证模型相同的证明标准（例如没有可供比较的 F16 文件）。目前是 <strong>Qwen 3.5 2B</strong>、<strong>Gemma 4</strong>（E2B、E4B）和 <strong>gpt-oss 20B</strong>。gpt-oss 20B 需要 12 GB 的文件和大量内存：在文件位于机械硬盘的 16 GB 电脑上，加载花了数分钟，生成速度远低于每秒 2 个 token。Qwen 3.5 0.8B 已验证：将权重扩展为 F32 后，logits 与 llama.cpp 相差在 0.0006 以内。</p>
   </div>
 </section>
 
@@ -237,7 +238,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="48ed06bf"><code>llama-server</code>，经 SHA-256 校验后下载，并作为子进程运行。只读取 <strong>GGUF</strong>。这是兼容性最好的选项（能运行自带引擎暂时还不能运行的文件），还提供适用于 GPU 的 Vulkan 版本。当保存的引擎是自带引擎而某个模型无法在其上运行时，如果已安装 llama.cpp 包，Buriti（0.6.0 新增）会自动为该模型切换到 llama.cpp，并在屏幕上说明原因；如果没有安装，则显示安装按钮，不会自行下载任何内容。尚未覆盖：通过 API 按名称切换模型，并且没有用真实的不受支持文件试过。</p>
+        <p data-i18n="9aa4532b"><code>llama-server</code>，经 SHA-256 校验后下载，并作为子进程运行。只读取 <strong>GGUF</strong>。这是兼容性最好的选项（能运行自带引擎暂时还不能运行的文件），还提供适用于 GPU 的 Vulkan 版本。当保存的引擎是自带引擎而某个模型无法在其上运行时，如果已安装 llama.cpp 包，Buriti会自动为该模型切换到 llama.cpp，并在屏幕上说明原因；如果没有安装，则显示安装按钮，不会自行下载任何内容。</p>
       </div>
     </div>
 
@@ -266,7 +267,9 @@
           <tr><td translate="no">SmolLM3 3B</td><td data-i18n="60b0eb48">token id 和聊天 id 相同；F16 对照：对数概率最大差异 0.0018，量化误差比值 1.00</td></tr>
           <tr><td translate="no">Ornith 1.5 9B, Gemma-SEA-LION v4 4B, GigaChat 3.1</td><td data-i18n="fbf1bafc">token id 和聊天 id 相同，4 个文本中 4 个的最佳答案相同，仅限量化文件（证据较弱）</td></tr>
           <tr><td translate="no">Jan v3.5 4B</td><td data-i18n="96c88829">Qwen 3 的微调版本：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）</td></tr>
+          <tr><td translate="no">LFM2.5 1.2B, LFM3 1.7B</td><td data-i18n="c6ad7b8f">在五段文本上的 F16 对照：前 10 名相同，最大对数概率差为 0.0019 和 0.0034；没有比较目录中的量化文件</td></tr>
           <tr><td translate="no">Gemma 4 (experimental)</td><td data-i18n="ff367a7b">E2B：token id、聊天 id 和最佳答案相同；与 BF16 参考相比，差异在模型自身的敏感度范围内，未在严格水平上得到证明。E4B：5 个文本中 5 个的最佳答案相同，差异最高 1.3，没有 float 参考。12B：token id 和聊天 id 相同，但差异最高 3.4，且有一个最佳答案不同：这是真实的差异，原因尚未找到</td></tr>
+          <tr><td translate="no">Ternary Bonsai 8B, Mistral Small 4, Muse Glimmer 1.5, Inkling 2 Mini</td><td data-i18n="febadc6d">实验性。token id 相同，4 段文本中有 4 段的首选一致；只有 Bonsai 是完整比较的，其他的是裁剪到几层的文件</td></tr>
           <tr><td data-i18n="6b17858c">gpt-oss 20B（experimental）</td><td data-i18n="e622af86">真实的 12 GB 文件：在 5 段文本上 top-1 相同，前 8 个生成的 token 相同，但有一段文本的平均 logprob 相差 0.31；没有可供对照的 F16 文件</td></tr>
         </tbody>
       </table>
@@ -277,7 +280,7 @@
         <thead><tr><th data-i18n="0bf8509b">已支持</th><th data-i18n="94cbfd78">暂不支持（请使用 llama.cpp）</th></tr></thead>
         <tbody>
           <tr>
-            <td><code>Q4_0</code> <code>Q4_1</code> <code>Q5_0</code> <code>Q5_1</code> <code>Q8_0</code> <code>Q4_K</code> <code>Q5_K</code> <code>Q6_K</code> <code>F16</code> <code>BF16</code> <code>F32</code> <code>Q2_K</code> <code>Q3_K</code> <code>IQ1</code> <code>IQ2</code> <code>IQ3</code> <code>IQ4</code></td>
+            <td><code>Q4_0</code> <code>Q4_1</code> <code>Q5_0</code> <code>Q5_1</code> <code>Q8_0</code> <code>Q4_K</code> <code>Q5_K</code> <code>Q6_K</code> <code>F16</code> <code>BF16</code> <code>F32</code> <code>Q2_K</code> <code>Q3_K</code> <code>IQ1</code> <code>IQ2</code> <code>IQ3</code> <code>IQ4</code> <code>Q2_0</code> <code>Q1_0</code> <code>PTQ1_0</code> <code>NVFP4</code></td>
             <td translate="no"><code>Q8_K</code></td>
           </tr>
         </tbody>
@@ -290,22 +293,22 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">在 CPU 上运行</td><td data-i18n="fb360f9c" class="yes">是</td><td data-i18n="fb360f9c" class="yes">是</td></tr>
           <tr><td data-i18n="6994ffdb">支持 AVX2/F16C 的 x86-64</td><td data-i18n="daf7e6f0" class="yes">是（有显式 kernel；其他 CPU 回退到通用实现）</td><td data-i18n="fb360f9c" class="yes">是</td></tr>
-          <tr><td data-i18n="4a8f14b7">支持 NEON 的 ARM64</td><td data-i18n="01922383">在 ARM64 上，自有引擎只在共享 CI 机器上测量过：在 ARM Linux 上，它处理提示比 llama.cpp 快，生成速度为 llama.cpp 的 80% 至 85%；在虚拟 Apple M1 上介于 50% 和 111% 之间。没有人在真实的手机、Raspberry Pi、Mac 或 Windows ARM 机器上测试过。</td><td data-i18n="fb360f9c" class="yes">是</td></tr>
+          <tr><td data-i18n="4a8f14b7">支持 NEON 的 ARM64</td><td data-i18n="d6b26f7d">在 ARM64 上，自有引擎在共享 CI 机器上测量过：在 ARM Linux 上，它处理提示比 llama.cpp 快，生成速度为 llama.cpp 的 80% 至 91%；在虚拟 Apple M1 上介于 37% 和 111% 之间。手动运行只在一台真实的 Mac（Apple M1 Pro）上进行过：没有人在手机、Raspberry Pi 或 Windows ARM 机器上测试过。</td><td data-i18n="fb360f9c" class="yes">是</td></tr>
           <tr><td data-i18n="53a4c8fc">MLX 模型文件夹（Hugging Face）</td><td data-i18n="d4936d42" class="no">仅限 macOS；已在 Windows 上用测试文件测试，在 CI 中用 macOS 运行器上的真实 Qwen3 和 Gemma 3 模型测试，并在一台 Mac（Apple M1 Pro）上手动测试了三个文件夹（Qwen3 4B、Llama 3.2 3B 和 Gemma 3 1B）；其他系列和位宽未在 Mac 上手动尝试</td><td data-i18n="fd128635" class="no">否</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">可选；在一块 GPU 上试过</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
           <tr><td data-i18n="e94dc459">浮点 safetensors 文件夹（bf16/f16）</td><td data-i18n="7a8277e1" class="yes">0.6.0 新增（Safetensors 标签页），所有系统均可使用；两个目录模型被标记为已验证（与 llama.cpp 比较过），两个仅为已测试</td><td data-i18n="b02fd34c" class="no">否（请先转换为 GGUF）</td></tr>
           <tr><td data-i18n="81cc0bef">8 位 KV 缓存（可选）</td><td data-i18n="5c204c4a" class="yes">是（0.5.3）：f16 缓存的 53%；并非无损</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
           <tr><td data-i18n="647c3b87">提示词查找式推测解码</td><td data-i18n="d8cbefd5" class="yes">是（0.5.3，默认开启）：输出与普通解码相同；CPU，仅文本</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
-          <tr><td data-i18n="4afc136e">解码步骤的连续批处理</td><td data-i18n="df724749" class="yes">0.6.0 新增：CPU 上的普通解码器模型（不含 MoE、StarCoder2、Qwen3.5、gpt-oss、图像或音频）；已证明输出相同；仅在 4 个或更多请求时、且仅在负载较高的机器上看到收益</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
-          <tr><td data-i18n="37bea4b9">按请求的 keep-alive</td><td data-i18n="96274d34" class="no">暂不支持（Ollama 格式 API 接受该参数，但无效果）</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
-          <tr><td data-i18n="09e871c9">图片</td><td data-i18n="6de3f24f" class="yes">Qwen3-VL 2B 和 SmolVLM 500M（CPU）；实验性：Gemma 4 E2B 和 E4B（图像和音频）、GLM-OCR 和 Granite Docling 258M（文档）</td><td data-i18n="fd128635" class="no">否</td></tr>
+          <tr><td data-i18n="4afc136e">解码步骤的连续批处理</td><td data-i18n="b775117e" class="yes">支持：CPU 上的普通解码器模型（不含 MoE、StarCoder2、Qwen3.5、gpt-oss、图像或音频）；已证明输出相同；在空闲的笔记本电脑上，2 个请求时快 1.4 至 1.6 倍，4 个请求时快 2.3 至 2.7 倍</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
+          <tr><td data-i18n="37bea4b9">按请求的 keep-alive</td><td data-i18n="e7966de3" class="yes">支持，在设置中以及 <code>/v1</code> 和 Ollama 格式的请求中</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
+          <tr><td data-i18n="09e871c9">图片</td><td data-i18n="6de3f24f" class="yes">Qwen3-VL 2B 和 SmolVLM 500M（CPU）；实验性：Gemma 4 E2B 和 E4B（图像和音频）、GLM-OCR 和 Granite Docling 258M（文档）</td><td data-i18n="690fddc2" class="yes">SmolVLM 500M（一次测试）</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td data-i18n="d40d888c" class="yes">OLMoE、Granite 3.1 MoE、Qwen3 30B-A3B 和 GigaChat 3.1（CPU）；若干更大的模型为实验性（见“模型”页面）</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
         </tbody>
       </table>
     </div>
     <h3 data-i18n="14157587">MLX 模型（仅限 macOS，手动测试较少）</h3>
     <p data-i18n="34fbc998">在 macOS 上，自带引擎还可以读取来自 Hugging Face 的 <strong>MLX</strong> 模型文件夹（<code>mlx-community</code>：<code>config.json</code>、<code>tokenizer.json</code> 和 safetensors），支持 Qwen 2 / 2.5、Qwen 3、Llama 3.x、Mistral 7B v0.3 以及 Gemma 3 1B 的文本模型，权重为 2、3、4、5、6 和 8 位以及浮点（2 至 5 位被精确地重新打包；6 位和 8 位被重新量化为 8 位）。它们不使用 llama.cpp，也不涉及任何转换器：文件夹被直接读取，权重被重新打包为引擎自己的块（2 至 4 位使用 <code>Q4_1</code>）。你也可以指向磁盘上已有的文件夹，或粘贴 Hugging Face 地址（仅用合成文件夹和服务器测试过）。模型页的 MLX 标签页在所有系统上都可见，但下载和使用这些模型仅在 macOS 上启用；在其他系统上，其按钮被关闭并说明原因。下载来自精选列表，每个文件都会用 SHA-256 校验。</p>
-    <div data-i18n="9ba30ebc" class="note"><strong>实际状态：</strong>在 Windows 上用测试文件构建并测试。在 CI 中，于 macOS Apple Silicon 运行器上，真实的 Qwen3 和 Gemma 3 1B MLX 模型（4 位和 8 位）已加载并回答了一个问题。手动方面，在一台真实的 Mac（16 GB 的 Apple M1 Pro，在“帮助我们”测试组中）上，三个文件夹运行成功，重复运行时给出相同文本：Qwen3 4B Instruct 2507（4 位）、Llama 3.2 3B Instruct（4 位）和 Gemma 3 1B（8 位）；同样的测试组也在自有引擎上运行了 GGUF 模型（Llama 3.2 1B、Qwen2.5-Coder 1.5B 和 Granite 4.2 3B，其回答与在 Windows 上做的记录一致）。未覆盖：其他系列和其他 Mac、2、3、5 和 6 位位宽、文件夹和地址导入，以及与同一模型的 GGUF 文件的速度对比（所见速度是在正在使用的电脑上取得的，不作为结论）。精度（4 位 MLX 模型可能不如同一模型的 <code>Q4_K_M</code> 精确）取决于模型。仅限 CPU；Phi、Gemma 3 4B 及更大的模型，以及上述系列之外的模型暂不支持。</div>
+    <div data-i18n="23ce55fc" class="note"><strong>实际状态：</strong>在 Windows 上用测试文件构建并测试。在 CI 中，于 macOS Apple Silicon 运行器上，真实的 Qwen3 和 Gemma 3 1B MLX 模型（4 位和 8 位）已加载并回答了一个问题。手动方面，在一台真实的 Mac（16 GB 的 Apple M1 Pro，在“帮助我们”测试组中）上，三个文件夹运行成功，重复运行时给出相同文本：Qwen3 4B Instruct 2507（4 位）、Llama 3.2 3B Instruct（4 位）和 Gemma 3 1B（8 位）；同样的测试组也在自有引擎上运行了 GGUF 模型（Llama 3.2 1B、Qwen2.5-Coder 1.5B 和 Granite 4.2 3B，其回答与在 Windows 上做的记录一致）。未覆盖：其他系列和其他 Mac、2、3、5 和 6 位位宽、文件夹和地址导入，以及与同一模型的 GGUF 文件的速度对比（所见速度是在正在使用的电脑上取得的，不作为结论）。精度（4 位 MLX 模型可能不如同一模型的 <code>Q4_K_M</code> 精确）取决于模型。仅限 CPU。Qwen3 专家混合模型的文件夹只在使用合成文件的测试中加载过；其他系列尚未列入列表。</div>
     <h3 data-i18n="2413dd27">Safetensors 文件夹（0.6.0 新增）</h3>
     <p data-i18n="17ead403">自带引擎可以运行普通的浮点 Hugging Face 文件夹（<code>config.json</code>、<code>tokenizer.json</code> 以及 bf16、f16 或 f32 的 <code>model*.safetensors</code>）。模型页新增的 <strong>Safetensors</strong> 标签页有四个目录模型（Qwen3 0.6B 和 Gemma 3 1B Instruct，标记为 <em>validated</em>，即此前与 llama.cpp 比较过；Qwen2.5 0.5B Instruct 和 Llama 3.2 1B Instruct，标记为 <em>tested</em>，即它们运行过并通过了项目自身的检查，但没有与 llama.cpp 比较），可让你从磁盘导入文件夹或使用 Hugging Face 地址，并可将文件夹转换为 GGUF（F16、Q8_0 或 Q4_K_M，并先显示大小）。与 MLX 不同，浮点文件夹在所有系统上都能运行；判断文件夹是否为浮点是通过读取其文件头，而不是看名称，MLX 量化文件夹仍然仅限 macOS。转换后的文件是在一台负载较高的机器上检查的，而不是在空闲的机器上；转换器的其他架构会被拒绝并给出明确的提示。未完成：在 macOS 之外，<code>/v1/models</code> 列表尚不提供浮点文件夹。</p>
     <p data-i18n="a68818a8" class="muted">验证未覆盖：Gemma 3 12B 及以上，以及 Phi longrope 模型超过约 8 千 tokens 的上下文。</p>
@@ -318,7 +321,7 @@
     <p data-i18n="078d2c2b" class="kicker">要求：Rust（stable，通过 <a href="https://rustup.rs" target="_blank" rel="noopener">rustup</a> 安装），以及适用于你的操作系统的链接器/C 工具链。无需安装任何系统库。</p>
 
     <h3 data-i18n="ca05c4b8">Windows（无需 Visual Studio）</h3>
-    <p data-i18n="57c86e65">维护者使用 GNU 工具链和 MinGW-w64。MSVC 构建工具原则上也可以使用，但这条路径尚未验证。</p>
+    <p data-i18n="b8d1e811">维护者使用带 MinGW-w64 的 GNU 工具链。MSVC 构建工具同样可用：发布的 Windows 文件就是用它们在 GitHub 的机器上构建的。</p>
     <div class="codebox"><div data-i18n="5c34f117" class="bar">PowerShell</div><pre><code><span class="c"># one-time setup</span>
 <span class="f">rustup</span> default stable-x86_64-pc-windows-gnu
 <span class="f">winget</span> install BrechtSanders.WinLibs.POSIX.UCRT
@@ -348,7 +351,7 @@
       <li data-i18n="e6d67975">在<strong>“Let's get started”</strong>卡片中选择一个引擎（下载 llama.cpp 并用 SHA-256 校验，或使用 Buriti 自有引擎），然后从目录中选择一个模型，或选择磁盘上的 <code>.gguf</code> 文件。</li>
       <li data-i18n="456b2f31">启动引擎并开始聊天。下次引擎会自动启动。</li>
     </ol>
-    <p data-i18n="98145ffe">首次发布构建需要几分钟（在 2 核笔记本上约 9 分钟，因为使用了 LTO），生成一个约 35 至 41 MiB 的可执行文件，可从任意文件夹运行。普通的 <code>cargo build</code> 也经过优化（<code>opt-level = 3</code>），因为不优化时引擎大约慢 20 倍。用 <code>Ctrl+C</code> 停止；引擎也会随之停止。</p>
+    <p data-i18n="92c7648f">首次构建需要一段时间（一次开发构建在 2 核笔记本上用了约 33 分钟，发布构建的工作量更大），生成一个约 45 至 50 MB 的可执行文件，可从任意文件夹运行。普通的 <code>cargo build</code> 也经过优化（<code>opt-level = 3</code>），因为不优化时引擎大约慢 20 倍。用 <code>Ctrl+C</code> 停止；引擎也会随之停止。</p>
 
     <h3 data-i18n="75416485">配置</h3>
     <p data-i18n="cbdff777">日常设置都在界面中。以下环境变量用于部署和开发：</p>
@@ -377,7 +380,7 @@
     <div class="diagram">
       <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">Buriti 请求流程</title>
-        <desc data-i18n="61d56d42" id="dg-d">浏览器、Buriti CLI 以及代码编辑器或其他 API 客户端通过 127.0.0.1 的 8421 端口访问 Buriti 服务器。服务器提供网页界面、兼容 OpenAI 的 API 和兼容 Anthropic 的 API，并使用带有两种实现的 Engine trait：自带的 Rust 引擎在进程内运行，是主引擎；llama.cpp 是备选，是在 127.0.0.1 的 8081 端口上运行的 llama-server 子进程。自带引擎读取 GGUF、MLX 和 safetensors 模型。llama.cpp 只读取 GGUF 模型。</desc>
+        <desc data-i18n="93231010" id="dg-d">浏览器、Buriti CLI 以及代码编辑器或其他 API 客户端通过 127.0.0.1 的 8421 端口访问 Buriti 服务器。服务器提供网页界面以及 OpenAI、Anthropic 和 Ollama 的 API 格式，并使用带有两种实现的 Engine trait：自带的 Rust 引擎在进程内运行，是主引擎；llama.cpp 是备选，是在 127.0.0.1 的随机端口上运行的 llama-server 子进程。自带引擎读取 GGUF、MLX 和 safetensors 模型。llama.cpp 只读取 GGUF 模型。</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
@@ -418,7 +421,7 @@
         <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
         <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">备选引擎</text>
         <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server，子进程</text>
-        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1</text>
 
         <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
         <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
@@ -499,16 +502,17 @@
         <caption data-i18n="b71c5271">端点</caption>
         <thead><tr><th data-i18n="8777dd55">方法和路径</th><th data-i18n="a0fb821b">用途</th></tr></thead>
         <tbody>
-          <tr><td><code>GET /v1/models</code></td><td data-i18n="243fe702">已加载的模型。</td></tr>
+          <tr><td><code>GET /v1/models</code></td><td data-i18n="f890ed97">先是已加载的模型，然后是其他已安装的模型和你命名的模型。</td></tr>
           <tr><td><code>POST /v1/chat/completions</code></td><td data-i18n="95b89504">聊天，可流式（SSE）或非流式。字段：<code>messages</code>、<code>stream</code>、<code>temperature</code>、<code>max_tokens</code>、<code>stop</code>、<code>logprobs</code>、<code>top_logprobs</code>。 自有引擎: <code>tools</code>, <code>response_format</code>.</td></tr>
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">原始文本补全。提供 <code>suffix</code> 时，模型会填充 <code>prompt</code>（光标前的代码）与 <code>suffix</code>（光标后的代码）之间的空白：即 fill-in-the-middle，行内自动补全就是这样工作的。</td></tr>
-          <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">转写 WAV 音频文件；需要音频模型。</td></tr>
+          <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="55087c18">转写 WAV 音频文件，使用 Whisper 或支持音频的聊天模型。</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">Responses API 的子集，不保存对话。</td></tr>
           <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">兼容 Anthropic 的 Messages API（0.6.0 新增），为其子集，因此为该 API 构建的工具（如 Claude Code）可以使用已加载的模型。密钥放在 <code>x-api-key</code> 或 <code>Authorization: Bearer</code> 中；与其他 <code>/v1</code> 路由一样，仅限回环地址。它未实现的选项会按名称被拒绝。</td></tr>
           <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">Ollama 格式的聊天和生成（0.6.0 新增），以每行一个 JSON 对象的流式方式或一次性返回。接受 <code>options</code>（temperature、top_p、top_k、min_p、repeat_penalty、seed、num_predict、stop）、<code>format</code>（<code>json</code> 或 JSON schema）、<code>tools</code>、<code>images</code> 和 <code>think</code>，以已加载的模型和引擎所允许的范围为限。</td></tr>
           <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">Ollama 格式的嵌入和模型信息。<code>/api/version</code> 返回的是 Buriti 自己的版本，而不是 Ollama 的版本。</td></tr>
-          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">部分支持：仅限 Buriti 目录中的模型（经 SHA-256 校验）；Hugging Face 地址会被拒绝。<code>/api/create</code>、<code>/api/copy</code>、<code>/api/push</code>、<code>/api/blobs</code> 和 <code>/api/delete</code> 会按名称被拒绝，Mirostat、<code>template</code> 和 <code>context</code> 也一样。被接受但无效果的选项（例如 <code>num_ctx</code>）会列在 <code>x-buriti-ignored-options</code> 响应头中，<code>keep_alive</code> 目前也没有效果。</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="8690b197">部分支持：仅限 Buriti 目录中的模型（经 SHA-256 校验）；Hugging Face 地址会被拒绝。<code>DELETE /api/delete</code> 只能在运行 Buriti 的电脑上使用，并会拒绝删除已加载的模型。<code>/api/create</code>、<code>/api/copy</code>、<code>/api/push</code> 和 <code>/api/blobs</code> 会按名称被拒绝，Mirostat、<code>template</code> 和 <code>context</code> 也一样。<code>keep_alive</code> 会生效，被接受但无效果的选项（例如 <code>num_ctx</code>）会列在 <code>x-buriti-ignored-options</code> 响应头中。</td></tr>
           <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">自带引擎上的嵌入和文档重排序（重排序也可通过 llama.cpp 使用 BGE reranker v2 m3）。</td></tr>
+          <tr><td><code>POST /v1/images/generations</code>, <code>POST /v1/audio/speech</code>, <code>POST /v1/videos</code>, <code>POST /v1/systemone</code></td><td data-i18n="d884db54">图片、语音、视频和决策模型（实验性，仅限自带引擎）。</td></tr>
         </tbody>
       </table>
     </div>
@@ -574,7 +578,7 @@
         <li data-i18n="df580c4e">自动补全的延迟取决于你的 CPU。仅测量过一次，使用 Qwen2.5-Coder 1.5B，在 i7-7500U 上：15 到 20 个 token 的 prefill 约 0.3 到 0.5 秒，生成速度约 14 tokens/s。只有搭配小模型才可行。</li>
       </ul>
     </div>
-    <p data-i18n="eceb01b1" class="muted">Buriti Code 与 OpenAI、Anthropic、Ollama、Microsoft/GitHub、JetBrains、Continue 或 Cline 没有隶属关系，也未获得它们的认可或赞助。使用这些名称只是为了说明它能与哪些工具和 API 格式配合。兼容 Anthropic 和 Ollama 格式的路由遵循公开的 API 格式，仅用 Buriti 自己的测试套件测试过：目前还没有用任何真实的 Anthropic 或 Ollama 客户端（Claude Code、Open WebUI、Ollama 库）对它们进行端到端测试。</p>
+    <p data-i18n="88cbaa9d" class="muted">Buriti Code 与 OpenAI、Anthropic、Ollama、Microsoft/GitHub、JetBrains、Continue 或 Cline 没有隶属关系，也未获得它们的认可或赞助。使用这些名称只是为了说明它能与哪些工具和 API 格式配合。这些路由遵循公开的 API 格式。2026-12-27，39 个仿照真实客户端编写的请求在运行中的程序上全部通过，同一个问题通过网页、命令行、OpenAI 格式和 Anthropic 格式以相同的速度给出了相同的文本（一台 i7-7500U 笔记本电脑，一个 0.5B 模型）。目前还没有对任何真实客户端（Claude Code、Open WebUI、OpenAI、Anthropic 或 Ollama 的库）进行端到端测试。</p>
   </div>
 </section>
 
@@ -587,7 +591,7 @@ buriti --no-cli             the same, without the prompt
 buriti --cli                only the prompt: no browser, no web screen
 buriti serve --no-web       API only (/api and /v1), for servers and containers
 buriti list                 installed models
-buriti search qwen          search the catalog
+buriti search qwen          search the catalogs and Hugging Face
 buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
 buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
 buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
@@ -598,6 +602,8 @@ buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows th
 buriti transcribe talk.wav  speech to text
 buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
 buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti lora                 train and test a small adapter on your own data
+buriti history              the commands the prompt remembers (--clear, --off)
 buriti engine install       the llama.cpp package (the alternative engine)
 buriti doctor               hardware, versions, folders, ports
 buriti help [command]       every command, option and example</code></pre></div>
@@ -608,7 +614,7 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="d7b7f418"><strong>API 密钥</strong>除非你要求（<code>buriti key --show</code>）否则从不打印，也从不放在命令行中。</li>
       <li data-i18n="f95db0d9">网页界面中新增的 <strong>Buriti CLI</strong> 界面列出了每个命令、选项和示例；相同的文本也在 <code>buriti help &lt;command&gt;</code> 中。</li>
     </ul>
-    <p data-i18n="fcf4fa3a" class="muted">仅在 Windows x86-64 上并通过自动测试进行过测试；Linux 和 macOS 版本包含相同的代码，但没有人手动运行过。CLI 中没有 Hugging Face 搜索（请使用 <code>buriti pull owner/repo</code>）。在内嵌提示符中按 Ctrl+C 会停止整个服务器：请用 <code>/bye</code> 退出聊天。</p>
+    <p data-i18n="fa457f89" class="muted">仅在 Windows x86-64 上手动使用过。在 Linux x86-64、Linux ARM64 和 macOS 上，一个脚本在 GitHub 机器的真实终端中驱动它，全部 110 项检查都通过了（2026-12-20）。正在写回答时，Ctrl+C 会停止该回答；在空行上按两次会退出，而在运行服务器的终端提示符中，这样做也会停止服务器。</p>
   </div>
 </section>
 
@@ -685,10 +691,11 @@ buriti help [command]       every command, option and example</code></pre></div>
       </table>
     </div>
     <p data-i18n="626e5fae">在第二张表中，只有 Granite 3.1 3B-A800M 落后于 llama.cpp（prefill 92%，生成 79%）。OLMoE 各轮结果差异很大（prefill 比例 68% 到 152%），该行不可靠。未测量 Phi-4 14B, Mistral Small 24B 和 Qwen3 30B。</p>
+    <p data-i18n="65a04665"><strong>与更新的 llama.cpp 对比</strong>（build b13683，2026-12-27，同一台笔记本电脑，仅 CPU，Q4_K_M 文件已在内存中，两轮交替进行，两个程序都通过各自的 API 使用）。Llama 3.2 1B：模型加载用时 0.7 秒，对比 2.0 秒；简短问题的第一个词在 0.43 秒后出现，对比 0.87 至 0.96 秒；在约 600 个 token 的文档之后为 5.4 至 5.6 秒，对比 9.0 秒；关于该文档的下一个问题为 0.28 秒，对比 0.67 秒；生成速度为每秒 12.1 至 13.0 个 token，对比 10.4 至 12.3 个。一台机器上的两轮：仅供参考，不是基准测试。</p>
 
-    <p data-i18n="5c4e7a9b">在自带引擎上，Q2_K、Q3_K 和 IQ 格式很慢：在 0.5B 和 1B 模型上，预填充速度为 llama.cpp 的 29% 至 67%，生成速度为 52% 至 86%（2026-12-01）。对于这些格式，请优先选择 llama.cpp 引擎或 Q4_K_M 文件。此后（0.5.3），Q2_K 和 Q3_K 被重新打包，运行得比以前更快（在 Llama 3.2 1B Q2_K 上预填充快 1.24 倍，以我们此前的内核为基准，负载较高的机器）；这些相对 llama.cpp 的百分比没有重新测量。</p>
+    <p data-i18n="01444dd7">更小的格式，同一台笔记本电脑上的 Llama 3.2 1B，自带引擎占 llama.cpp 的百分比（预填充 / 生成，3 轮交替，中位数）：<code>Q2_K</code> 128 / 101，<code>Q3_K_M</code> 113 / 94（2026-12-20，b13526）；<code>IQ4_XS</code> 102 / 98、<code>IQ3_S</code> 90 / 208、<code>IQ2_S</code> 91 / 137 和 <code>IQ1_S</code> 90 / 133（2026-12-24，b13683）。一台测量噪声较大的机器：仅供参考。在虚拟 Apple M1 上，<code>IQ3_S</code> 两项都约为 50%。</p>
     <h3 data-i18n="9638b0ca">长回答：8 位 KV 缓存和推测解码（0.5.3）</h3>
-    <p data-i18n="ff5e2fc9">两者都是自带引擎的可选设置，是在同一台开发笔记本电脑处于共享且负载很高的状态下测量的，因此只给出比值，低于约 10% 的差异属于噪声。<strong>8 位 KV 缓存</strong>保留 f16 缓存 53% 的字节数；它并非无损（在五个小型模型中的两个里，约每 54 个被检查的位置有 1 个最佳 token 发生变化，平均 KL 为 0.0004 至 0.012 nats），仅在注意力计算中，上下文约 2 千个 token 以内时更慢，超出后更快，整个模型的速度没有测量。<strong>提示词查找式推测解码</strong>产生的 token 与普通解码完全相同（已在合成模型和最大 3B 的五个真实文件上检查）；当回答重复提示词中的文字（代码修复、改写）时快 1.2 至 1.7 倍，自由聊天时约为 1.0 倍。在 GPU 上、处理图像和音频时、StarCoder2、Qwen3.5 和 gpt-oss 上它是关闭的。未测量：ARM、空闲的机器、大于约 2.4 GB 的模型，以及 llama.cpp。</p>
+    <p data-i18n="ea630ea2"><strong>8 位 KV 缓存</strong>是可选的，保留 f16 缓存 53% 的字节数。它并非无损（在五个小型模型中的两个里，约每 54 个被检查的位置有 1 个最佳 token 发生变化，平均 KL 为 0.0004 至 0.012 nats），并且在 1,401 个 token 的提示词下，一次请求的耗时约长 10%（Qwen 2.5 1.5B，两轮）。<strong>提示词查找式推测解码</strong>默认开启，在 30 次运行中有 30 次产生的 token 与普通解码完全相同（三个最大 1.5B 的模型，10 种提示词，2026-12-20）：处理代码、改写和引用文档时快 1.1 至 2.5 倍，自由聊天时为 0.99 至 1.00 倍，关于文档的提问为 0.92 至 1.29 倍。在 GPU 上、处理图像和音频时以及在 StarCoder2 上它是关闭的。自 0.9.5 起，它也可用于 Qwen3.5、Qwen3-Next、LFM2、LFM3 和 gpt-oss；Qwen3-Next 和 gpt-oss 只在小型合成模型上检查过。</p>
 
     <h3 data-i18n="ec425b2a">GPU（自研引擎，wgpu）</h3>
     <p data-i18n="46ca552d">在 NVIDIA GeForce 940MX（4 GiB，Vulkan）上使用 Qwen 2.5 0.5B Q4_K_M，自研引擎的 prefill 达到 202 tok/s，而 llama.cpp 的 Vulkan 版本为 167 tok/s（121%）；生成为 22.1 tok/s，对比 24.4（91%）：为休息 60 秒后 3 轮交错运行的中位数。这只是一块 GPU 和一个模型，因此仅供参考。</p>
@@ -730,7 +737,7 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="88127799">引擎可执行文件的路径只能通过 <code>BURITI_ENGINE</code> 修改，不能在网页界面中修改。</li>
       <li data-i18n="55d713ca">模型文件被视为不可信输入：GGUF 解析器在各处都做了边界检查。</li>
       <li data-i18n="8d10b54a">可选的 Whisper 转写引擎（whisper.cpp）同样只监听 <code>127.0.0.1</code>。它的本地端口没有密码，但只在 Buriti 每次启动时生成的<strong>秘密路径</strong>下响应，因此你电脑上的其他程序没有该路径就无法使用它（同一用户、能列出正在运行进程的程序仍可能读到它）。帮助页面对此有说明。</li>
-      <li data-i18n="f5df326f">你网络中的其他电脑只能访问一份固定的路由列表；llama.cpp 辅助程序监听随机的本地端口，并需要秘密密钥；每次启动前，它的软件包都会与安装时记录的哈希值核对；下载在声明的大小处停止，并且只通过 https 跟随重定向到 Buriti 已经联系的站点；网页则带着内容安全策略和常用的安全标头提供。这些是通过与代码一起编写的单元测试检查的，不是由外部审查者检查的，而且该页面尚未在真实浏览器中用新策略加载过。</li>
+      <li data-i18n="e4ccbfa7">你网络中的其他电脑只能访问一份固定的路由列表；llama.cpp 辅助程序监听随机的本地端口，并需要秘密密钥；每次启动前，它的软件包都会与安装时记录的哈希值核对；下载在声明的大小处停止，并且只通过 https 跟随重定向到 Buriti 已经联系的站点；网页则带着内容安全策略和常用的安全标头提供。这些是通过与代码一起编写的测试和在浏览器中的运行来检查的，不是由外部审查者检查的。</li>
       <li data-i18n="5e361dd1">你输入的文本绝不会被解释为特殊 token，因此无法注入聊天分隔符。</li>
       <li data-i18n="a43faabf"><strong>无遥测。</strong>只有在你点击下载时才会使用网络。本项目网站也不发出任何外部请求：没有统计分析，没有 CDN，没有网络字体。</li>
     </ul>
@@ -749,20 +756,19 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">路线图与局限</h2>
     <h3 data-i18n="8f99072d">目前的局限</h3>
     <ul>
-      <li data-i18n="a6f99286">已在<strong>一台 Windows 10 电脑</strong>上手动测试。Linux x86-64、Linux ARM64 和 macOS Apple Silicon 仅在 CI 虚拟机中运行过（共享运行器，多为小模型，没有真实 GPU，没有人实际使用）。</li>
+      <li data-i18n="348b53ec">已在<strong>一台 Windows 10 电脑</strong>上手动测试。还有一个人在一台真实的 Mac 上运行了帮助界面的检查。Linux x86-64 和 Linux ARM64 仅在 CI 虚拟机中运行过，此外有人告诉我们测试版本可以正常运行。</li>
       <li data-i18n="cfcb7821">GPU 支持只在一块入门级显卡上测量过。</li>
       <li data-i18n="c44221d8">测试构建可供下载，但目前还没有安装程序、代码签名和自动更新。</li>
-      <li data-i18n="2383419b">MLX 模型（仅限 macOS）在 Windows 上用测试文件构建并测试；真实的 Qwen3 MLX 模型在 CI 的 macOS runner 上运行过，一个 Qwen3 模型在一台 Mac 上手动运行过；没有其他系列或尺寸运行过。</li>
-      <li data-i18n="01922383">在 ARM64 上，自有引擎只在共享 CI 机器上测量过：在 ARM Linux 上，它处理提示比 llama.cpp 快，生成速度为 llama.cpp 的 80% 至 85%；在虚拟 Apple M1 上介于 50% 和 111% 之间。没有人在真实的手机、Raspberry Pi、Mac 或 Windows ARM 机器上测试过。</li>
+      <li data-i18n="06e83a58">MLX 模型只能在 macOS 上运行：有三个文件夹在一台 Mac 上手动运行过（Qwen3 4B、Llama 3.2 3B 和 Gemma 3 1B），另有几个在 CI 中运行过；列表中的其他模型从未运行过。</li>
+      <li data-i18n="d6b26f7d">在 ARM64 上，自有引擎在共享 CI 机器上测量过：在 ARM Linux 上，它处理提示比 llama.cpp 快，生成速度为 llama.cpp 的 80% 至 91%；在虚拟 Apple M1 上介于 37% 和 111% 之间。手动运行只在一台真实的 Mac（Apple M1 Pro）上进行过：没有人在手机、Raspberry Pi 或 Windows ARM 机器上测试过。</li>
     </ul>
     <h3 data-i18n="9cbe42aa">计划中</h3>
     <ul>
-      <li data-i18n="1d985d98">1B 到 3B 模型的 prefill 速度：每次乘加所用指令更少的 kernel、AVX-VNNI、LTO release 构建，以及重新测量 Llama 3.2 3B。</li>
+      <li data-i18n="4a02f48f">在带有 AVX-VNNI、AVX-512 或两种核心的处理器上的速度：代码已写好，并在测试中给出相同的结果；还需要在这类机器上测量。</li>
       <li data-i18n="18df60dc">ARM64：缩小生成速度上的差距，以及在没有 <code>i8mm</code> 的处理器（例如 Apple M1）上缩小提示处理的差距。</li>
       <li data-i18n="05e52d9b">MLX：在 Mac 上手动做更多真实测试（其他模型系列、与浮点模型对比的 logits、与同一模型的 GGUF 文件对比的实测速度）；然后支持更多模型系列。</li>
       <li data-i18n="67c9d379">API：支持工具调用的更多模型；测试真实的编辑器以及真实的 Anthropic 和 Ollama 客户端；在 Ollama 格式的 <code>/api/pull</code> 中支持 Hugging Face 地址。</li>
-      <li data-i18n="8e290d26">自带引擎：在空闲的机器上测量连续批处理（目前仅在负载较高的机器上测过），然后是 <code>keep_alive</code> 以及已加载模型的视图。</li>
-      <li data-i18n="3639d5b2">分发：由 CI 构建的二进制文件（Windows 上使用 MSVC）、可选的主密码或操作系统密钥库来保护历史记录密钥、可更新的目录。</li>
+      <li data-i18n="141fd144">分发：已签名的文件和安装程序、可选的主密码或操作系统密钥库来保护历史记录密钥、可更新的目录。</li>
     </ul>
   </div>
 </section>
@@ -778,7 +784,7 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="d1cdf3c0">测量速度时，与 llama.cpp 交替运行，在冷态下运行，重复 3 次或更多，并注明测量条件；不要把噪声说成提升。</li>
       <li data-i18n="89ee24d6">将第三方代码和二进制文件视为不可信：运行任何东西之前先审查。</li>
     </ul>
-    <p data-i18n="b3399851">用 <code>cargo test</code> 运行测试（截至 2026-12-10 有 1,400 多个单元测试）。欢迎在 <a href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a>提交 issue、Linux、macOS 和 ARM 机器的测试报告以及翻译审校。</p>
+    <p data-i18n="129b270c">用 <code>cargo test</code> 运行测试（截至 2026-12-27 有 5,500 多个测试）。欢迎在 <a href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a>提交 issue、Linux、macOS 和 ARM 机器的测试报告以及翻译审校。</p>
   </div>
 </section>
 

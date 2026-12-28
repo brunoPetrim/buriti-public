@@ -351,4 +351,95 @@ test("retry-mac: watches every workflow that has a Mac, holds only the right to 
   assert.match(y, /permissions:\n {2}actions: write\n {2}checks: read\n\n/);
   assert.doesNotMatch(y, /uses:|secrets\.|pull_request/);
   assert.match(y, /not acquired by Runner/);
+  // one request per run: a watcher that stays piles up one waiting run per attempt
+  assert.doesNotMatch(y, /\n\s*(for try|while) |\nconcurrency:/);
+  assert.match(y, /run_attempt < 7/);
+  assert.ok(Number(y.match(/timeout-minutes: (\d+)/)[1]) <= 60);
 });
+
+// ---- validate-doors.yml (a69): third-party libraries run there, only at pinned versions and hashes ----
+const doorsProblems = (t, lock) => {
+  const code = t.replace(/\r\n/g, "\n").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  const bad = [];
+  if (!/\non:\n  workflow_dispatch:\n/.test(code) || /\n  (push|pull_request|pull_request_target|schedule|workflow_run):/.test(code)) bad.push("not manual only");
+  if (!/\npermissions:\n  contents: read\n/.test(code) || /: write/.test(code)) bad.push("permissions");
+  if (/secrets\.|GITHUB_TOKEN|GH_TOKEN|github\.token/.test(code)) bad.push("a secret");
+  if (/actions\/cache|upload-artifact|download-artifact/.test(code)) bad.push("cache or artifact");
+  if (!/if: github\.event\.repository\.private == false/.test(code)) bad.push("runs in the private repository");
+  if (!/persist-credentials: false/.test(code)) bad.push("the token stays in the checkout");
+  for (const m of code.matchAll(/uses: (\S+)/g)) if (!/^actions\/[a-z-]+@[0-9a-f]{40}$/.test(m[1])) bad.push("not pinned: " + m[1]);
+  const pip = code.split("\n").filter((l) => /pip install/.test(l));
+  if (pip.length !== 1 || !/ --require-hashes\b/.test(pip[0]) || !/ --only-binary :all: /.test(pip[0]) || !/ -r tools\/ci-clients-requirements\.txt/.test(pip[0])) bad.push("libraries not pinned");
+  if (/apt-get|brew |npm |npx |curl |wget |docker /.test(code)) bad.push("something else is installed");
+  for (const s of code.split("\n      - ").slice(1)) if (/node tools\/ci-doors|cargo build|pip install/.test(s) && !/timeout-minutes: \d+/.test(s)) bad.push("a step without a time limit");
+  for (const f of code.match(/tools\/[A-Za-z0-9._-]+\.(?:js|py|txt)/g) || []) if (!fs.existsSync(path.join(dir, "..", "..", f))) bad.push("missing file " + f);
+  const items = lock.replace(/\r\n/g, "\n").split("\n").filter((l) => l && !l.startsWith("#") && !l.startsWith("    --hash="));
+  if (items.length < 10 || !items.every((l) => /^[a-z0-9-]+==[0-9.]+ \\$/.test(l)) || !/\n    --hash=sha256:[0-9a-f]{64}/.test(lock)) bad.push("the list of libraries");
+  return bad;
+};
+test("validate-doors.yml: manual, read-only, no secret, no cache, the libraries pinned by version and hash", () => {
+  const p = path.join(dir, "validate-doors.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8"), lock = fs.readFileSync(path.join(__dirname, "ci-clients-requirements.txt"), "utf8");
+  assert.deepStrictEqual(doorsProblems(t, lock), []);
+  for (const [a, b] of [[" --require-hashes", ""], ["contents: read", "contents: write"], ["  workflow_dispatch:", "  push:"], ["persist-credentials: false", "persist-credentials: true"], [" --only-binary :all:", ""], ["tools/ci-doors.js", "tools/ci-door.js"]]) {
+    assert.ok(t.includes(a), a);
+    assert.ok(doorsProblems(t.split(a).join(b), lock).length > 0, "accepted without: " + a);
+  }
+  assert.ok(doorsProblems(t, lock.replace("openai==3.76.1", "openai>=3")).length > 0, "a loose version was accepted");
+});
+
+// ---- validate-continue.yml (a69): a program of other people runs there, with no network outside the machine ----
+const continueProblems = (t) => {
+  const code = t.replace(/\r\n/g, "\n").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  const bad = [];
+  if (!/\non:\n  workflow_dispatch:\n/.test(code) || /\n  (push|pull_request|pull_request_target|schedule|workflow_run):/.test(code)) bad.push("not manual only");
+  if (!/\npermissions:\n  contents: read\n/.test(code) || /: write/.test(code)) bad.push("permissions");
+  if (/secrets\.|GITHUB_TOKEN|GH_TOKEN|github\.token/.test(code)) bad.push("a secret");
+  if (/actions\/cache|upload-artifact|download-artifact/.test(code)) bad.push("cache or artifact");
+  if (!/if: github\.event\.repository\.private == false/.test(code)) bad.push("runs in the private repository");
+  if (!/persist-credentials: false/.test(code)) bad.push("the token stays in the checkout");
+  for (const m of code.matchAll(/uses: (\S+)/g)) if (!/^actions\/[a-z-]+@[0-9a-f]{40}$/.test(m[1])) bad.push("not pinned: " + m[1]);
+  if (/apt-get|brew |npm |npx |curl |wget |docker |pip /.test(code)) bad.push("something else is installed");
+  if (/run:.*\$\{\{/.test(code)) bad.push("an input inside a command");
+  // the client starts only without network, without a way to more rights and without the environment of the job
+  const runs = code.split("\n").filter((l) => /ci-continue\.js run/.test(l));
+  if (runs.length !== 1 || !/^\s*sudo unshare --net -- sh -c 'ip link set lo up && exec setpriv --reuid "\$1" --regid "\$2" --clear-groups --no-new-privs -- env -i /.test(runs[0])) bad.push("the client is not shut in");
+  for (const s of code.split("\n      - ").slice(1)) if (/node tools\/ci-continue|ci-continue\.js run|cargo build/.test(s) && !/timeout-minutes: \d+/.test(s)) bad.push("a step without a time limit");
+  for (const f of code.match(/tools\/[A-Za-z0-9._-]+\.js/g) || []) if (!fs.existsSync(path.join(dir, "..", "..", f))) bad.push("missing file " + f);
+  return bad;
+};
+test("validate-continue.yml: manual, read-only, and the client runs with no network and no rights", () => {
+  const p = path.join(dir, "validate-continue.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8");
+  assert.deepStrictEqual(continueProblems(t), []);
+  for (const [a, b] of [["sudo unshare --net -- ", "sudo "], [" --no-new-privs", ""], [" --clear-groups", ""], ["env -i ", "env "], ["contents: read", "contents: write"], ["  workflow_dispatch:", "  push:"], ["persist-credentials: false", "persist-credentials: true"], ["timeout-minutes: 50", "x: 1"]]) {
+    assert.ok(t.includes(a), a);
+    assert.ok(continueProblems(t.split(a).join(b)).length > 0, "accepted without: " + a);
+  }
+});
+
+// ---- the Mac runner has 7 GB: every job that builds the tests there builds one executable at a time, without debug information (2026-12-27)
+const macBuild = (text) => {
+  const bad = [];
+  const jobs = text.split(/\n {2}(?=[a-z_-]+:\n {4})/);
+  for (const j of jobs.filter((x) => /os: macos-|run_mac/.test(x) || /RUNNER_OS" = macOS/.test(x))) {
+    if (!j.includes("run build -- cargo test --locked --no-run")) continue;
+    if (!/if \[ "\$RUNNER_OS" = macOS \]; then echo "CARGO_PROFILE_DEV_DEBUG=0" >> "\$GITHUB_ENV"; fi/.test(j)) bad.push("debug information");
+    const unit = j.indexOf("run build_unit -- cargo test --locked --bin buriti --no-run");
+    if (unit < 0 || unit > j.indexOf("run build -- cargo test --locked --no-run")) bad.push("two big executables at once");
+  }
+  return bad;
+};
+for (const f of ["ci.yml", "validate-real.yml", "validate-models.yml"]) {
+  test(f + ": the Mac jobs build one executable at a time and without debug information", () => {
+    const p = path.join(dir, f);
+    if (!fs.existsSync(p)) return;
+    const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+    assert.ok(t.includes("run build_unit --"), "the check found the step");
+    assert.deepStrictEqual(macBuild(t), []);
+    assert.deepStrictEqual(macBuild(t.replaceAll("CARGO_PROFILE_DEV_DEBUG=0", "X=0")).length > 0, true);
+    assert.deepStrictEqual(macBuild(t.replaceAll("run build_unit --", "run other --")).length > 0, true);
+  });
+}

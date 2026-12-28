@@ -14,7 +14,7 @@ use super::{
     mel::{self, MelBug, CHUNK_FRAMES},
     mmproj::{AudioMmproj, Linear},
 };
-use crate::native::vision::ops;
+use crate::native::vision::{gemm, ops};
 
 /// How the encoder frames become audio tokens. The two references disagree (D100).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,7 +99,7 @@ fn gelu(x: &mut [f32], bug: Bug) {
 }
 
 fn linear(m: &AudioMmproj, l: &Linear, x: &[f32], n: usize, out: &mut [f32]) {
-    ops::linear(m.bytes(&l.w), l.w.dtype, l.w.rows, l.w.cols, x, n, l.b.as_deref(), out);
+    gemm::linear_bytes(m.bytes(&l.w), l.w.dtype, l.w.rows, l.w.cols, x, n, l.b.as_deref(), out);
 }
 
 /// 1D convolution with kernel 3 and padding 1. `x` is planar (`channels × len`); the result is `out_len × out_channels`
@@ -174,7 +174,7 @@ pub fn encode_chunk(m: &AudioMmproj, mel: &[f32], n_frames: usize, opts: EncodeO
         linear(m, &l.q, &normed, np, &mut q);
         linear(m, &l.k, &normed, np, &mut k);
         linear(m, &l.v, &normed, np, &mut v);
-        ops::attention(&q, &k, &v, np, hp.n_head, head, scale, &mut att);
+        gemm::attention(&q, &k, &v, np, hp.n_head, head, scale, &mut att);
         linear(m, &l.o, &att, np, &mut out);
         x.iter_mut().zip(&out).for_each(|(a, b)| *a += *b);
         norm(&x, &l.ln2, &mut normed);

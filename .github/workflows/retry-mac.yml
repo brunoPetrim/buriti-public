@@ -1,5 +1,7 @@
 # GitHub sometimes has no free Mac: the job waits 15 minutes and ends as "cancelled" ("The job was not acquired by Runner"). It never started, and
 # nothing in this repository cancelled it. This workflow asks for those jobs again, up to 6 times with a growing pause, so nobody has to press "Re-run failed jobs".
+# Each run of it asks ONCE and ends in minutes: when the repeated run ends without a Mac again, GitHub starts this workflow again by itself. (The first
+# version stayed for hours watching one run, while every attempt left one more retry-mac waiting behind it, shown as pending or cancelled.)
 # It runs on a Linux machine, checks out nothing, runs no program of the repository and holds only the right to repeat a run.
 # A run cancelled by a person, or one that failed for a real reason only, is left alone.
 name: retry-mac
@@ -7,28 +9,24 @@ name: retry-mac
 on:
   workflow_run:
     types: [completed]
-    workflows: [CI, perf-arm, validate-real, validate-helpme, validate-browsers, validate-firstrun, validate-models, validate-metal, validate-cli, validate-network, validate-vision-docs, validate-safari-sudo, validate-soak, validate-targets, publish-latest, compare-llama-dense, compare-llama-embed-rerank, compare-llama-formats, compare-llama-moe-code]
+    workflows: [CI, perf-arm, validate-real, validate-helpme, validate-browsers, validate-firstrun, validate-models, validate-metal, validate-cli, validate-doors, validate-network, validate-vision-docs, validate-safari-sudo, validate-soak, validate-targets, publish-latest, compare-llama-dense, compare-llama-embed-rerank, compare-llama-formats, compare-llama-moe-code]
 
 permissions:
   actions: write
   checks: read
 
-# one watcher per run: the watcher stays until the run ends well, so the "completed" of its own retries needs no second one
-concurrency:
-  group: retry-mac-${{ github.event.workflow_run.id }}
-  cancel-in-progress: false
-
 jobs:
   retry:
     name: Ask again for the Macs that never came
-    if: github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure'
+    if: (github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure') && github.event.workflow_run.run_attempt < 7
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 40
     steps:
       - name: Repeat the jobs that got no machine
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -40,18 +38,13 @@ jobs:
             done
             echo "$n"
           }
-          for try in 1 2 3 4 5 6; do
-            attempt=$(gh api "repos/$REPO/actions/runs/$RUN" --jq .run_attempt)
-            if [ "$attempt" -ge 7 ]; then echo "::notice::attempt $attempt already: not repeating any more"; exit 0; fi
-            n=$(no_machine)
-            if [ "$n" = 0 ]; then echo "::notice::no job of run $RUN is missing a machine"; exit 0; fi
-            echo "::notice::$n job(s) of run $RUN got no machine: asking again ($try)"
-            sleep $((try * 300))
-            # somebody may have pressed the button meanwhile
-            if [ "$(gh api "repos/$REPO/actions/runs/$RUN" --jq .status)" = completed ]; then
-              gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs" >/dev/null || { echo "::warning::GitHub refused to repeat the run"; exit 0; }
-              sleep 60
-            fi
-            while [ "$(gh api "repos/$REPO/actions/runs/$RUN" --jq .status)" != completed ]; do sleep 120; done
-          done
-          echo "::warning::still no machine for run $RUN after 6 tries"
+          # is this attempt still the last one, and over? (somebody may have pressed the button)
+          still_mine() { [ "$(gh api "repos/$REPO/actions/runs/$RUN" --jq '"\(.run_attempt) \(.status)"')" = "$ATTEMPT completed" ]; }
+          still_mine || { echo "::notice::run $RUN was repeated already"; exit 0; }
+          n=$(no_machine)
+          if [ "$n" = 0 ]; then echo "::notice::no job of run $RUN is missing a machine"; exit 0; fi
+          pause=$((ATTEMPT * 300)); [ "$pause" -le 1500 ] || pause=1500
+          echo "::notice::$n job(s) of run $RUN got no machine: asking again in $((pause / 60)) minutes (attempt $ATTEMPT of 7)"
+          sleep "$pause"
+          still_mine || { echo "::notice::run $RUN was repeated already"; exit 0; }
+          gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs" >/dev/null || echo "::warning::GitHub refused to repeat the run"

@@ -117,7 +117,12 @@ pub struct StepStat {
     pub mean_kl: f64,
     pub clip_fraction: f64,
     pub zero_std_groups: f64,
+    /// the answer of this step with the highest score, and its score: the screen shows what the model really writes
+    pub best: Option<(f64, String)>,
 }
+
+/// The most characters of an answer that travel to the screen.
+pub const BEST_CHARS: usize = 400;
 
 /// The two numbers of the result line: the average of the first and of the last quarter of the steps (at least one step each). Every step
 /// draws other tasks, so the first step alone against the last one compares two handfuls of tasks more than it compares the model.
@@ -166,11 +171,17 @@ pub fn run<P: Policy + ?Sized>(
         }
         let mut batch: Vec<(&Task, Vec<Sample>)> = Vec::new();
         let mut groups: Vec<GroupData> = Vec::new();
+        let mut best: Option<(f64, String)> = None;
         for _ in 0..cfg.tasks_per_step {
             let task = &tasks[cursor % tasks.len()];
             cursor += 1;
             let samples = draw_group(p, task, cfg.group_size, cfg.temperature)?;
             let rewards: Vec<f64> = samples.iter().map(|s| spec.score(task, &s.text, s.tokens.len()).total).collect();
+            for (r, s) in rewards.iter().zip(&samples) {
+                if best.as_ref().is_none_or(|b| *r > b.0) {
+                    best = Some((*r, s.text.chars().take(BEST_CHARS).collect()));
+                }
+            }
             let answers: Vec<TokenLogps> =
                 samples.iter().map(|s| TokenLogps { old: s.logp.clone(), new: s.logp.clone(), reference: s.ref_logp.clone() }).collect();
             groups.push(GroupData { rewards, answers });
@@ -191,6 +202,7 @@ pub fn run<P: Policy + ?Sized>(
             mean_kl: out.mean_kl,
             clip_fraction: out.clip_fraction,
             zero_std_groups: out.zero_std_groups,
+            best,
         };
         on_step(&st);
         stats.push(st);

@@ -1,5 +1,5 @@
 // Checks the comparison set of D164 (called by tools/check-ci-hashes.js; also usable alone: node tools/check-ci-compare.js [--self-test]):
-//  - tools/ci-compare-models.json: every file has a valid SHA-256, a size and an https huggingface.co URL; a `catalog:` entry equals src/catalog.rs
+//  - tools/ci-compare-models.json: every file has a valid SHA-256, a size and an https huggingface.co URL; a `catalog:` entry equals src/catalog/data.json
 //    (URL, SHA-256, size); a `hub:` entry has nothing in the repository to be compared with (its hash came from the Hub tree API and is checked again
 //    at every download);
 //  - tools/llama-cpp-ci-manifest.txt: tag b13683 and exactly the three package lines;
@@ -10,12 +10,13 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const CATALOG = require("./catalog-data.js");
 const root = path.join(__dirname, "..");
 const rd = (p) => fs.readFileSync(path.join(root, p), "utf8");
 
 function catalogFiles(src) {
-  const map = new Map();
-  for (const m of src.matchAll(/url: "(https:\/\/huggingface\.co\/[^"]+)",\s*size: ([\d_]+),\s*sha256: "([0-9a-f]{64})"/g)) map.set(m[1], { bytes: +m[2].replace(/_/g, ""), sha256: m[3] });
+  const c = CATALOG.lenient(src), map = new Map();
+  for (const m of [...c.models, ...c.mmproj, ...c.splits.flatMap((s) => s.parts)]) if (m.url.startsWith("https://huggingface.co/")) map.set(m.url, { bytes: m.size, sha256: m.sha256 });
   return map;
 }
 
@@ -40,7 +41,7 @@ function checkCompare(input) {
       if (!(f.bytes > 0)) { problems.push(`${at}: no size`); continue; }
       if (String(f.source).startsWith("catalog:")) {
         const c = cat.get(f.url);
-        if (!c) problems.push(`${at}: ${f.url} is not in src/catalog.rs`);
+        if (!c) problems.push(`${at}: ${f.url} is not in src/catalog/data.json`);
         else if (c.sha256 !== f.sha256) problems.push(`${at}: hash ${f.sha256} differs from the catalog ${c.sha256}`);
         else if (c.bytes !== f.bytes) problems.push(`${at}: size ${f.bytes} differs from the catalog ${c.bytes}`);
         else ok++;
@@ -72,7 +73,7 @@ function load() {
   const dir = path.join(root, ".github", "workflows");
   const workflows = {};
   for (const f of fs.readdirSync(dir)) if (/^compare-llama-.*\.yml$/.test(f)) workflows[f] = fs.readFileSync(path.join(dir, f), "utf8");
-  return { workflows, catalogSrc: rd("src/catalog.rs"), modelsJson: rd("tools/ci-compare-models.json"), manifestText: rd("tools/llama-cpp-ci-manifest.txt"), ciYml: rd(".github/workflows/ci.yml") };
+  return { workflows, catalogSrc: rd("src/catalog/data.json"), modelsJson: rd("tools/ci-compare-models.json"), manifestText: rd("tools/llama-cpp-ci-manifest.txt"), ciYml: rd(".github/workflows/ci.yml") };
 }
 function run() {
   const r = checkCompare(load());

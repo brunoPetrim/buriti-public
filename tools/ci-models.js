@@ -3,10 +3,10 @@
 //
 //   node tools/ci-models.js matrix           build the job matrices from the workflow inputs (env MODELS, OSES, MISTRAL, FORMATS); prints
 //                                            `key=value` lines for $GITHUB_OUTPUT. Unknown names are refused (exit 2).
-//   node tools/ci-models.js entry <id>       url, SHA-256, file and size of a family model, from src/catalog.rs (tab separated);
+//   node tools/ci-models.js entry <id>       url, SHA-256, file and size of a family model, from src/catalog/data.json (tab separated);
 //                                            exit 3 with a message when the entry or its hash is missing: the workflow then SKIPS.
 //   node tools/ci-models.js format <label>   the same for one quantization format of tools/fixtures/models/formats.json
-//   node tools/ci-models.js check            tables against src/catalog.rs, goldens against the tables, the workflow against the CI rules
+//   node tools/ci-models.js check            tables against src/catalog/data.json, goldens against the tables, the workflow against the CI rules
 //   node tools/ci-models.js --self-test      planted-bug proofs of the comparison and of the checks
 //
 // As a module it gives tools/models-run.js the comparison with the golden files, and tools/ci-report.js the section `models` of the
@@ -71,17 +71,12 @@ const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const rdJson = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
 const optJson = (p) => { try { return rdJson(p); } catch (_) { return null; } };
 
-// ---------------------------------------------------------------- catalog (the repository's own src/catalog.rs)
+const CATALOG = require("./catalog-data.js");
+// ---------------------------------------------------------------- catalog (the repository's own src/catalog/data.json)
 function catalogEntries(src) {
-  const out = [];
-  for (const e of String(src).split("CatalogEntry {").slice(2)) {
-    const g = (k) => { const m = new RegExp("(?:^|\\s)" + k + ':\\s*"([^"]*)"').exec(e); return m ? m[1] : null; };
-    const n = (k) => { const m = new RegExp("(?:^|\\s)" + k + ":\\s*([\\d_]+)").exec(e); return m ? +m[1].replace(/_/g, "") : null; };
-    out.push({ id: g("id"), file: g("file"), url: g("url"), size: n("size"), sha256: g("sha256") });
-  }
-  return out.filter((x) => x.id);
+  return CATALOG.lenient(src).models.map((e) => ({ id: e.id, file: e.file, url: e.url, size: e.size, sha256: e.sha256 }));
 }
-const loadCatalog = () => catalogEntries(fs.readFileSync(path.join(__dirname, "..", "src", "catalog.rs"), "utf8"));
+const loadCatalog = () => catalogEntries(fs.readFileSync(path.join(__dirname, "..", CATALOG.DATA), "utf8"));
 const loadFormats = () => optJson(path.join(FIXTURES, "formats.json")) || [];
 const loadPrompts = () => rdJson(path.join(FIXTURES, "prompts.json"));
 
@@ -246,7 +241,7 @@ const GOLDEN_SETS = [
 ];
 function goldenCoverage(root = path.join(__dirname, "..")) {
   let cat = [];
-  try { cat = catalogEntries(fs.readFileSync(path.join(root, "src", "catalog.rs"), "utf8")); } catch (_) { return { status: "unknown", why: "src/catalog.rs not readable" }; }
+  try { cat = catalogEntries(fs.readFileSync(path.join(root, CATALOG.DATA), "utf8")); } catch (_) { return { status: "unknown", why: "src/catalog/data.json not readable" }; }
   const sets = [];
   for (const gs of GOLDEN_SETS) {
     const have = new Set();
@@ -406,13 +401,13 @@ const phaseWhat = (p) => (p.startsWith("model_run") ? "the own engine on this ma
 // ---------------------------------------------------------------- checks of the tables, the goldens and the workflow
 function checkAll(root = path.join(__dirname, "..")) {
   const problems = [];
-  const cat = catalogEntries(fs.readFileSync(path.join(root, "src", "catalog.rs"), "utf8"));
+  const cat = catalogEntries(fs.readFileSync(path.join(root, CATALOG.DATA), "utf8"));
   const hex64 = /^[0-9a-f]{64}$/;
   const known = new Map(); // sha256 -> label of a file the workflow can download
   for (const f of FAMILIES) {
     const e = cat.find((x) => x.id === f.id);
-    if (!e) { problems.push(`family ${f.id}: not in src/catalog.rs`); continue; }
-    if (!hex64.test(e.sha256 || "")) problems.push(`family ${f.id}: no valid SHA-256 in src/catalog.rs`);
+    if (!e) { problems.push(`family ${f.id}: not in src/catalog/data.json`); continue; }
+    if (!hex64.test(e.sha256 || "")) problems.push(`family ${f.id}: no valid SHA-256 in src/catalog/data.json`);
     else known.set(e.sha256, f.id);
     if (!/^https:\/\/huggingface\.co\//.test(e.url || "")) problems.push(`family ${f.id}: the URL is not https://huggingface.co/`);
     if (!(e.size > 0)) problems.push(`family ${f.id}: no size`);
@@ -510,7 +505,7 @@ function cli(argv) {
     let e;
     if (cmd === "entry") e = loadCatalog().find((x) => x.id === key);
     else e = loadFormats().find((x) => x.label === key);
-    if (!e) { console.error(`SKIPPED: ${key} is not in ${cmd === "entry" ? "src/catalog.rs" : "tools/fixtures/models/formats.json"}`); return 3; }
+    if (!e) { console.error(`SKIPPED: ${key} is not in ${cmd === "entry" ? "src/catalog/data.json" : "tools/fixtures/models/formats.json"}`); return 3; }
     if (!/^[0-9a-f]{64}$/.test(e.sha256 || "") || !/^https:\/\/huggingface\.co\//.test(e.url || "") || !(e.size > 0)) { console.error(`SKIPPED: ${key} has no valid SHA-256, URL or size: nothing is invented, so it is not downloaded`); return 3; }
     if (!/^[A-Za-z0-9_.\-]+$/.test(e.file)) { console.error("SKIPPED: unsafe file name"); return 3; }
     process.stdout.write([e.url, e.sha256, e.file, e.size].join("\t") + "\n");

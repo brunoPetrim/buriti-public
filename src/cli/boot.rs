@@ -107,6 +107,9 @@ pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
         Ok(crate::instance::Entry::AlreadyRunning) => return Ok(()),
         Err(e) => return Err(CliError::fail(e)),
     };
+    // a development program (BURITI_NO_EMBED) says what it is, and stops here when the catalog it reads from the disk is wrong
+    #[cfg(buriti_no_embed)]
+    eprintln!("{}", crate::catalog::data::dev_start().map_err(CliError::fail)?);
     let (b, paths) = build(false).await.map_err(CliError::fail)?;
     let Built { state, listener, port, port_note } = b;
     if let Some(l) = &lock {

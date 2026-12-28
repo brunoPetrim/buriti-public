@@ -755,6 +755,8 @@ async fn an_mlx_folder_goes_through_the_whole_step_and_the_settings_come_back() 
     // with no GGUF model, the local API checks run on this MLX folder (ROADMAP 102 b); the rig's fake engine does not honour keep_alive 0, so that
     // one item is the only failure the rig can produce there
     assert_eq!(find_item(&js, "api", "GET /v1/models").expect("the API checks ran on the MLX folder")["status"], "PASS", "{js}");
+    // the four doors ran too (without the command line: the executable of a test is not the program)
+    assert_eq!(find_item(&js, "api", "the same question gives the same text").expect("the four doors ran")["status"], "PASS", "{js}");
     let failed: Vec<String> = js["sections"].as_array().unwrap().iter().flat_map(|s| s["items"].as_array().cloned().unwrap_or_default()).filter(|i| i["status"] == "FAIL").map(|i| i["name"].as_str().unwrap_or("").to_string()).collect();
     assert!(failed.iter().all(|n| n.starts_with("keep_alive 0")), "unexpected failures: {failed:?}");
 }

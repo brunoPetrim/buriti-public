@@ -15,7 +15,7 @@
 #     the job and on every heavy step. The runners are GitHub-hosted, ephemeral and isolated (public repository: free).
 #  4. Official actions only, pinned by the same commit hash as ci.yml (actions/checkout v7.0.1). Nothing else is downloaded except
 #     Hugging Face model DATA (.gguf, safetensors, json), each file checked against a SHA-256 written in this repository first
-#     (tools/ci-compare-models.json, tools/mlx-bf16-manifest.txt; `node tools/check-ci-hashes.js` compares them with src/catalog.rs).
+#     (tools/ci-compare-models.json, tools/mlx-bf16-manifest.txt; `node tools/check-ci-hashes.js` compares them with src/catalog/data.json).
 #     A hash that is missing means the file is skipped with a message, never invented.
 #  5. The own engine is OUR program, built here with `cargo build --locked` (the development profile, opt-level 3: the profile the README
 #     table was measured with). Each model is deleted after its job (every standard runner has about 14 GB of disk).

@@ -2117,6 +2117,30 @@ mod tests {
         best
     }
 
+    /// The batch kernel of `neon.rs` (a69: one row decoded once for the `N` activations), on the original rows.
+    fn time_batch<const N: usize>(kind: ArmKind, rows: &[Vec<u8>], nb: usize, acts: &[Act], reps: usize, rounds: usize) -> f64 {
+        let (dt, sb) = (dtype_of(kind), kind.src_block());
+        let refs: [&Act; N] = std::array::from_fn(|k| &acts[k]);
+        let (mut best, mut sink) = (f64::MAX, 0f32);
+        for _ in 0..rounds {
+            let t0 = std::time::Instant::now();
+            for _ in 0..reps {
+                for g in rows {
+                    for r in 0..8 {
+                        let row = &g[r * nb * sb..(r + 1) * nb * sb];
+                        // SAFETY: the caller checked that the CPU has dotprod (or the instructions are emulated).
+                        sink += unsafe {
+                            if N == 1 { super::super::neon::dot_plain_decode(dt, row, refs[0]) } else { super::super::neon::dot_n_mode::<N>(super::super::neon::Mode::Dotprod, dt, row, refs)[N - 1] }
+                        };
+                    }
+                }
+            }
+            best = best.min(t0.elapsed().as_secs_f64());
+        }
+        std::hint::black_box(sink);
+        best
+    }
+
     /// The Q5_0 kernel of `neon.rs` as it was before P19 (`sdot`), on the original rows: the "before" of the benchmark.
     fn time_previous_q5_0(rows: &[Vec<u8>], nb: usize, acts: &[Act], n: usize, reps: usize, rounds: usize) -> f64 {
         let (mut best, mut sink) = (f64::MAX, 0f32);
@@ -2192,6 +2216,16 @@ mod tests {
                     if label == "plain sdot" {
                         base_dp = Some(t);
                     }
+                    let ratio = base_dp.map(|b| format!("{:.2}x of plain sdot", b / t)).unwrap_or_default();
+                    println!("{kind:?} x{n} {label}: {:.2} Gmac/s {ratio}{}", macs / t / 1e9, if arm { "" } else { "  [EMULATED, not speed]" });
+                }
+                // a69: the plain kernel with one decode per batch (what a core without i8mm runs in the prompt), and the plain decode of a repacked tensor
+                if cpu_can(Some(ArmFlavor::Sdot)) && (n > 1 || matches!(kind, ArmKind::Q8_0 | ArmKind::Q6K)) {
+                    let (label, t) = match n {
+                        1 => ("plain decode a69", time_batch::<1>(kind, &rows, nb, &acts, reps, rounds)),
+                        4 => ("batched sdot a69", time_batch::<4>(kind, &rows, nb, &acts, reps, rounds)),
+                        _ => ("batched sdot a69", time_batch::<8>(kind, &rows, nb, &acts, reps, rounds)),
+                    };
                     let ratio = base_dp.map(|b| format!("{:.2}x of plain sdot", b / t)).unwrap_or_default();
                     println!("{kind:?} x{n} {label}: {:.2} Gmac/s {ratio}{}", macs / t / 1e9, if arm { "" } else { "  [EMULATED, not speed]" });
                 }

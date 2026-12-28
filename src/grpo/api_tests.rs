@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
 use super::{
-    api::{self, claim_dir, reward_of, spec_of, tasks_of, StartBody, TEST_FOREIGN},
+    api::{self, asked, claim_dir, no_signal, reward_of, spec_of, tasks_of, Row, StartBody, FORM, TEST_FOREIGN},
     child::{self, apply_control_line, read_events, ChildFlags, Control, Runner},
     reward::{RewardRule, RewardSpec, Task},
     spec::*,
@@ -400,7 +400,7 @@ async fn a56_a_run_learns_and_leaves_one_new_adapter() {
     // what the child was given: the reward, the numbers, the NEW folder
     let spec = r.runner.specs.lock().unwrap()[0].clone();
     assert_eq!((spec.cfg.group_size, spec.cfg.steps, spec.cfg.tasks_per_step, spec.tasks.len()), (6, 15, 2, 6));
-    assert_eq!(spec.tasks[0], Task { id: "t0".into(), prompt: "What is 0 + 1?".into(), expected: "1".into() });
+    assert_eq!(spec.tasks[0], Task { id: "t0".into(), prompt: asked("What is 0 + 1?"), expected: "1".into() });
     assert_eq!(spec.out_dir, lora_job::adapters_dir(&r.state.paths.home).join(&id));
     // a second run makes ANOTHER adapter; the first one is untouched
     let (c, second) = r.call("POST", "/start", Some(r.body(&file))).await;
@@ -629,7 +629,7 @@ fn a56_only_the_lines_with_an_expected_answer_become_tasks() {
     let t = crate::distill::filter::parse_tasks("q one\t1\nq two\nq three\t3\n", 100, None);
     let (tasks, without) = tasks_of(&t);
     assert_eq!(without, 1);
-    assert_eq!(tasks.iter().map(|x| (x.id.as_str(), x.prompt.as_str(), x.expected.as_str())).collect::<Vec<_>>(), vec![("t0", "q one", "1"), ("t1", "q three", "3")]);
+    assert_eq!(tasks.iter().map(|x| (x.id.as_str(), x.prompt.as_str(), x.expected.as_str())).collect::<Vec<_>>(), vec![("t0", asked("q one").as_str(), "1"), ("t1", asked("q three").as_str(), "3")]);
 }
 
 fn sample_spec() -> Spec {
@@ -667,6 +667,19 @@ fn a56_the_job_survives_the_trip_to_the_child() {
     assert!(spec_from_json(&v).is_err());
 }
 
+/// A question that does not ask for the tags gets the sentence that does; a run whose answers all score the same says so after three steps.
+#[test]
+fn a69_the_form_is_asked_for_and_a_run_without_signal_is_said() {
+    assert_eq!(asked("What is 2 + 3?  "), format!("What is 2 + 3?\n{FORM}"));
+    let own = "2 + 3? Give it inside <answer></answer>.";
+    assert_eq!(asked(own), own);
+    let row = |step, z| Row { step, mean_reward: 0.0, loss: None, mean_kl: None, clip_fraction: None, zero_std_groups: z };
+    assert!(!no_signal(&[row(1, Some(1.0)), row(2, Some(1.0))]), "two steps say little");
+    assert!(no_signal(&[row(1, Some(1.0)), row(2, Some(1.0)), row(3, Some(1.0))]));
+    assert!(!no_signal(&[row(1, Some(1.0)), row(2, Some(0.5)), row(3, Some(1.0))]));
+    assert!(!no_signal(&[row(1, None), row(2, None), row(3, None)]));
+}
+
 #[test]
 fn a56_the_progress_lines_round_trip_and_garbage_is_counted() {
     let mut up = Update::phase("running", 12);
@@ -676,6 +689,7 @@ fn a56_the_progress_lines_round_trip_and_garbage_is_counted() {
     up.mean_kl = Some(0.002);
     up.clip_fraction = Some(0.0);
     up.zero_std_groups = Some(0.25);
+    up.best = Some((1.5, "<think>2 and 3</think><answer>5</answer>".to_string()));
     up.secs = 12.5;
     let mut paused = Update::phase("paused", 12);
     paused.step = 3;

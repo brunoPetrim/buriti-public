@@ -4,9 +4,9 @@ const read = (...p) => fs.readFileSync(path.join(__dirname, "..", ...p), "utf8")
 const { SCORES, SCORES_READ, SCORES_URL, scoreOf } = require("../web/scores.js");
 
 test("every scored id is a catalog id, and the numbers are in order", () => {
-  const catalog = read("src", "catalog.rs");
+  const catalog = new Set(JSON.parse(read("src", "catalog", "data.json")).models.map((m) => m.id));
   for (const [id, [s, lo, hi]] of Object.entries(SCORES)) {
-    assert.ok(catalog.includes(`id: "${id}",`), id + " is not in the catalog");
+    assert.ok(catalog.has(id), id + " is not in the catalog");
     assert.ok(0 <= lo && lo <= s && s <= hi && hi <= 100, id);
   }
   assert.match(SCORES_READ, /^\d{4}-\d\d-\d\d$/);

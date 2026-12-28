@@ -530,6 +530,7 @@ pub(crate) fn run_real(spec: &Spec, flags: &ChildFlags, free: &dyn Fn() -> Optio
             u.mean_kl = Some(st.mean_kl);
             u.clip_fraction = Some(st.clip_fraction);
             u.zero_std_groups = Some(st.zero_std_groups);
+            u.best = st.best.clone();
             u.secs = t0.elapsed().as_secs_f64();
             on(&u);
             wait_turn(flags, free, spec.min_free_mb, steps, st.step as u64 + 1, t0, on);

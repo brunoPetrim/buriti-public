@@ -1,0 +1,1459 @@
+{
+  "models": [
+    {
+      "id": "qwen3-embedding-0.6b", "name": "Qwen 3 Embedding 0.6B (Q8_0)",
+      "desc": "Turns text into numbers for search and similarity (embeddings). Not for chat.",
+      "file": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "size": 639150592, "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439", "min_ram_gb": 2,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2025-06", "params": "0.6B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen2.5-0.5b", "name": "Qwen 2.5 0.5B Instruct (Q4_K_M)",
+      "desc": "Tiny and fast. Good for tests and very modest PCs.",
+      "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      "size": 491400032, "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db", "min_ram_gb": 2,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2024-09", "params": "0.49B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "29+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3-0.6b", "name": "Qwen 3 0.6B (Q4_K_M)",
+      "desc": "Tiny, with a \"thinking\" mode: it reasons inside <think> tags before answering.",
+      "file": "Qwen3-0.6B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+      "size": 396705472, "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a", "min_ram_gb": 2,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2025-04", "params": "0.6B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3.5-0.8b", "name": "Qwen 3.5 0.8B (Q4_K_M)",
+      "desc": "Alibaba's newest tiny model (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags before answering. Text only here.",
+      "file": "Qwen3.5-0.8B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
+      "size": 532517120, "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517", "min_ram_gb": 2,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2026-03", "params": "0.8B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "201",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3.5-2b", "name": "Qwen 3.5 2B (Q4_K_M)",
+      "desc": "Alibaba's small Qwen 3.5 model (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags before answering. Text only here.",
+      "file": "Qwen3.5-2B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
+      "size": 1280835840, "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", "min_ram_gb": 3,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2026-03", "params": "2B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "201",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3.5-4b", "name": "Qwen 3.5 4B (Q4_K_M)",
+      "desc": "Alibaba's Qwen 3.5 4B (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags before answering. Text only here.",
+      "file": "Qwen3.5-4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+      "size": 2740937888, "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "min_ram_gb": 5,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2026-03", "params": "4B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "201",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "2026-12-13 (HF survey, ROADMAP \"Hugging Face survey of 2026-12-13\", batch A): size and SHA-256 read from the X-Linked-Size and X-Linked-ETag headers of the files; the rest from the model cards. Compared with llama.cpp on 2026-12-14 (D247, D248): Qwen 3.5 4B and 9B, Jan and MiniCPM 5 1B are native: true; MiniCPM 5 2B follows its F16 control."
+    },
+    {
+      "id": "qwen3.5-9b", "name": "Qwen 3.5 9B (Q4_K_M)",
+      "desc": "Alibaba's Qwen 3.5 9B (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags before answering. Text only here.",
+      "file": "Qwen3.5-9B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf",
+      "size": 5680522464, "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", "min_ram_gb": 8,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2026-03", "params": "9B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "201",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen-sea-lion-v5-9b", "name": "Qwen-SEA-LION v5 9B (Q4_K_M, text)",
+      "desc": "AI Singapore's fine-tune of Qwen 3.5 9B (262k context) for Southeast Asian languages: Burmese, Chinese, English, Indonesian, Filipino, Malay, Tamil, Thai and Vietnamese. It reasons inside <think> tags before answering (on by default). Text only here (the image encoder is not downloaded). EXPERIMENTAL in the own engine: the file is above the 5 GB the Buriti developers can run, so it was not tried on the real file. MIT licence.",
+      "file": "Qwen-SEA-LION-v5-9B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-9B-GGUF/resolve/main/Qwen-SEA-LION-v5-9B-Q4_K_M.gguf",
+      "size": 5780092064, "sha256": "3195c10774580dc2ae8f0135b94bfefb0f4d0866d0aed797ad7837437783c107", "min_ram_gb": 8,
+      "native": false, "provider": "AI Singapore", "released": "2026-11", "params": "9B", "ctx_k": 256,
+      "license": "MIT", "non_commercial": false, "langs": "9",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "A21 (item 10): AI Singapore's fine-tune of Qwen3.5 9B (arch qwen35, which the own engine runs). Size and SHA-256 from the official aisingapore GGUF repo tree (2026-12-18); languages, MIT licence and 262,144 context from its card. 5.78 GB is above the 5 GB limit of the developers' machine: never loaded by them, so experimental and not native. Above the \"Nos ajude\" cut (about 2.5 GB), so no golden. Text only (the repo's mmproj-...-F16.gguf, 0.92 GB, is not used)."
+    },
+    {
+      "id": "minicpm5-2b", "name": "MiniCPM 5 2B (Q4_K_M)",
+      "desc": "OpenBMB's compact MiniCPM 5 (2.5B, 131k context) for local assistants, coding agents and tool use. English and Chinese.",
+      "file": "MiniCPM5-2B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/openbmb/MiniCPM5-2B-GGUF/resolve/main/MiniCPM5-2B-Q4_K_M.gguf",
+      "size": 1561318368, "sha256": "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd", "min_ram_gb": 3,
+      "native": true, "provider": "OpenBMB", "released": "2026-09", "params": "2.5B", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "2",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "sea-lion-v4-4b", "name": "Gemma-SEA-LION v4 4B (Q4_K_M, text)",
+      "desc": "AI Singapore's fine-tune of Gemma 3 4B for Southeast Asian languages (Indonesian, Vietnamese, Thai, Filipino, Tamil, Burmese, Malay). The file also has a vision part; only the text is used here.",
+      "file": "Gemma-SEA-LION-v4-4B-VL-Q4_K_M.gguf",
+      "url": "https://huggingface.co/aisingapore/Gemma-SEA-LION-v4-4B-VL-GGUF/resolve/main/Gemma-SEA-LION-v4-4B-VL-Q4_K_M.gguf",
+      "size": 2489894176, "sha256": "9a103dc33586307001b672fec36e47e406009bd3bc64c4e1f3bb217630feb628", "min_ram_gb": 4,
+      "native": true, "provider": "AI Singapore", "released": "2026-02", "params": "4B", "ctx_k": 128,
+      "license": "MIT", "non_commercial": false, "langs": "9",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "granite-4.2-3b", "name": "Granite 4.2 3B (Q4_K_M)",
+      "desc": "IBM's Granite 4.2 (3B, 128k context) with a thinking mode, built for reasoning, code and tool calling in 12 tested languages. Tool calls work on the own engine (the prompt matches llama.cpp's; the call is not forced, so a small model can still get the format wrong).",
+      "file": "granite-4.2-3b-Q4_K_M.gguf",
+      "url": "https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/resolve/main/granite-4.2-3b-Q4_K_M.gguf",
+      "size": 2244011552, "sha256": "e0406663965846ae22a403456eb826ccce5f450840491f71952f18a7cb78e7d5", "min_ram_gb": 4,
+      "native": true, "provider": "IBM", "released": "2026-08", "params": "3B", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "12",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "smollm3-3b", "name": "SmolLM3 3B (Q4_K_M)",
+      "desc": "Hugging Face's SmolLM3 (3B, 64k context, 128k with YaRN) with /think and /no_think modes. Six languages natively. Tool calls work on the own engine (the prompt follows the model's template; the call is not forced, so a small model can still get the format wrong).",
+      "file": "SmolLM3-Q4_K_M.gguf",
+      "url": "https://huggingface.co/ggml-org/SmolLM3-3B-GGUF/resolve/main/SmolLM3-Q4_K_M.gguf",
+      "size": 1915305312, "sha256": "8334b850b7bd46238c16b0c550df2138f0889bf433809008cc17a8b05761863e", "min_ram_gb": 4,
+      "native": true, "provider": "Hugging Face", "released": "2025-07", "params": "3B", "ctx_k": 64,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "6",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "nanbeige4.3-3b", "name": "Nanbeige4.3 3B (Q4_K_M)",
+      "desc": "Nanbeige4.3 3B from BOSS Zhipin's Nanbeige lab, in English and Chinese, with a thinking mode. Its 22 layers run twice, so expect the speed of a much larger model. Experimental on the own engine: compared with llama.cpp it splits the text and builds the prompt the same way and its numbers are close, but there is no reference file to prove them; tool calls are not available there yet.",
+      "file": "Nanbeige4.3-3B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/resolve/main/Nanbeige4.3-3B-Q4_K_M.gguf",
+      "size": 2793675360, "sha256": "13e6af49c47760a4f05cb438ca6d0828ff351f937e9f3fd78ae87a54b23c67d8", "min_ram_gb": 6,
+      "native": false, "provider": "Nanbeige (BOSS Zhipin)", "released": "2026-12", "params": "4.2B", "ctx_k": 512,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "2",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "lfm2.5-1.2b", "name": "LFM2.5 1.2B Instruct (Q4_K_M)",
+      "desc": "Liquid AI's LFM2.5 1.2B Instruct: a hybrid of gated short convolutions and attention made for on-device use (under 1 GB of memory at 4 bits). The card recommends it for agentic tasks, data extraction and RAG, and not for knowledge-heavy tasks or programming. English, Arabic, Chinese, French, German, Japanese, Korean and Spanish. Tool calls work on the own engine, but a model this small often writes them wrong, and a wrong call comes back as plain text. LFM Open License v1.0: commercial use only while the annual revenue is under USD 10 million.",
+      "file": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/main/LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+      "size": 730895168, "sha256": "b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5", "min_ram_gb": 2,
+      "native": true, "provider": "Liquid AI", "released": "2026-01", "params": "1.2B", "ctx_k": 32,
+      "license": "LFM Open License v1.0 (USD 10M revenue cap)", "non_commercial": false, "langs": "8",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "ling-3.0-tiny", "name": "Ling 3.0 Tiny (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: compared with llama.cpp on the Q4_K_M file it splits the text and builds the prompt the same way and picked the same most likely next token in the four test texts, but small differences in the probabilities could not be checked against a reference file, so answers may differ. inclusionAI's Ling-3.0-tiny (7.89B parameters, a mixture of experts that mixes linear attention with latent attention, 128k context): it thinks before answering by default. The file is 4.8 GB and the computer needs about 10 GB of free RAM. Tool calls are not available on the own engine. The model card does not list its languages. MIT licence.",
+      "file": "Ling-3.0-tiny-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/resolve/main/Ling-3.0-tiny-Q4_K_M.gguf",
+      "size": 4823895104, "sha256": "a21f717779203d86b53996239c4903941858b938c50e85b03e6a981132b5621a", "min_ram_gb": 10,
+      "native": false, "provider": "inclusionAI", "released": "2026-08", "params": "7.89B", "ctx_k": 128,
+      "license": "MIT", "non_commercial": false, "langs": "2",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "muse-glimmer-1.5-30b", "name": "Muse Glimmer 1.5 30B (INT4 Q4_K)",
+      "desc": "EXPERIMENTAL on the own engine: it was written from the llama.cpp sources and never run on the real file, so answers may be wrong. Muse Glimmer 1.5 from Meta (30 billion parameters, made for agents and coding, with a thinking mode). Only text here: the picture encoder is not used. The file is 15.7 GB and the computer needs about 32 GB of RAM. Tool calls are not available on the own engine. Apache 2.0, and Meta also asks that the Muse Glimmer 1.5 Usage Policy be followed.",
+      "file": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/main/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "size": 15686273440, "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91", "min_ram_gb": 32,
+      "native": false, "provider": "Meta", "released": "2026-12", "params": "30B", "ctx_k": 1024,
+      "license": "Apache 2.0 + usage policy", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "A28 (item 128): Muse Glimmer 1.5 30B, the official Meta INT4 Q4_K file (size and SHA-256 from the Hub tree API on 2026-12-20); never run on the real file"
+    },
+    {
+      "id": "muse-glimmer-1.5-30b-iq3s", "name": "Muse Glimmer 1.5 30B (GSQ-RCO IQ3_S)",
+      "desc": "EXPERIMENTAL on the own engine: only a cut of this model was compared with llama.cpp and nobody ran this 13.4 GB file on the Buriti developers' machine, so answers may be wrong. The same Muse Glimmer 1.5 from Meta (30 billion parameters, made for agents and coding, with a thinking mode) in a much smaller file: the Institute of Science and Technology Austria chose the precision of each part of the model, about 3.2 bits per weight. Its makers measured 98.8% of the results of the original on three tests. Only text here: the picture encoder is not used. Plan for about 20 GB of RAM. Tool calls are not available on the own engine. Apache 2.0, and Meta also asks that the Muse Glimmer 1.5 Usage Policy be followed.",
+      "file": "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_S.gguf",
+      "url": "https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/resolve/main/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_S.gguf",
+      "size": 13442362880, "sha256": "646f88d3fc5837a5d1c2a5e698c26669c800ca3a693ad069301708849ea984a5", "min_ram_gb": 20,
+      "native": false, "provider": "Meta", "released": "2026-12", "params": "30B", "ctx_k": 1024,
+      "license": "Apache 2.0 + usage policy", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "A64: files of Muse Glimmer 1.5 (GSQ-RCO, ISTA-DASLab) and of Nemotron Labs Cascade 3 (bartowski); size and SHA-256 from the Hub headers (tools/add-model.js, 2026-12-26). Every tensor type of the four files has a kernel in the own engine; none of them ran on a real file (over the 5 GB limit)."
+    },
+    {
+      "id": "muse-glimmer-1.5-30b-iq2xs", "name": "Muse Glimmer 1.5 30B (GSQ-RCO IQ2_XS)",
+      "desc": "EXPERIMENTAL on the own engine: only a cut of this model was compared with llama.cpp and nobody ran this 11.0 GB file on the Buriti developers' machine, so answers may be wrong. The same Muse Glimmer 1.5 from Meta (30 billion parameters, made for agents and coding, with a thinking mode) in a much smaller file: the Institute of Science and Technology Austria chose the precision of each part of the model, about 2.5 bits per weight. Its makers measured 95.9% of the results of the original on three tests. Only text here: the picture encoder is not used. Plan for about 16 GB of RAM. Tool calls are not available on the own engine. Apache 2.0, and Meta also asks that the Muse Glimmer 1.5 Usage Policy be followed.",
+      "file": "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_XS.gguf",
+      "url": "https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/resolve/main/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_XS.gguf",
+      "size": 10989277440, "sha256": "06ad2611f6118d314d478f52d9b99bc74e58e6185b6f7fe923e3d97ce81f9484", "min_ram_gb": 16,
+      "native": false, "provider": "Meta", "released": "2026-12", "params": "30B", "ctx_k": 1024,
+      "license": "Apache 2.0 + usage policy", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "nemotron-labs-cascade-3", "name": "Nemotron Labs Cascade 3 30B-A3B (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: it uses the same hybrid layers (Mamba-2 state-space blocks) as Nemotron 3.5 Lightning, which were checked only on tiny test models, and nobody ran this 24.7 GB file on the Buriti developers' machine, so the load may fail or answers may be wrong. NVIDIA's Nemotron Labs Cascade 3: 30 billion parameters of which about 3 billion are active for each token (23 Mamba-2 layers, 6 attention layers and 23 mixture-of-experts layers), trained for agents that write code, with a context of up to 1 million tokens. The larger 4-bit file. It thinks before answering. Tool calls are not available on the own engine. Plan for about 32 GB of RAM. OpenMDW 1.1 licence: ready for commercial use, with no restriction on how it is used or on its outputs; keep the licence text if you pass the file on.",
+      "file": "Nemotron-Labs-Cascade-3-30B-A3B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF/resolve/main/Nemotron-Labs-Cascade-3-30B-A3B-Q4_K_M.gguf",
+      "size": 24725747968, "sha256": "03a38c83897fe361cd2f30dd0e53c86dcbe76049191f590ef5c2ab279415501a", "min_ram_gb": 32,
+      "native": false, "provider": "NVIDIA", "released": "2026-12", "params": "30B (3B active)", "ctx_k": 1024,
+      "license": "OpenMDW 1.1", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "nemotron-labs-cascade-3-q4-0", "name": "Nemotron Labs Cascade 3 30B-A3B (Q4_0)",
+      "desc": "EXPERIMENTAL on the own engine: it uses the same hybrid layers (Mamba-2 state-space blocks) as Nemotron 3.5 Lightning, which were checked only on tiny test models, and nobody ran this 18.3 GB file on the Buriti developers' machine, so the load may fail or answers may be wrong. NVIDIA's Nemotron Labs Cascade 3: 30 billion parameters of which about 3 billion are active for each token (23 Mamba-2 layers, 6 attention layers and 23 mixture-of-experts layers), trained for agents that write code, with a context of up to 1 million tokens. The smaller 4-bit file, a little less exact. It thinks before answering. Tool calls are not available on the own engine. Plan for about 24 GB of RAM. OpenMDW 1.1 licence: ready for commercial use, with no restriction on how it is used or on its outputs; keep the licence text if you pass the file on.",
+      "file": "Nemotron-Labs-Cascade-3-30B-A3B-Q4_0.gguf",
+      "url": "https://huggingface.co/bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF/resolve/main/Nemotron-Labs-Cascade-3-30B-A3B-Q4_0.gguf",
+      "size": 18272333056, "sha256": "5cbf353d79c5ce80c30d2ff8b55024e7f7f0391c7cdf233e061ec053b658c3c9", "min_ram_gb": 24,
+      "native": false, "provider": "NVIDIA", "released": "2026-12", "params": "30B (3B active)", "ctx_k": 1024,
+      "license": "OpenMDW 1.1", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "mistral-5-nano-iq2xxs", "name": "Mistral 5 Nano 95B-A7B (IQ2_XXS)",
+      "desc": "EXPERIMENTAL on the own engine: the code was checked on tiny test models and on the first five layers of the real file; nobody ran this 28.1 GB file on the Buriti developers' machine, so the load may fail or answers may be wrong. Mistral 5 Nano (published under the name NemoChonk Nano): 95 billion parameters, of which about 7 billion work on each token, with thinking before the answer. This file was squeezed to about 2 bits per weight by a university group (ISTA-DASLab), so it is weaker than the original. It needs an SSD or a lot of memory: on a computer with less memory than the file it reads from the disk at every word. LICENCE: Mistral 5 Ecosystem Open-Weight License, free for personal use and for most companies; a company that offers the model to others as a service, or with revenue above 1 billion US dollars in 12 months, needs a paid licence from Mistral. Images and tool calls are not available in the own engine.",
+      "file": "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XXS.gguf",
+      "url": "https://huggingface.co/ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF/resolve/main/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XXS.gguf",
+      "size": 28141301344, "sha256": "b989bc6f1353aae89e4678e8c46031fb3d699c4a245674e8d875a4c1f46b7906", "min_ram_gb": 32,
+      "native": false, "provider": "Mistral AI", "released": "2026-12", "params": "95B (7B active)", "ctx_k": 1024,
+      "license": "Mistral 5 Ecosystem Open-Weight License", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "A66: Mistral 5 Nano (architecture nemochonk). Sizes and SHA-256 from the Hub tree API, licence text read on the repository (2026-12-26)."
+    },
+    {
+      "id": "mistral-5-nano-iq3s", "name": "Mistral 5 Nano 95B-A7B (IQ3_S)",
+      "desc": "EXPERIMENTAL on the own engine: the code was checked on tiny test models and on the first five layers of the real file; nobody ran this 40.0 GB file on the Buriti developers' machine, so the load may fail or answers may be wrong. Mistral 5 Nano (published under the name NemoChonk Nano): 95 billion parameters, of which about 7 billion work on each token, with thinking before the answer. This file was squeezed to about 3 bits per weight by a university group (ISTA-DASLab), so it is weaker than the original. It needs an SSD or a lot of memory: on a computer with less memory than the file it reads from the disk at every word. LICENCE: Mistral 5 Ecosystem Open-Weight License, free for personal use and for most companies; a company that offers the model to others as a service, or with revenue above 1 billion US dollars in 12 months, needs a paid licence from Mistral. Images and tool calls are not available in the own engine.",
+      "file": "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf",
+      "url": "https://huggingface.co/ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF/resolve/main/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf",
+      "size": 39965122144, "sha256": "39f1a2f2c07d827973a198e65a7ede995d5e137cf6562e0012c11c0c21276409", "min_ram_gb": 48,
+      "native": false, "provider": "Mistral AI", "released": "2026-12", "params": "95B (7B active)", "ctx_k": 1024,
+      "license": "Mistral 5 Ecosystem Open-Weight License", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "ternary-bonsai", "name": "Ternary Bonsai 8B (Q2_0 g64)",
+      "desc": "An 8-billion-parameter model squeezed to about 2 bits per weight, so it fits in a 2.3 GB file and runs on a computer with little memory. Quality at this size is lower than a normal 4-bit file of the same model family; use it when memory is the limit. Runs in Buriti's own engine (checked against llama.cpp on one prompt set) and through llama.cpp.",
+      "file": "Ternary-Bonsai-8B-Q2_0_g64.gguf",
+      "url": "https://huggingface.co/prism-ml/Ternary-Bonsai-8B-gguf/resolve/main/Ternary-Bonsai-8B-Q2_0_g64.gguf",
+      "size": 2310125920, "sha256": "e17b298d84ee78797916ae5c2ecc8211469cc65cccfe3080cd9a9bb503fbc55e", "min_ram_gb": 4,
+      "native": true, "provider": "Prism ML", "released": "2026-04", "params": "8B", "ctx_k": 64,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "0.9.3 (item 119): Ternary Bonsai 8B, the Q2_0 file with groups of 64 weights (the published Q2_0 file uses groups of 128 and llama.cpp b13683 refuses it). Own engine compared with llama.cpp b13683 on 2026-12-24: token ids 11 of 11, chat prompts 3 of 3, same first choice in 4 of 4 texts, top-10 order 3 of 4. Size and SHA-256 from the Hub headers (tools/add-model.js, 2026-12-24). Apache 2.0."
+    },
+    {
+      "id": "nemotron-3.5-lightning-q4-0", "name": "Nemotron 3.5 Lightning 30B-A3B (Q4_0)",
+      "desc": "EXPERIMENTAL on the own engine: the hybrid layers (Mamba-2 state-space blocks) were written from the llama.cpp sources and checked only on tiny test models, and nobody could run this 18.9 GB file on the Buriti developers' machine, so the load may fail or answers may be wrong. NVIDIA's Nemotron 3.5 Lightning: 30 billion parameters of which about 3 billion are active for each token, a hybrid of 23 Mamba-2 layers, 6 attention layers and 23 mixture-of-experts layers (128 experts, 6 used), 256K context. Made for agents and long contexts. Languages: English and code, plus Spanish, French, German, Italian and Japanese. It thinks before answering (a switch in the chat template turns that off). Tool calls are not available on the own engine. Plan for about 24 GB of RAM. OpenMDW 1.1 licence: ready for commercial use, with no restriction on how it is used or on its outputs; keep the licence text if you pass the file on.",
+      "file": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf",
+      "url": "https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/main/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf",
+      "size": 18898091616, "sha256": "b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b", "min_ram_gb": 24,
+      "native": false, "provider": "NVIDIA", "released": "2026-08", "params": "30B (3B active)", "ctx_k": 256,
+      "license": "OpenMDW 1.1", "non_commercial": false, "langs": "6",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "A34 (item 131): Nemotron 3.5 Lightning 30B-A3B, two quantizations. Sizes and SHA-256 from the Hub API (`?blobs=true`) on 2026-12-21 (ggml-org Q4_0, unsloth UD-Q4_K_M). EXPERIMENTAL (NATIVE_EXPERIMENTAL): the Mamba-2 hybrid engine was written from the llama.cpp sources and checked on tiny synthetic models only; the real file (18.9 GB and up) was never run. Too big for the \"Nos ajude\" list (cut about 2.5 GB) and for a CI runner."
+    },
+    {
+      "id": "nemotron-3.5-lightning-ud-q4-k-m", "name": "Nemotron 3.5 Lightning 30B-A3B (UD-Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: the hybrid layers (Mamba-2 state-space blocks) were written from the llama.cpp sources and checked only on tiny test models, and nobody could run this 25 GB file on the Buriti developers' machine, so the load may fail or answers may be wrong. The same NVIDIA Nemotron 3.5 Lightning as the Q4_0 entry (30 billion parameters, about 3 billion active per token, 23 Mamba-2 layers, 6 attention layers and 23 mixture-of-experts layers, 256K context, English and code plus Spanish, French, German, Italian and Japanese), in the larger Unsloth dynamic 4-bit mix that keeps more of the important weights at higher precision. It thinks before answering. Tool calls are not available on the own engine. Plan for about 32 GB of RAM. OpenMDW 1.1 licence: ready for commercial use, with no restriction on how it is used or on its outputs; keep the licence text if you pass the file on.",
+      "file": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/main/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M.gguf",
+      "size": 25266255936, "sha256": "edcb5d4650796ed2fb412498de6f83b585862312c747ddb74f0ea04b22206181", "min_ram_gb": 32,
+      "native": false, "provider": "NVIDIA", "released": "2026-08", "params": "30B (3B active)", "ctx_k": 256,
+      "license": "OpenMDW 1.1", "non_commercial": false, "langs": "6",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "lfm3-1.7b", "name": "LFM3 1.7B (Q4_K_M)",
+      "desc": "Liquid AI's LFM3 1.7B (256k context): a tri-hybrid of gated short convolutions, sliding-window and global attention, post-trained for local agents, structured outputs and fine-tuning; it takes about 1 GB at 4 bits. The card does not recommend it for agentic coding or complex multi-step reasoning, and says to use retrieval or search for knowledge-heavy tasks. It writes a think block before answering. Sixteen languages: English, Arabic, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Spanish, Vietnamese, Thai, Indonesian, Hindi, Russian and Polish. Tool calls work on the own engine, but a model this small often writes them wrong, and a wrong call comes back as plain text. LFM Open License v1.0: commercial use only while the annual revenue is under USD 10 million.",
+      "file": "LFM3-1.7B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q4_K_M.gguf",
+      "size": 1099627808, "sha256": "3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4", "min_ram_gb": 3,
+      "native": true, "provider": "Liquid AI", "released": "2026-10", "params": "1.7B", "ctx_k": 256,
+      "license": "LFM Open License v1.0 (USD 10M revenue cap)", "non_commercial": false, "langs": "16",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "lfm2.5-1.2b-q8", "name": "LFM2.5 1.2B Instruct (Q8_0)",
+      "desc": "The same Liquid AI LFM2.5 1.2B Instruct as the Q4_K_M entry, in 8-bit (1.2 GB file). On a model this small the 4-bit file loses a lot of precision (its answers drift further from the original weights); the 8-bit file stays much closer to them, for a file about 70 percent larger and the same speed class. Pick it when you have the room. A hybrid of gated short convolutions and attention made for on-device use; the card recommends it for agentic tasks, data extraction and RAG, and not for knowledge-heavy tasks or programming. English, Arabic, Chinese, French, German, Japanese, Korean and Spanish. Tool calls work on the own engine, but a model this small often writes them wrong, and a wrong call comes back as plain text. LFM Open License v1.0: commercial use only while the annual revenue is under USD 10 million.",
+      "file": "LFM2.5-1.2B-Instruct-Q8_0.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/main/LFM2.5-1.2B-Instruct-Q8_0.gguf",
+      "size": 1246253888, "sha256": "f6b981dcb86917fa463f78a362320bd5e2dc45445df147287eedb85e5a30d26a", "min_ram_gb": 3,
+      "native": true, "provider": "Liquid AI", "released": "2026-01", "params": "1.2B", "ctx_k": 32,
+      "license": "LFM Open License v1.0 (USD 10M revenue cap)", "non_commercial": false, "langs": "8",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "lfm3-1.7b-q8", "name": "LFM3 1.7B (Q8_0)",
+      "desc": "The same Liquid AI LFM3 1.7B as the Q4_K_M entry, in 8-bit (1.8 GB file). On a model this small the 4-bit file loses a lot of precision (its answers drift further from the original weights); the 8-bit file stays much closer to them, for a file about 70 percent larger. Pick it when you have the room. 256k context, a tri-hybrid of gated short convolutions, sliding-window and global attention, post-trained for local agents, structured outputs and fine-tuning. The card does not recommend it for agentic coding or complex multi-step reasoning, and says to use retrieval or search for knowledge-heavy tasks. It writes a think block before answering. Sixteen languages: English, Arabic, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Spanish, Vietnamese, Thai, Indonesian, Hindi, Russian and Polish. Tool calls work on the own engine, but a model this small often writes them wrong, and a wrong call comes back as plain text. LFM Open License v1.0: commercial use only while the annual revenue is under USD 10 million.",
+      "file": "LFM3-1.7B-Q8_0.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q8_0.gguf",
+      "size": 1846238496, "sha256": "8f6b24182258205e9e01e21f1f24a1f208c1e8115578825d202ce39976af20b6", "min_ram_gb": 4,
+      "native": true, "provider": "Liquid AI", "released": "2026-10", "params": "1.7B", "ctx_k": 256,
+      "license": "LFM Open License v1.0 (USD 10M revenue cap)", "non_commercial": false, "langs": "16",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "lfm2-8b-a1b", "name": "LFM2 8B-A1B (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: the loader and the routed layers (sigmoid router with a correction bias, top-k, normalised weights) were written from the llama.cpp sources and checked only against small synthetic models and a reference written from the rule; they never ran on this real file and were never compared with llama.cpp, so answers may be wrong. Liquid AI's LFM2-8B-A1B: a mixture of 32 experts (4 used per token, about 1B parameters active) in a hybrid of gated short convolutions and attention, made for on-device use. It runs about as fast as a 1B model but needs room for all 8.3B parameters: the file is 5.0 GB and the computer needs about 10 GB of free RAM. English, Arabic, Chinese, French, German, Japanese, Korean and Spanish. Tool calls are not available on the own engine for this model. LFM Open License v1.0: commercial use only while the annual revenue is under USD 10 million.",
+      "file": "LFM2-8B-A1B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM2-8B-A1B-GGUF/resolve/main/LFM2-8B-A1B-Q4_K_M.gguf",
+      "size": 5044779712, "sha256": "d2185b22630fc68043dac7182f12e86e5ad14990229a90b6c9ad3f4421ddaf82", "min_ram_gb": 10,
+      "native": false, "provider": "Liquid AI", "released": "2025-10", "params": "8.3B", "ctx_k": 128,
+      "license": "LFM Open License v1.0 (USD 10M revenue cap)", "non_commercial": false, "langs": "8",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "A35 (item 99): LFM2-MoE rows, EXPERIMENTAL (native: false); sizes and SHA-256 from the Hugging Face API (blobs=true, lfs.sha256) on 2026-12-21; never run on the real files"
+    },
+    {
+      "id": "lfm2.5-8b-a1b", "name": "LFM2.5 8B-A1B (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: the loader and the routed layers (sigmoid router with a correction bias, top-k, normalised weights) were written from the llama.cpp sources and checked only against small synthetic models and a reference written from the rule; they never ran on this real file and were never compared with llama.cpp, so answers may be wrong. Liquid AI's LFM2.5-8B-A1B, the newer version of LFM2-8B-A1B (32 experts, 4 used per token, about 1B parameters active, hybrid of gated short convolutions and attention, 128k context, a larger vocabulary). The file is 5.2 GB and the computer needs about 10 GB of free RAM. English, Arabic, Chinese, French, German, Japanese, Korean and Spanish. Tool calls are not available on the own engine for this model. LFM Open License v1.0: commercial use only while the annual revenue is under USD 10 million.",
+      "file": "LFM2.5-8B-A1B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/main/LFM2.5-8B-A1B-Q4_K_M.gguf",
+      "size": 5155564768, "sha256": "4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0", "min_ram_gb": 10,
+      "native": false, "provider": "Liquid AI", "released": "2026-05", "params": "8.5B", "ctx_k": 128,
+      "license": "LFM Open License v1.0 (USD 10M revenue cap)", "non_commercial": false, "langs": "8",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "lfm2.5-24b-a2b", "name": "LFM2.5 24B-A2B (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: the loader and the routed layers (sigmoid router with a correction bias, top-k, normalised weights) were written from the llama.cpp sources and checked only against small synthetic models and a reference written from the rule; they never ran on this real file and were never compared with llama.cpp, so answers may be wrong. Liquid AI's LFM2.5-24B-A2B (64 experts, 4 used per token, about 2B parameters active, 40 layers, 128k context). Heavy to load: the file is 14.5 GB and the computer needs about 20 GB of free RAM, and nothing was tried at all on a file of this size. English, Arabic, Chinese, French, German, Japanese, Korean, Spanish, Portuguese and Italian. Tool calls are not available on the own engine for this model. LFM Open License v1.0: commercial use only while the annual revenue is under USD 10 million.",
+      "file": "LFM2.5-24B-A2B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM2.5-24B-A2B-GGUF/resolve/main/LFM2.5-24B-A2B-Q4_K_M.gguf",
+      "size": 14526258464, "sha256": "d3334405b96228eb9908cdebb5c6194908f2da64282bda852afc3a3910c64e7d", "min_ram_gb": 20,
+      "native": false, "provider": "Liquid AI", "released": "2026-10", "params": "24B", "ctx_k": 128,
+      "license": "LFM Open License v1.0 (USD 10M revenue cap)", "non_commercial": false, "langs": "10",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "ornith-1.5-9b", "name": "Ornith 1.5 9B (Q4_K_M)",
+      "desc": "A 9B reasoning model tuned for terminal coding agents, with a 262k context. Heavy: a 5.8 GB file.",
+      "file": "Ornith-1.5-9B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF/resolve/main/Ornith-1.5-9B-Q4_K_M.gguf",
+      "size": 5780090816, "sha256": "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6", "min_ram_gb": 8,
+      "native": true, "provider": "Ornith", "released": "2026-08", "params": "9B", "ctx_k": 256,
+      "license": "MIT", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gigachat3.1-10b", "name": "GigaChat 3.1 10B-A1.8B (Q4_K_M)",
+      "desc": "ai-sage's GigaChat 3.1, a mixture of experts (10B in total, 1.8B active) for fast multilingual assistants, strong in Russian and English, with a 262k context. Heavy: a 6.5 GB file.",
+      "file": "GigaChat3.1-10B-A1.8B-q4_K_M.gguf",
+      "url": "https://huggingface.co/ai-sage/GigaChat3.1-10B-A1.8B-GGUF/resolve/main/GigaChat3.1-10B-A1.8B-q4_K_M.gguf",
+      "size": 6474702976, "sha256": "68a8732fb5cee04f83ebffd7924e15c534d4442c5a43d2ba9e2041fe310b8deb", "min_ram_gb": 8,
+      "native": true, "provider": "ai-sage", "released": "2026-03", "params": "10B (1.8B active)", "ctx_k": 256,
+      "license": "MIT", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "minicpm5-1b", "name": "MiniCPM 5 1B (Q4_K_M)",
+      "desc": "OpenBMB's tiny MiniCPM 5 (1.1B, 131k context) with a thinking mode. English and Chinese.",
+      "file": "MiniCPM5-1B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/openbmb/MiniCPM5-1B-GGUF/resolve/main/MiniCPM5-1B-Q4_K_M.gguf",
+      "size": 688065920, "sha256": "81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa", "min_ram_gb": 2,
+      "native": true, "provider": "OpenBMB", "released": "2026-05", "params": "1.1B", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "2",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "jan-v3.5-4b", "name": "Jan v3.5 4B (Q4_K_M)",
+      "desc": "Jan's 4B model, a fine-tune of Qwen3-4B (262k context) with a casual voice and better math reasoning. English.",
+      "file": "Jan-v3.5-4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/janhq/Jan-v3.5-4B-gguf/resolve/main/Jan-v3.5-4B-Q4_K_M.gguf",
+      "size": 2716066656, "sha256": "2f5305d93100ad9105eeb47c45ef1af99ba6d568c734fc267b0628b3be41c07a", "min_ram_gb": 5,
+      "native": true, "provider": "Jan (Menlo Research)", "released": "2026-03", "params": "4B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gemma3-1b", "name": "Gemma 3 1B Instruct (Q4_K_M)",
+      "desc": "Google's small text-only model: summaries, questions and simple reasoning.",
+      "file": "gemma-3-1b-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf",
+      "size": 806058240, "sha256": "8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135", "min_ram_gb": 2,
+      "native": true, "provider": "Google DeepMind", "released": "2025-03", "params": "1.0B", "ctx_k": 32,
+      "license": "Gemma Terms of Use", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "llama3.2-1b", "name": "Llama 3.2 1B Instruct (Q4_K_M)",
+      "desc": "Small, multilingual, good everyday balance.",
+      "file": "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+      "size": 807694464, "sha256": "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83", "min_ram_gb": 3,
+      "native": true, "provider": "Meta", "released": "2024-09", "params": "1.23B", "ctx_k": 128,
+      "license": "Llama 3.2 Community", "non_commercial": false, "langs": "8",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "tinyllama-1.1b", "name": "TinyLlama 1.1B Chat v1.0 (Q4_K_M)",
+      "desc": "Tiny English chat model (1.1B, 2K context) for very small computers. It makes many mistakes.",
+      "file": "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
+      "url": "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
+      "size": 668788096, "sha256": "9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0", "min_ram_gb": 2,
+      "native": true, "provider": "TinyLlama project", "released": "2023-12", "params": "1.1B", "ctx_k": 2,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D235: compared with llama.cpp on 2026-12-11 (token ids, logits on the F16 control and on the quantized file): passed, so native"
+    },
+    {
+      "id": "mobilellama-1.4b", "name": "MobileLLaMA 1.4B Chat (Q4_K_M)",
+      "desc": "Small English chat model (1.4B, 2K context) made for phones. It makes many mistakes.",
+      "file": "MobileLLaMA-1.4B-Chat.Q4_K_M.gguf",
+      "url": "https://huggingface.co/Felladrin/gguf-MobileLLaMA-1.4B-Chat/resolve/main/MobileLLaMA-1.4B-Chat.Q4_K_M.gguf",
+      "size": 834055840, "sha256": "79054db05e15177e2261228650b2a49e1c04b32d65d33c1531dddac2169bc807", "min_ram_gb": 3,
+      "native": true, "provider": "Meituan", "released": "2023-12", "params": "1.4B", "ctx_k": 2,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D234: comparison pending; the file has no chat template, the engine uses the Vicuna format"
+    },
+    {
+      "id": "mobilellama-2.7b", "name": "MobileLLaMA 2.7B Chat (Q4_K_S)",
+      "desc": "English chat model (2.7B, 2K context) made for phones. It makes many mistakes.",
+      "file": "mobilellama-2.7B-Q4_K_S.gguf",
+      "url": "https://huggingface.co/21world/MobileLLaMA-2.7B-Chat.GGUF/resolve/main/mobilellama-2.7B-Q4_K_S.gguf",
+      "size": 1554185024, "sha256": "a81b012e703b6cc64f1e7bfbc326021916bbeb9e946adb14103cde6c9b4d8436", "min_ram_gb": 4,
+      "native": true, "provider": "Meituan", "released": "2023-12", "params": "2.7B", "ctx_k": 2,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D234: comparison pending; community GGUF (21world), no chat template, Vicuna format"
+    },
+    {
+      "id": "qwen3-1.7b", "name": "Qwen 3 1.7B (Q4_K_M)",
+      "desc": "A stronger Qwen 3 with the \"thinking\" mode: it reasons inside <think> tags before answering.",
+      "file": "Qwen3-1.7B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
+      "size": 1107409472, "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897", "min_ram_gb": 4,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2025-04", "params": "2.0B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen2.5-coder-0.5b", "name": "Qwen2.5-Coder 0.5B Instruct (Q4_K_M)",
+      "desc": "Tiny code model for weak computers: short snippets and simple questions about code. It makes more mistakes than the larger coder models.",
+      "file": "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
+      "size": 491400064, "sha256": "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32", "min_ram_gb": 2,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2024-11", "params": "0.49B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "Official Qwen GGUF (Apache 2.0, not gated; size and SHA-256 from X-Linked-Size/X-Linked-ETag, 2026-12-19). `native: true` because the architecture (qwen2) is the one of the validated 0.5B Instruct and 1.5B Coder; THIS file was not downloaded nor compared with llama.cpp."
+    },
+    {
+      "id": "qwen2.5-coder-1.5b", "name": "Qwen2.5-Coder 1.5B Instruct (Q4_K_M)",
+      "desc": "Small code-focused model for programming help on modest PCs.",
+      "file": "Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf",
+      "size": 986048800, "sha256": "f530705d447660a4336c329981af164b471b60b974b1d808d57e8ec9fe23b239", "min_ram_gb": 3,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2024-09", "params": "1.54B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen2.5-coder-1.5b-base", "name": "Qwen2.5-Coder 1.5B Base (Q8_0)",
+      "desc": "Base (not chat) code model made for editor autocomplete (fill-in-the-middle). For chat use the Instruct version.",
+      "file": "qwen2.5-coder-1.5b-q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/Qwen2.5-Coder-1.5B-Q8_0-GGUF/resolve/main/qwen2.5-coder-1.5b-q8_0.gguf",
+      "size": 1646573056, "sha256": "29871c94d15727a6e243f79a37113d4ae625a6215b5e800bf41a23af2da32832", "min_ram_gb": 4,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2024-09", "params": "1.54B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "Versão BASE (não Instruct) do Coder: a melhor para autocompletar (FIM) no editor. O Qwen não publica GGUF do base; o arquivo é o Q8_0 OFICIAL da organização do llama.cpp (ggml-org), Apache 2.0, sem acesso restrito (tamanho e SHA-256 conferidos pelo dono em X-Linked-Size/X-Linked-ETag e na API de árvore do repositório). Q8_0 é maior que o Q4_K_M (~1,6 GB) e um pouco mais lento no motor próprio (fora do caminho reempacotado), mas quase sem perdas. `native: true` porque o dtype Q8_0 e a arquitetura (a MESMA do Instruct já validado, D41) são suportados. Paridade DESTE arquivo com o llama.cpp (23/11/2026, SHA-256 conferido): ids de token idênticos em 11 de 11 textos, prompts de chat idênticos nas 3 conversas, top-1 igual em 4 de 4 textos e diferença média de logprob 0,05 a 0,12 (ruído de ativação int8). NÃO coberto: preenchimento no meio (FIM) de ponta a ponta com um editor real."
+    },
+    {
+      "id": "qwen2.5-1.5b", "name": "Qwen 2.5 1.5B Instruct (Q4_K_M)",
+      "desc": "Recommended starting point: good quality for its size.",
+      "file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "size": 1117320736, "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e", "min_ram_gb": 4,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2024-09", "params": "1.54B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "29+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "starcoder2-3b", "name": "StarCoder2 3B (Q4_K_M)",
+      "desc": "Code completion model, not chat-tuned: it continues code, it does not follow instructions.",
+      "file": "starcoder2-3b-Q4_K_M.gguf",
+      "url": "https://huggingface.co/second-state/StarCoder2-3B-GGUF/resolve/main/starcoder2-3b-Q4_K_M.gguf",
+      "size": 1848976448, "sha256": "d8fb39287a463549b80d97473b0a7595c3a5a6da3ae2604ca33906a1a43f7175", "min_ram_gb": 4,
+      "native": true, "provider": "BigCode", "released": "2024-02", "params": "3B", "ctx_k": 0,
+      "license": "BigCode OpenRAIL-M v1", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D51: autoverificações passaram (referência f64, dentes, lote == token a token, arquivo real). Paridade com o llama.cpp (23/11/2026): ids de token idênticos em 11 de 11 textos (com --override-kv tokenizer.ggml.pre=str:starcoder, porque o arquivo não traz esse campo) e top-1 igual em 4 de 4 textos, diferença média de logprob 0,06 a 0,16. PENDENTE: controle F16/Q8_0 do 3B (a prova estrita da arquitetura, princípio 2 do CLAUDE.md)."
+    },
+    {
+      "id": "granite-3.1-3b-moe", "name": "Granite 3.1 3B A800M MoE (Q4_K_M)",
+      "desc": "Mixture-of-experts: only some of its experts work on each word.",
+      "file": "granite-3.1-3b-a800m-instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/granite-3.1-3b-a800m-instruct-GGUF/resolve/main/granite-3.1-3b-a800m-instruct-Q4_K_M.gguf",
+      "size": 2016888384, "sha256": "48e0edcd578fd4462f26127f04c651d0e650741110185297741089aea01a82b3", "min_ram_gb": 6,
+      "native": true, "provider": "IBM", "released": "2024-12", "params": "3.3B", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gemma2-2b", "name": "Gemma 2 2B Instruct (Q4_K_M)",
+      "desc": "Google's small text-only model: summaries, questions and simple reasoning.",
+      "file": "gemma-2-2b-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf",
+      "size": 1708582752, "sha256": "e0aee85060f168f0f2d8473d7ea41ce2f3230c1bc1374847505ea599288a7787", "min_ram_gb": 4,
+      "native": true, "provider": "Google DeepMind", "released": "2024-07", "params": "2.6B", "ctx_k": 8,
+      "license": "Gemma Terms of Use", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D94: arquitetura/tokenizador suportados pelo motor próprio, mas AINDA SEM a comparação com o llama.cpp (ids e logits); `native` só vira `true` depois dela."
+    },
+    {
+      "id": "llama3.2-3b", "name": "Llama 3.2 3B Instruct (Q4_K_M)",
+      "desc": "Better answers, slower on weak CPUs. Eight officially supported languages: English, German, French, Italian, Portuguese, Hindi, Spanish and Thai.",
+      "file": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+      "size": 2019377696, "sha256": "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff", "min_ram_gb": 6,
+      "native": true, "provider": "Meta", "released": "2024-09", "params": "3.21B", "ctx_k": 128,
+      "license": "Llama 3.2 Community", "non_commercial": false, "langs": "8",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "phi-3.1-mini", "name": "Phi-3.1 mini 4k Instruct (Q4_K_M)",
+      "desc": "Microsoft's compact model, strong at reasoning and math for its size. English-focused.",
+      "file": "Phi-3.1-mini-4k-instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Phi-3.1-mini-4k-instruct-GGUF/resolve/main/Phi-3.1-mini-4k-instruct-Q4_K_M.gguf",
+      "size": 2393232096, "sha256": "d6d25bf078321bea4a079c727b273cb0b5a2e0b4cf3add0f7a2c8e43075c414f", "min_ram_gb": 4,
+      "native": true, "provider": "Microsoft", "released": "2024-06", "params": "3.8B", "ctx_k": 4,
+      "license": "MIT", "non_commercial": false, "langs": "EN",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "phi-3.5-mini", "name": "Phi-3.5 mini Instruct (Q4_K_M)",
+      "desc": "Microsoft's compact model with 128K context and multilingual support.",
+      "file": "Phi-3.5-mini-instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/main/Phi-3.5-mini-instruct-Q4_K_M.gguf",
+      "size": 2393232672, "sha256": "e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5", "min_ram_gb": 4,
+      "native": true, "provider": "Microsoft", "released": "2024-08", "params": "3.8B", "ctx_k": 128,
+      "license": "MIT", "non_commercial": false, "langs": "23",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "phi-4-mini", "name": "Phi-4-mini Instruct (Q4_K_M)",
+      "desc": "Microsoft's newer compact model: reasoning, function calling, 128K context.",
+      "file": "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/microsoft_Phi-4-mini-instruct-GGUF/resolve/main/microsoft_Phi-4-mini-instruct-Q4_K_M.gguf",
+      "size": 2491874688, "sha256": "01999f17c39cc3074afae5e9c539bc82d45f2dd7faa3917c66cbef76fce8c0c2", "min_ram_gb": 4,
+      "native": true, "provider": "Microsoft", "released": "2025-02", "params": "3.8B", "ctx_k": 128,
+      "license": "MIT", "non_commercial": false, "langs": "23",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gemma3-4b", "name": "Gemma 3 4B Instruct (Q4_K_M)",
+      "desc": "Google's mid-size model, text only here. Multilingual support in over 140 languages (the model card gives no list).",
+      "file": "gemma-3-4b-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf",
+      "size": 2489894016, "sha256": "04a43a22e8d2003deda5acc262f68ec1005fa76c735a9962a8c77042a74a7d19", "min_ram_gb": 6,
+      "native": true, "provider": "Google DeepMind", "released": "2025-02", "params": "4.3B", "ctx_k": 128,
+      "license": "Gemma Terms of Use", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gemma4-e2b", "name": "Gemma 4 E2B Instruct (Q4_K_M)",
+      "desc": "Google's small Gemma 4 for modest computers: 5.1B parameters with about 2.3B effective ones (per-layer embeddings that are only looked up), 128K context, text, pictures and audio clips (up to 30 s). EXPERIMENTAL in the own engine: on the real E2B file the tokens, the chat prompt and the top answer equal llama.cpp, but the numbers are not proven to the strict level yet. Pictures and audio work once the extra file (mmproj) is downloaded: on this model one synthetic picture got the same answer as in llama.cpp, and one 11-second English clip was transcribed identically (after two fixes); photographs, other languages and long audio were not checked. The optional thinking mode is not available in the own engine. Downloads the extra file (mmproj) too. Apache 2.0 licence.",
+      "file": "gemma-4-E2B-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf",
+      "size": 3106738272, "sha256": "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8", "min_ram_gb": 4,
+      "native": false, "provider": "Google DeepMind", "released": "2026-04", "params": "5.1B (2.3B effective)", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "140+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gemma4-e4b", "name": "Gemma 4 E4B Instruct (Q4_K_M)",
+      "desc": "Google's mid-size Gemma 4 for 8 GB computers: 8B parameters with about 4.5B effective ones, 128K context, text, pictures and audio clips (up to 30 s). EXPERIMENTAL in the own engine: on the real E4B file the top answer equaled llama.cpp on five texts, but the numbers differ by more than is usual for this quantization and there is no unquantized reference to say which engine is closer. Pictures and audio work once the extra file (mmproj) is downloaded, but they were checked only on the smaller E2B, not on this size. The optional thinking mode is not available in the own engine. Downloads the extra file (mmproj) too. Apache 2.0 licence.",
+      "file": "gemma-4-E4B-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf",
+      "size": 4977171584, "sha256": "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87", "min_ram_gb": 8,
+      "native": false, "provider": "Google DeepMind", "released": "2026-04", "params": "8B (4.5B effective)", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "140+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gemma4-12b", "name": "Gemma 4 12B Instruct (Q4_K_M)",
+      "desc": "Google's 12B Gemma 4 (the unified model, announced in June 2026) for 16 GB computers, 256K context, text chat here. The sliding-window layers keep only their window, so a long context costs little memory. In the own engine it was compared with llama.cpp: the tokens and the chat prompt are identical. The numbers differ, and on three short texts with a smaller file both engines were equally far from the same file calculated without rounding. The optional thinking mode, pictures and audio are not available for this size in the own engine and were not checked. Apache 2.0 licence.",
+      "file": "gemma-4-12b-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/gemma-4-12b-it-Q4_K_M.gguf",
+      "size": 7121861440, "sha256": "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42", "min_ram_gb": 16,
+      "native": true, "provider": "Google DeepMind", "released": "2026-06", "params": "12B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "140+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gemma4-26b-a4b", "name": "Gemma 4 26B A4B Instruct (QAT Q4_0)",
+      "desc": "Google's 26B Gemma 4 mixture of experts (128 experts, 8 work on each word, about 4B active parameters), 256K context, text chat here. The file is 14.4 GB: a 16 GB computer runs it by reading the experts from the disk as needed, which is slow (a 32 GB computer keeps it all in memory). EXPERIMENTAL in the own engine: implemented and tested against a synthetic reference only, never run on the real file and not compared with llama.cpp; the optional thinking mode, images and audio are not available in the own engine. Apache 2.0 licence.",
+      "file": "gemma-4-26B_q4_0-it.gguf",
+      "url": "https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/main/gemma-4-26B_q4_0-it.gguf",
+      "size": 14439363584, "sha256": "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d", "min_ram_gb": 16,
+      "native": false, "provider": "Google DeepMind", "released": "2026-04", "params": "26B (4B active)", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "140+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "A20 draft: Gemma 4 26B-A4B (mixture of experts), Google's own QAT Q4_0 file (Apache 2.0 repository, not gated). Size and SHA-256 from the Hugging Face tree API (read 2026-12-17). Nothing ran on the real file (14.4 GB, above the 5 GB limit of the development machine): experimental until a comparison."
+    },
+    {
+      "id": "qwen3-4b", "name": "Qwen 3 4B (Q4_K_M)",
+      "desc": "A stronger Qwen 3 with the \"thinking\" mode: it reasons inside <think> tags before answering.",
+      "file": "Qwen3-4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+      "size": 2497280256, "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5", "min_ram_gb": 6,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2025-04", "params": "4.0B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "olmoe-1b-7b", "name": "OLMoE 1B-7B Instruct (Q4_K_M)",
+      "desc": "Mixture-of-experts: only some of its experts work on each word.",
+      "file": "OLMoE-1B-7B-0125-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/allenai/OLMoE-1B-7B-0125-Instruct-GGUF/resolve/main/OLMoE-1B-7B-0125-Instruct-Q4_K_M.gguf",
+      "size": 4213512192, "sha256": "4ddc0e53159ed512b8dd67914a66e27bc618f694672ba43a9a0454eabd9c684f", "min_ram_gb": 8,
+      "native": true, "provider": "Ai2", "released": "2025-01", "params": "6.9B", "ctx_k": 4,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "mistral-7b-v0.3", "name": "Mistral 7B Instruct v0.3 (Q4_K_M)",
+      "desc": "A large 7B model: the best answers in this list, but heavy for most CPUs. Languages: its model card names none, so Buriti does not claim any.",
+      "file": "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Mistral-7B-Instruct-v0.3-GGUF/resolve/main/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf",
+      "size": 4372812000, "sha256": "1270d22c0fbb3d092fb725d4d96c457b7b687a5f5a715abe1e818da303e562b6", "min_ram_gb": 8,
+      "native": true, "provider": "Mistral AI", "released": "2024-05", "params": "7.25B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "starcoder2-7b", "name": "StarCoder2 7B (Q4_K_M)",
+      "desc": "Code completion model, not chat-tuned: it continues code, it does not follow instructions.",
+      "file": "starcoder2-7b-Q4_K_M.gguf",
+      "url": "https://huggingface.co/second-state/StarCoder2-7B-GGUF/resolve/main/starcoder2-7b-Q4_K_M.gguf",
+      "size": 4402887488, "sha256": "d6d6e50fa0c240bb5ea13bae6c06e7d3dbb689b0edc55b3610c867c44d9baa7b", "min_ram_gb": 8,
+      "native": true, "provider": "BigCode", "released": "2024-02", "params": "7B", "ctx_k": 0,
+      "license": "BigCode OpenRAIL-M v1", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D94: arquitetura/tokenizador suportados pelo motor próprio, mas AINDA SEM a comparação com o llama.cpp (ids e logits); `native` só vira `true` depois dela."
+    },
+    {
+      "id": "qwen2.5-7b", "name": "Qwen 2.5 7B Instruct (Q4_K_M)",
+      "desc": "A large model: better answers, but heavy for most CPUs.",
+      "file": "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+      "size": 4683074240, "sha256": "65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423", "min_ram_gb": 8,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2024-09", "params": "7.6B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "29+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "llama3.1-8b", "name": "Llama 3.1 8B Instruct (Q4_K_M)",
+      "desc": "A large model: better answers, but heavy for most CPUs.",
+      "file": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+      "size": 4920739232, "sha256": "7b064f5842bf9532c91456deda288a1b672397a54fa729aa665952863033557c", "min_ram_gb": 10,
+      "native": true, "provider": "Meta", "released": "2024-07", "params": "8.03B", "ctx_k": 128,
+      "license": "Llama 3.1 Community", "non_commercial": false, "langs": "8",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3-8b", "name": "Qwen 3 8B (Q4_K_M)",
+      "desc": "A stronger Qwen 3 with the \"thinking\" mode: it reasons inside <think> tags before answering.",
+      "file": "Qwen3-8B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
+      "size": 5027783488, "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", "min_ram_gb": 10,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2025-04", "params": "8.2B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gemma2-9b", "name": "Gemma 2 9B Instruct (Q4_K_M)",
+      "desc": "A large model: better answers, but heavy for most CPUs.",
+      "file": "gemma-2-9b-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/gemma-2-9b-it-GGUF/resolve/main/gemma-2-9b-it-Q4_K_M.gguf",
+      "size": 5761057728, "sha256": "13b2a7b4115bbd0900162edcebe476da1ba1fc24e718e8b40d32f6e300f56dfe", "min_ram_gb": 10,
+      "native": true, "provider": "Google DeepMind", "released": "2024-06", "params": "9.2B", "ctx_k": 8,
+      "license": "Gemma Terms of Use", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D94: arquitetura/tokenizador suportados pelo motor próprio, mas AINDA SEM a comparação com o llama.cpp (ids e logits); `native` só vira `true` depois dela."
+    },
+    {
+      "id": "qwen2.5-coder-7b", "name": "Qwen2.5-Coder 7B Instruct (Q4_K_M)",
+      "desc": "Large code-focused model: strong coding help, but heavy for most CPUs.",
+      "file": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+      "size": 4683074336, "sha256": "1664fccab734674a50763490a8c6931b70e3f2f8ec10031b54806d30e5f956b6", "min_ram_gb": 8,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2024-09", "params": "7.61B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "mistral-nemo-12b", "name": "Mistral Nemo 12B Instruct (Q4_K_M)",
+      "desc": "A large model: better answers, but heavy for most CPUs. Multilingual: its model card lists no languages (its benchmarks cover French, German, Spanish, Italian, Portuguese, Russian, Chinese and Japanese).",
+      "file": "Mistral-Nemo-Instruct-2407-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Mistral-Nemo-Instruct-2407-GGUF/resolve/main/Mistral-Nemo-Instruct-2407-Q4_K_M.gguf",
+      "size": 7477208192, "sha256": "7c1a10d202d8788dbe5628dc962254d10654c853cae6aaeca0618f05490d4a46", "min_ram_gb": 12,
+      "native": true, "provider": "Mistral AI", "released": "2024-07", "params": "12.2B", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D94: arquitetura/tokenizador suportados pelo motor próprio, mas AINDA SEM a comparação com o llama.cpp (ids e logits); `native` só vira `true` depois dela."
+    },
+    {
+      "id": "starcoder2-15b-instruct", "name": "StarCoder2 15B Instruct v0.1 (Q4_K_M)",
+      "desc": "Very large code model that follows single-turn coding instructions. Needs a lot of RAM.",
+      "file": "starcoder2-15b-instruct-v0.1-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/starcoder2-15b-instruct-v0.1-GGUF/resolve/main/starcoder2-15b-instruct-v0.1-Q4_K_M.gguf",
+      "size": 9860188864, "sha256": "4b8601ea66f93794d70ae54329508d4a7dc6ea83165ca54f99a159fb7a755d0b", "min_ram_gb": 16,
+      "native": true, "provider": "BigCode", "released": "2024-04", "params": "15B", "ctx_k": 0,
+      "license": "BigCode OpenRAIL-M v1", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D56: paridade com o llama.cpp (23/11/2026): ids de token idênticos em 11 de 11 textos e nos prompts de chat sem sistema (com --override-kv tokenizer.ggml.pre=str:starcoder), top-1 igual em 5 de 5 textos, diferença média de logprob 0,044 a 0,059. Sem controle Q8_0/F16 (não cabe na RAM de 16 GB). Lento: ~1,4 tok/s de geração no i7-7500U; carga a frio ~12 min."
+    },
+    {
+      "id": "phi-4", "name": "Phi-4 14B (Q4_K_M)",
+      "desc": "A large model: better answers, but heavy for most CPUs.",
+      "file": "phi-4-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/phi-4-GGUF/resolve/main/phi-4-Q4_K_M.gguf",
+      "size": 9053114816, "sha256": "009aba717c09d4a35890c7d35eb59d54e1dba884c7c526e7197d9c13ab5911d9", "min_ram_gb": 16,
+      "native": true, "provider": "Microsoft", "released": "2024-12", "params": "14.7B", "ctx_k": 16,
+      "license": "MIT", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "mistral-small-24b", "name": "Mistral Small 24B Instruct 2501 (Q4_K_M)",
+      "desc": "A large model: better answers, but heavy for most CPUs.",
+      "file": "Mistral-Small-24B-Instruct-2501-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Mistral-Small-24B-Instruct-2501-GGUF/resolve/main/Mistral-Small-24B-Instruct-2501-Q4_K_M.gguf",
+      "size": 14333908672, "sha256": "d1a6d049f09730c3f8ba26cf6b0b60c89790b5fdafa9a59c819acdfe93fffd1b", "min_ram_gb": 24,
+      "native": true, "provider": "Mistral AI", "released": "2025-01", "params": "23.6B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D94: arquitetura/tokenizador suportados pelo motor próprio, mas AINDA SEM a comparação com o llama.cpp (ids e logits); `native` só vira `true` depois dela."
+    },
+    {
+      "id": "qwen3-30b-moe", "name": "Qwen 3 30B A3B MoE (Q4_K_M)",
+      "desc": "Mixture-of-experts: only some of its experts work on each word.",
+      "file": "Qwen3-30B-A3B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-30B-A3B-GGUF/resolve/main/Qwen3-30B-A3B-Q4_K_M.gguf",
+      "size": 18556685824, "sha256": "0d003f6662faee786ed5da3e31b29c978de5ae5d275c8794c606a7f3c01aa8f5", "min_ram_gb": 24,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2025-04", "params": "30.5B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "voxtral-mini-3b", "name": "Voxtral Mini 3B 2507 (Q4_K_M, hears audio)",
+      "desc": "Mistral's speech model: transcribes, translates and answers questions about audio. Downloads the audio encoder (mmproj) too.",
+      "file": "Voxtral-Mini-3B-2507-Q4_K_M.gguf",
+      "url": "https://huggingface.co/ggml-org/Voxtral-Mini-3B-2507-GGUF/resolve/main/Voxtral-Mini-3B-2507-Q4_K_M.gguf",
+      "size": 2473001920, "sha256": "4705be8ec22ca23d12632f4b4a3691faa95917d90a06d3cf3c3ec0e91958f1a8", "min_ram_gb": 6,
+      "native": true, "provider": "Mistral AI", "released": "2025-07", "params": "4.0B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "8",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D99: audio model (llama.cpp only for now). Size and SHA-256 from the Hugging Face tree API (2026-11-30). `min_ram_gb` is an ESTIMATE (2.5 GB model + 0.7 GB audio encoder + context), not measured."
+    },
+    {
+      "id": "smolvlm-500m", "name": "SmolVLM 500M Instruct (Q8_0, sees images)",
+      "desc": "Tiny vision-language model: ask questions about a photo. Own engine only; downloads the image encoder (mmproj) too.",
+      "file": "smolvlm-500m-instruct-q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/SmolVLM-500M-Instruct-Q8_0.gguf",
+      "size": 436806912, "sha256": "9d4612de6a42214499e301494a3ecc2be0abdd9de44e663bda63f1152fad1bf4", "min_ram_gb": 2,
+      "native": true, "provider": "Hugging Face (HuggingFaceTB)", "released": "2025-01", "params": "0.5B", "ctx_k": 8,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3vl-2b", "name": "Qwen3-VL 2B Instruct (Q4_K_M, sees images)",
+      "desc": "Ask about photos of documents, receipts and screens. Images are read only by Buriti's own engine (experimental); with llama.cpp it chats with text only. Downloads the image encoder (mmproj) too.",
+      "file": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main/Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+      "size": 1107409952, "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae", "min_ram_gb": 4,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2025-10", "params": "2.1B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "30+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D105: Qwen3-VL on the own engine, not yet compared with llama.cpp (hence `native: false`). Sizes and SHA-256 of the official Qwen/Qwen3-VL-2B-Instruct-GGUF files (Hugging Face tree API, checked against the downloaded files, 2026-11-30). `min_ram_gb` is an estimate."
+    },
+    {
+      "id": "glm-ocr", "name": "GLM-OCR (Q8_0, reads documents)",
+      "desc": "Small OCR model: turns scans and photos of documents, tables and formulas into text. Runs through llama.cpp and also runs experimentally in Buriti's own engine (not validated enough to be the default); downloads the image encoder (mmproj) too.",
+      "file": "GLM-OCR-Q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/main/GLM-OCR-Q8_0.gguf",
+      "size": 950433408, "sha256": "45bc244a6446aff850521dc41f18bc8d7105ad5f0c2c8c28af04e7cc4f4d50b1", "min_ram_gb": 4,
+      "native": false, "provider": "Z.ai (Zhipu AI)", "released": "2026-02", "params": "0.9B", "ctx_k": 128,
+      "license": "MIT", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D125 (2026-12-01): six entries added from files downloaded and SHA-256 checked after download. Sizes and SHA-256 come from the Hugging Face API (`?blobs=true`, LFS hash) and match the downloaded files. ALL of them are `native: false`: the own engine does not support glm4, gemma-embedding or bert, and for gemma3 (TranslateGemma), llama (Granite Docling) and the gpt-oss architecture the token ids and logits were NOT compared with llama.cpp (CLAUDE.md principle 5). `min_ram_gb` values are estimates, not measured. None was loaded in llama.cpp by the agent (third-party binary): see tools/ or the load-check script of the main session.  GLM-OCR (Z.ai / Zhipu, MIT): document OCR. Vision comes from the `mmproj` companion (projector `glm4v`); the own engine reads neither the architecture nor this projector, so images work only with llama.cpp."
+    },
+    {
+      "id": "granite-docling-258m", "name": "Granite Docling 258M (Q8_0, reads documents)",
+      "desc": "Tiny document model (0.26B): reads the text of a page image and writes it with position tags (<loc_..>), meant to produce structured DocTags. Only tried on one synthetic page, where it missed the title and flattened a table: do not count on headings, table structure or on every line of a page being read. Downloads the image encoder (mmproj) too.",
+      "file": "granite-docling-258M-Q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/granite-docling-258M-GGUF/resolve/main/granite-docling-258M-Q8_0.gguf",
+      "size": 177918144, "sha256": "b687245c212b59da938e411e2d4485596cbaeed1ae52706582ac38ed6a970f76", "min_ram_gb": 2,
+      "native": false, "provider": "IBM", "released": "2025-09", "params": "0.26B", "ctx_k": 8,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "Granite Docling 258M (IBM, Apache 2.0): converts a page image into structured \"DocTags\". The text part is the `llama` architecture and the encoder is `idefics3` (the same family as SmolVLM, which the own engine reads), but the tokenizer is `granite-docling` and nothing was compared with llama.cpp, so `native: false`."
+    },
+    {
+      "id": "translategemma-4b", "name": "TranslateGemma 4B (Q4_K_M)",
+      "desc": "Google's translation model for 55 languages. Unofficial community conversion of the gated original. Use it from the Translate button (its own window, recommended): the window writes the model's long official instruction for you. A plain chat message is not translated unless it carries that instruction.",
+      "file": "translategemma-4b-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bullerwins/translategemma-4b-it-GGUF/resolve/main/translategemma-4b-it-Q4_K_M.gguf",
+      "size": 2489909312, "sha256": "7f7357c14abd9da4eb200b38b05da502cd6e10d7e1d403fbc9f78c19f3209b72", "min_ram_gb": 6,
+      "native": true, "provider": "Google DeepMind", "released": "2026-01", "params": "4.3B", "ctx_k": 128,
+      "license": "Gemma Terms of Use", "non_commercial": false, "langs": "55",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": true, "rerank": false, "decision": false,
+      "note": "TranslateGemma 4B (Google, Gemma Terms of Use). The official `google/translategemma-4b-it` repository is gated (manual approval); this is an UNOFFICIAL community conversion (bullerwins) that is not gated. Architecture `gemma3` (the own engine supports it). `native: true` since 2026-12-02 (D129): token ids identical on 11 of 11 texts, the error against the float reference is 0.155 (ours) / 0.133 (llama.cpp), the typed en-GB to en-GB prompt gives the same ids as llama.cpp's plain-message render. The model's own template wraps EVERY plain message in a translation request, so the usual \"chat prompt identical\" check does not apply to it."
+    },
+    {
+      "id": "embeddinggemma-300m", "name": "EmbeddingGemma 300M (Q8_0)",
+      "desc": "Turns text into numbers for search and similarity (embeddings), in over 100 languages. Not for chat. Runs through llama.cpp and also runs experimentally in Buriti's own engine (not validated enough to be the default).",
+      "file": "embeddinggemma-300M-Q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/main/embeddinggemma-300M-Q8_0.gguf",
+      "size": 333590944, "sha256": "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63", "min_ram_gb": 2,
+      "native": false, "provider": "Google DeepMind", "released": "2025-09", "params": "0.3B", "ctx_k": 2,
+      "license": "Gemma Terms of Use", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": false,
+      "note": "EmbeddingGemma 300M (Google, Gemma Terms of Use): embeddings, architecture `gemma-embedding` (not in the own engine). Official ggml-org conversion, not gated. Context 2048 tokens; mean pooling."
+    },
+    {
+      "id": "bge-m3", "name": "BGE-M3 (Q8_0)",
+      "desc": "Multilingual embeddings for search and similarity, with long inputs (8K tokens). Not for chat. Runs through llama.cpp and also runs experimentally in Buriti's own engine (not validated enough to be the default).",
+      "file": "bge-m3-q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/bge-m3-Q8_0-GGUF/resolve/main/bge-m3-q8_0.gguf",
+      "size": 634553760, "sha256": "aa473d51f451a22f0fcf39ba3330c14bed38a385712b1113440f69df4047a173", "min_ram_gb": 2,
+      "native": false, "provider": "BAAI", "released": "2024-01", "params": "0.57B", "ctx_k": 8,
+      "license": "MIT", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": false,
+      "note": "BGE-M3 (BAAI, MIT): multilingual embeddings, architecture `bert` (XLM-RoBERTa; not in the own engine). Official ggml-org conversion of the dense vectors only (no sparse or multi-vector output). Context 8192 tokens."
+    },
+    {
+      "id": "bge-small-en-v1.5", "name": "BGE Small English v1.5 (Q8_0)",
+      "desc": "Small English embeddings for search and similarity (33M parameters, 384 numbers per text). Not for chat. English only, 512 tokens per text. A community conversion of the official model (the original weights are not changed). Runs in Buriti's own engine and through llama.cpp.",
+      "file": "bge-small-en-v1.5-q8_0.gguf",
+      "url": "https://huggingface.co/CompendiumLabs/bge-small-en-v1.5-gguf/resolve/main/bge-small-en-v1.5-q8_0.gguf",
+      "size": 36806944, "sha256": "ec38e8da142596baa913124ae50550de284b6916bf59577ef2f0cb9660c2f514", "min_ram_gb": 1,
+      "native": true, "provider": "BAAI", "released": "2023-09", "params": "0.03B", "ctx_k": 0,
+      "license": "MIT", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": false,
+      "note": "A24 (item 12): the three small English embedders (BERT, WordPiece vocabulary, 512 tokens). Community GGUF conversions of the official models, Q8_0; sizes and SHA-256 read from the Hub (X-Linked-ETag) on 2026-12-18. All three licences are open for every user (MIT, Apache 2.0, Apache 2.0). `native: true` since 2026-12-19: token ids identical to llama.cpp b12606 on 19 texts for the three; F16 vectors (all-MiniLM, mxbai) cosine >= 0.9999 on 18 of 19 (the other text holds [CLS]/[SEP], plain text here by design), Q8_0 0.9997 to 0.9999 on ordinary texts (quantization). bge-small vectors were not compared at F16. `ctx_k: 0` because 512 tokens is under 1K (the card shows no context chip)."
+    },
+    {
+      "id": "all-minilm-l6-v2", "name": "all-MiniLM-L6-v2 (Q8_0)",
+      "desc": "The classic tiny English embedder (22M parameters, 384 numbers per text), very light. Not for chat. English only, 512 tokens per text. A community conversion of the official model (the original weights are not changed). Runs in Buriti's own engine and through llama.cpp.",
+      "file": "all-MiniLM-L6-v2-Q8_0.gguf",
+      "url": "https://huggingface.co/second-state/All-MiniLM-L6-v2-Embedding-GGUF/resolve/main/all-MiniLM-L6-v2-Q8_0.gguf",
+      "size": 25008064, "sha256": "263215c3cadd6e16740741a7624ab4cbb6c8e777688bd5331ecfbf5681c2f8ed", "min_ram_gb": 1,
+      "native": true, "provider": "Sentence Transformers", "released": "2021-08", "params": "0.02B", "ctx_k": 0,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "mxbai-embed-large-v1", "name": "mxbai-embed-large v1 (Q8_0)",
+      "desc": "English embeddings of high quality for their size (335M parameters, 1024 numbers per text). Not for chat. English only, 512 tokens per text. A community conversion of the official model (the original weights are not changed). Runs in Buriti's own engine and through llama.cpp.",
+      "file": "mxbai-embed-large-v1.Q8_0.gguf",
+      "url": "https://huggingface.co/ChristianAzinn/mxbai-embed-large-v1-gguf/resolve/main/mxbai-embed-large-v1.Q8_0.gguf",
+      "size": 358235712, "sha256": "bcdebca12aa16c0e51d166d97e4776efd46f905952b0c9acb968976eba2619f3", "min_ram_gb": 1,
+      "native": true, "provider": "Mixedbread", "released": "2024-03", "params": "0.34B", "ctx_k": 0,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3-reranker-0.6b", "name": "Qwen 3 Reranker 0.6B (Q8_0)",
+      "desc": "Sorts passages by how well they answer a question (/v1/rerank and the document search). Not for chat.",
+      "file": "qwen3-reranker-0.6b-q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf",
+      "size": 639153184, "sha256": "22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48", "min_ram_gb": 2,
+      "native": true, "provider": "Alibaba Cloud (Qwen)", "released": "2025-05", "params": "0.6B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": true, "decision": false,
+      "note": "Rerankers (D152): given a question and passages, they score each pair. Both Apache 2.0 (read from the model cards). Qwen3-Reranker runs in the own engine (yes/no logits of a decoder); bge-reranker-v2-m3 is a cross-encoder (`bert`, only llama.cpp)."
+    },
+    {
+      "id": "qwen3-reranker-4b", "name": "Qwen 3 Reranker 4B (Q8_0)",
+      "desc": "A larger reranker of the same family: sorts passages by how well they answer a question (/v1/rerank and the document search). Not for chat. It needs about 4.3 GB of memory and is slower than the 0.6B one. Community conversion (the Qwen team publishes no GGUF).",
+      "file": "qwen3-reranker-4b-q8_0.gguf",
+      "url": "https://huggingface.co/dean2155/Qwen3-Reranker-4B-Q8_0-GGUF/resolve/main/qwen3-reranker-4b-q8_0.gguf",
+      "size": 4279672608, "sha256": "ba3e31248a66520be344f604a29d769c1e861953cd746868557e7f3cd9f60910", "min_ram_gb": 6,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2025-06", "params": "4B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": true, "decision": false,
+      "note": "Qwen3-Reranker 4B (A19): same family and same scorer as the 0.6B (rerank.rs does not depend on the size). The Qwen team publishes no GGUF; this is a community llama.cpp conversion (dean2155, gguf-my-repo), size and LFS SHA-256 read from the Hub tree listing on 2026-12-17, licence apache-2.0 on both the official card and the GGUF repo. Experimental in the own engine until the card template and a score comparison are checked on the real file (NATIVE_EXPERIMENTAL). Too big for the \"Nos ajude\" list (cut about 2.5 GB)."
+    },
+    {
+      "id": "qwen3-reranker-8b", "name": "Qwen 3 Reranker 8B (Q8_0)",
+      "desc": "The largest reranker of the same family: sorts passages by how well they answer a question (/v1/rerank and the document search). Not for chat. The file is 8.7 GB and needs about 12 GB of memory, so only a roomy computer can use it; the Buriti developers could not run it (their machine is limited to files of 5 GB). Community conversion (the Qwen team publishes no GGUF).",
+      "file": "qwen3-reranker-8b-q8_0.gguf",
+      "url": "https://huggingface.co/dean2155/Qwen3-Reranker-8B-Q8_0-GGUF/resolve/main/qwen3-reranker-8b-q8_0.gguf",
+      "size": 8707188288, "sha256": "b9c32748fdb36557b3216aa2aed1bac761848dd5fc182cc1bfb107d8a5d031fe", "min_ram_gb": 12,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2025-06", "params": "8B", "ctx_k": 32,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": true, "decision": false,
+      "note": "A21 (item 4): the 8B twin of the entry above; data only. 8.71 GB: it cannot be run or checked under the owner's 5 GB per-file machine limit (CLAUDE.md), so it has never been loaded by the Buriti developers. Community llama.cpp conversion (dean2155, gguf-my-repo); size and LFS SHA-256 read from the Hub tree API on 2026-12-18; licence apache-2.0 on the card and on the GGUF repo. Experimental (NATIVE_EXPERIMENTAL), never native. Not in the \"Nos ajude\" list (far above the cut of about 2.5 GB)."
+    },
+    {
+      "id": "bge-reranker-v2-m3", "name": "BGE Reranker v2 M3 (Q8_0)",
+      "desc": "Multilingual reranker: sorts passages by how well they answer a question (/v1/rerank). Not for chat. Runs through llama.cpp and also runs experimentally in Buriti's own engine (not validated enough to be the default).",
+      "file": "bge-reranker-v2-m3-Q8_0.gguf",
+      "url": "https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q8_0.gguf",
+      "size": 635676416, "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3", "min_ram_gb": 2,
+      "native": false, "provider": "BAAI", "released": "2024-03", "params": "0.57B", "ctx_k": 8,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": true, "decision": false
+    },
+    {
+      "id": "gpt-oss-20b", "name": "gpt-oss 20B (MXFP4)",
+      "desc": "OpenAI's open-weight reasoning model (mixture of experts, 3.6B active). Heavy: a 12 GB file. It reasons before answering (the reasoning is shown apart from the answer). Runs through llama.cpp and, as experimental, in Buriti's own engine: a heavy test on a 16 GB computer gave under 0.05 tokens/s generating cold and 1.8 tokens/s reading a long prompt once the file was in memory.",
+      "file": "gpt-oss-20b-MXFP4.gguf",
+      "url": "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf",
+      "size": 12109566624, "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901", "min_ram_gb": 16,
+      "native": false, "provider": "OpenAI", "released": "2025-08", "params": "20.9B", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "gpt-oss 20B (OpenAI, Apache 2.0 + usage policy; not gated). Official ggml-org conversion, MXFP4 (the model's own 4-bit format; there is no smaller file). 20.9B parameters, mixture of experts (3.6B active). The file is 12.1 GB, so `min_ram_gb` is 16 (estimate, not measured): the \"recommended for your PC\" logic (min_ram_gb <= RAM / 2) only picks it on machines with 32 GB or more, and it never picks a `thinking` model as the starting point on small PCs. D171: the own engine runs it (architecture `gpt-oss`, MXFP4 experts, Harmony format with the reasoning split into `reasoning_content`). It is in `NATIVE_EXPERIMENTAL`, not `native: true`: top-1 and the greedy tokens equal llama.cpp, but there is no F16 file to prove the 0.003 bar and one of five texts differs by 0.31 in mean logprob (D171)."
+    },
+    {
+      "id": "deepseek-r1-distill-qwen-1.5b", "name": "DeepSeek-R1 Distill Qwen 1.5B (Q4_K_M)",
+      "desc": "DeepSeek-R1 reasoning distilled into a tiny Qwen 2.5 base: it thinks step by step inside <think> tags before answering. Best in English and Chinese; weak at facts, good for small maths and logic problems. Runs through llama.cpp (the own engine knows its chat template since D155, but the model is not yet validated there).",
+      "file": "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf",
+      "size": 1117321312, "sha256": "f3bdf9cf31dee4b57ae4e455a1cb0d01b5c2c1b50d72d3112141c195506c2840", "min_ram_gb": 4,
+      "native": true, "provider": "DeepSeek", "released": "2025-01", "params": "1.78B", "ctx_k": 128,
+      "license": "MIT (built on Qwen 2.5, Apache 2.0)", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D141: DeepSeek-R1 distills (Qwen 2.5 and Llama 3.1 bases). The own engine writes their chat template since D155. The Qwen 1.5B is native (D155: F16 logits within 0.0011 of llama.cpp, top-10 identical, 2026-12-04) and so is the Llama 8B (D170: token ids, chat ids and Q8_0 and Q4_K_M logits compared with llama.cpp); the Qwen 14B was not compared, so it stays false."
+    },
+    {
+      "id": "deepseek-r1-distill-llama-8b", "name": "DeepSeek-R1 Distill Llama 8B (Q4_K_M)",
+      "desc": "DeepSeek-R1 reasoning distilled into Llama 3.1 8B: it thinks step by step inside <think> tags before answering. A 4.9 GB file; slow on most CPUs because it writes a long reasoning first. Because it is built on Llama 3.1 the Llama 3.1 Community License also applies. Runs through llama.cpp.",
+      "file": "DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Llama-8B-GGUF/resolve/main/DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf",
+      "size": 4920737216, "sha256": "0addb1339a82385bcd973186cd80d18dcc71885d45eabd899781a118d03827d9", "min_ram_gb": 10,
+      "native": true, "provider": "DeepSeek", "released": "2025-01", "params": "8.03B", "ctx_k": 128,
+      "license": "MIT + Llama 3.1 Community", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "deepseek-r1-distill-qwen-14b", "name": "DeepSeek-R1 Distill Qwen 14B (Q4_K_M)",
+      "desc": "DeepSeek-R1 reasoning distilled into Qwen 2.5 14B: the strongest of the three distills here for maths, logic and code, but a 9 GB file that needs a 16 GB machine and is slow on a CPU because it writes a long reasoning first. Runs through llama.cpp.",
+      "file": "DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-14B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf",
+      "size": 8988109984, "sha256": "67a7933cf2ad596a393c8e13b30bc4da2d50b283e250b78554aed18817eca31c", "min_ram_gb": 16,
+      "native": false, "provider": "DeepSeek", "released": "2025-01", "params": "14.8B", "ctx_k": 128,
+      "license": "MIT (built on Qwen 2.5, Apache 2.0)", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "deepseek-r1-0528-qwen3-8b", "name": "DeepSeek-R1-0528 Qwen3 8B (Q4_K_M)",
+      "desc": "The May 2025 update of DeepSeek-R1 distilled into Qwen3 8B: it thinks step by step inside <think> tags (it opens the tag itself) before answering, and is much stronger at maths, logic and code than the January distills of the same size. A 5 GB file; slow on most CPUs because it writes a long reasoning first. Best in English and Chinese. Runs through llama.cpp.",
+      "file": "DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF/resolve/main/DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
+      "size": 5027785216, "sha256": "a86349a4180c4e6bb43f874c29c404fa2be3f90b15509bd6d86f697dba724ec1", "min_ram_gb": 10,
+      "native": false, "provider": "DeepSeek", "released": "2025-05", "params": "8.19B", "ctx_k": 128,
+      "license": "MIT (built on Qwen3, Apache 2.0)", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "v1 (D223 draft): two more DeepSeek-R1 distills. native false until the owner authorizes the llama.cpp comparison (tools/compare-deepseek-r1-new.ps1); then flip native to true and fix the sentence \"Runs through llama.cpp\" of the description (and the m_* keys)."
+    },
+    {
+      "id": "deepseek-r1-distill-qwen-7b", "name": "DeepSeek-R1 Distill Qwen 7B (Q4_K_M)",
+      "desc": "DeepSeek-R1 reasoning distilled into Qwen 2.5 Math 7B: it thinks step by step inside <think> tags before answering. Strong at maths and logic for its size, weaker as a general assistant. A 4.7 GB file; slow on most CPUs because it writes a long reasoning first. Best in English and Chinese. Runs through llama.cpp.",
+      "file": "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf",
+      "size": 4683073248, "sha256": "78272d8d32084548bd450394a560eb2d70de8232ab96a725769b1f9171235c1c", "min_ram_gb": 10,
+      "native": false, "provider": "DeepSeek", "released": "2025-01", "params": "7.62B", "ctx_k": 128,
+      "license": "MIT (built on Qwen 2.5 Math, Apache 2.0)", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3.8-flash-next", "name": "Qwen 3.8 Flash Next (UD-Q4_K_XL, huge)",
+      "desc": "HUGE: 111.3 GB in 4 files; it needs about 121 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; EXPERIMENTAL in the own engine: it was written from the llama.cpp sources and checked only on small synthetic files of the same shape, never on the real file, so answers may be wrong; llama.cpp is the fallback and may need a newer build than the installed one. Qwen's open mixture-of-experts model (about 177B parameters, 6B active, vision-capable family). Downloads the image encoder (mmproj, 0.9 GB) too; images work only through llama.cpp and nobody has tried them. The Qwen Community License needs a separate licence from Qwen for a Model-as-a-Service or AI work assistant (coding or office productivity) business, and asks to show the model name in products above 100 million monthly users or US$ 20 million monthly revenue.",
+      "file": "Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+      "size": 111334654778, "sha256": "acc44040f74d0e55fb89c3967056cce5dbda1bcc52e909c3ba6fc72b5e9c0858", "min_ram_gb": 121,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2026-08", "params": "177B (6B active)", "ctx_k": 256,
+      "license": "Qwen Community 1.0", "non_commercial": false, "langs": "100+",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D141: very large models, data only (native false, nothing tested at this size). Split files: see SPLITS."
+    },
+    {
+      "id": "glm-5.3-flash-iq1s", "name": "GLM 5.3 Flash (UD-IQ1_S, huge)",
+      "desc": "HUGE: 93.1 GB in 3 files; it needs about 102 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; EXPERIMENTAL in the own engine: it was written from the llama.cpp sources and checked only on small synthetic files of the same shape, never on the real file, so answers may be wrong; llama.cpp is the fallback and may need a newer build than the installed one. Z.ai's mixture-of-experts model (about 321B parameters, 18B active) in the smallest quantization, about 1 bit per weight: expect a large quality loss. Downloads the image encoder (mmproj, 1.1 GB) too; images work only through llama.cpp and nobody has tried them. MIT licence.",
+      "file": "GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf",
+      "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf",
+      "size": 93087245088, "sha256": "909a8a2dedb493c5a694facfd1e0e9a3309ac66fbb9d270c024ff5d12e0d565f", "min_ram_gb": 102,
+      "native": false, "provider": "Z.ai", "released": "2026-08", "params": "321B (18B active)", "ctx_k": 1024,
+      "license": "MIT", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "glm-5.3-flash", "name": "GLM 5.3 Flash (UD-Q4_K_XL, huge)",
+      "desc": "HUGE: 199.7 GB in 6 files; it needs about 216 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; EXPERIMENTAL in the own engine: it was written from the llama.cpp sources and checked only on small synthetic files of the same shape, never on the real file, so answers may be wrong; llama.cpp is the fallback and may need a newer build than the installed one. Z.ai's mixture-of-experts model (about 321B parameters, 18B active) in a 4-bit class quantization. Downloads the image encoder (mmproj, 1.1 GB) too; images work only through llama.cpp and nobody has tried them. MIT licence.",
+      "file": "GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf",
+      "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf",
+      "size": 199707321472, "sha256": "b59c030090f012b38213bc8c4f78ce10767f2693d730d0dbcd3dc16a5f69e2bc", "min_ram_gb": 216,
+      "native": false, "provider": "Z.ai", "released": "2026-08", "params": "321B (18B active)", "ctx_k": 1024,
+      "license": "MIT", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "glm-5.3-iq1s", "name": "GLM 5.3 (UD-IQ1_S, giant)",
+      "desc": "HUGE: 216.7 GB in 6 files; it needs about 234 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; EXPERIMENTAL in the own engine: it was written from the llama.cpp sources and checked only on small synthetic files of the same shape, never on the real file, so answers may be wrong; llama.cpp is the fallback and may need a newer build than the installed one. Z.ai's flagship mixture-of-experts model (about 753B parameters) in the smallest quantization, about 1 bit per weight: expect a large quality loss. The GLM-5.3 licence is MIT-style; a Model-as-a-Service business with more than US$ 10 billion revenue in 12 months must pass a Z.ai security review.",
+      "file": "GLM-5.3-UD-IQ1_S-00001-of-00006.gguf",
+      "url": "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00001-of-00006.gguf",
+      "size": 216715365893, "sha256": "ff3adab0853dfb00bdf3889ec3f5556196f56b65783115720d57767bbd760dd9", "min_ram_gb": 234,
+      "native": false, "provider": "Z.ai", "released": "2026-08", "params": "753B", "ctx_k": 1024,
+      "license": "GLM-5.3 (MIT-style)", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen4-35b-a3b", "name": "Qwen 4 35B-A3B (UD-Q4_K_M, large)",
+      "desc": "A very large model: 35.2 GB in 2 files (the second one, 11.5 GB, is a table that is read from the disk a few rows at a time, not loaded into memory); it needs about 32 GB of RAM for the main file. Alibaba's Qwen4 mixture-of-experts model (35B parameters, 3B active per token, a hybrid of linear and sparse attention, 1M-token context), made for agents, code and long tasks; it thinks before answering (the chat switch turns it off) and calls tools. Text only here (the image encoder is not downloaded). The own engine tries it first in an experimental mode: nobody has compared it with llama.cpp on the real file yet. Apache 2.0 licence.",
+      "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "size": 35184587040, "sha256": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433", "min_ram_gb": 32,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2026-12", "params": "35B (3B active)", "ctx_k": 1024,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen4-35b-a3b-iq2", "name": "Qwen 4 35B-A3B (UD-IQ2_XXS, large)",
+      "desc": "The 35B model squeezed to about 2 bits per weight: 23.4 GB in 2 files (the second one, 11.5 GB, is a table read from the disk a few rows at a time); it needs about 16 GB of RAM for the main file, which is 11.9 GB. Expect a clear quality loss and slow answers on a CPU (the 2-bit format is one of the slowest in the own engine). Alibaba's Qwen4 mixture-of-experts model (3B active per token, 1M-token context); it thinks before answering and calls tools. Text only here. The own engine tries it first in an experimental mode: nobody has compared it with llama.cpp on the real file yet. Apache 2.0 licence.",
+      "file": "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf",
+      "size": 23396782368, "sha256": "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b", "min_ram_gb": 16,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2026-12", "params": "35B (3B active)", "ctx_k": 1024,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen4-35b-a3b-iq1s", "name": "Qwen 4 35B-A3B (UD-IQ1_S, large)",
+      "desc": "The 35B model at about 1.5 bits per weight: 21.3 GB in 2 files (the first, 9.8 GB, is the main file; the second, 11.5 GB, is a table read from the disk a few rows at a time); it needs about 16 GB of RAM for the main file. Expect a large quality loss and slow answers on a CPU. Alibaba's Qwen4 mixture-of-experts model (3B active per token, 1M-token context); it thinks before answering and calls tools. Text only here. The own engine tries it first in an experimental mode: nobody has compared it with llama.cpp on the real file yet. Apache 2.0 licence.",
+      "file": "Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf",
+      "size": 21272334624, "sha256": "4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee", "min_ram_gb": 16,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2026-12", "params": "35B (3B active)", "ctx_k": 1024,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3.8-27b", "name": "Qwen 3.8 27B (UD-Q4_K_XL)",
+      "desc": "A large model: strong at coding, long tasks and reasoning, but it needs about 32 GB of RAM and is slow on a CPU. Alibaba's dense 27B model (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags before answering. Text only here (the image encoder is not downloaded). Apache 2.0 licence. EXPERIMENTAL in the own engine: the architecture (qwen35) runs and is tested on small synthetic files, but nobody compared the real 17.7 GB file with llama.cpp, so answers may be wrong; llama.cpp is the fallback.",
+      "file": "Qwen3.8-27B-UD-Q4_K_XL.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+      "size": 17659407264, "sha256": "2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211", "min_ram_gb": 32,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2026-08", "params": "27B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D239 (2026-12-12): large models, data only (native false, nothing tested at this size on this machine). Studies ms1 and ms2. native: arch loads in the own engine (qwen35) but the Qwen3.8 chat template (reasoning effort) and the full model were never compared; see STUDY.md section 1.5 langs: the 3.8 card was not read for a language count; the 3.5 family says 201 (FROM MEMORY, not verified for 3.8)"
+    },
+    {
+      "id": "qwen3.8-27b-q2", "name": "Qwen 3.8 27B (UD-Q2_K_XL, small)",
+      "desc": "The 27B model squeezed to about 2 bits per weight so it fits a 16 GB computer: 9.9 GB file, expect a clear quality loss and slow answers on a CPU. Alibaba's dense 27B model (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags. Text only here. Apache 2.0 licence. EXPERIMENTAL in the own engine (architecture tested on small synthetic files, never compared with llama.cpp on the real file, so answers may be wrong); it needs about 16 GB of RAM.",
+      "file": "Qwen3.8-27B-UD-Q2_K_XL.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q2_K_XL.gguf",
+      "size": 9948666784, "sha256": "18f1187f38e7994b05c08cb45c674b90b7f17523687c83a4614fe493f7ea739d", "min_ram_gb": 16,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2026-08", "params": "27B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "devstral-small-2-24b", "name": "Devstral Small 2 24B Instruct 2512 (Q4_K_M)",
+      "desc": "A large coding-agent model from Mistral AI: it explores a codebase, edits several files and uses tools. About 15 GB of memory in use, so it needs a 32 GB computer and is slow on a CPU. 24B parameters, 384k context in the file. Text only here (the image encoder is not downloaded). Apache 2.0 licence. EXPERIMENTAL in the own engine: it has the Mistral 3 architecture the own engine runs and synthetic tests, but nobody compared this real file with llama.cpp (it does not fit the developers' machine), so answers may be wrong; llama.cpp is the fallback.",
+      "file": "mistralai_Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/mistralai_Devstral-Small-2-24B-Instruct-2512-GGUF/resolve/main/mistralai_Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf",
+      "size": 14334438272, "sha256": "bfd11c8679c6b81eb43763505465d7dcfa72e460ab1c220ecc235a3efadd7f7f", "min_ram_gb": 24,
+      "native": false, "provider": "Mistral AI", "released": "2025-12", "params": "24B", "ctx_k": 384,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "native: arch `mistral3` is not loaded by the own engine today (STUDY.md section 2.5) params: 23.57B by the Hub metadata ctx_k: context_length 393216 in the file english_best: FROM MEMORY / not verified: SWE-oriented model, the card lists no language count"
+    },
+    {
+      "id": "devstral-small-2-24b-q3", "name": "Devstral Small 2 24B Instruct 2512 (Q3_K_M, small)",
+      "desc": "The same Mistral coding-agent model in a smaller 3-bit file (11.5 GB): a little less accurate, for computers with 24 GB of RAM. Apache 2.0 licence. EXPERIMENTAL in the own engine (Mistral 3 architecture, synthetic tests only, never compared with llama.cpp on the real file, so answers may be wrong); llama.cpp is the fallback.",
+      "file": "mistralai_Devstral-Small-2-24B-Instruct-2512-Q3_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/mistralai_Devstral-Small-2-24B-Instruct-2512-GGUF/resolve/main/mistralai_Devstral-Small-2-24B-Instruct-2512-Q3_K_M.gguf",
+      "size": 11474611072, "sha256": "b46c271d20e9268f94a52cb865374de9ba59c75d7466bf6bd6a240763282af22", "min_ram_gb": 20,
+      "native": false, "provider": "Mistral AI", "released": "2025-12", "params": "24B", "ctx_k": 384,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3-coder-next", "name": "Qwen3-Coder-Next (Q4_K_M, huge)",
+      "desc": "HUGE: 48.4 GB in 4 files; it needs about 56 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; the own engine tries it first in an experimental mode, and llama.cpp stays as the alternative if it fails. Alibaba's coding-agent model: a mixture-of-experts of 80B parameters with 3B active (Gated DeltaNet hybrid, 256k context, no thinking mode). Apache 2.0 licence.",
+      "file": "Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf",
+      "size": 48410992032, "sha256": "6bcfc9f9c37901eeb92172e2ab871224dab36a453d263bcb2547f737409534da", "min_ram_gb": 56,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2026-01", "params": "80B (3B active)", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "qwen3-coder-next-iq1s", "name": "Qwen3-Coder-Next (UD-IQ1_S, huge)",
+      "desc": "HUGE: 21.5 GB in one file; it needs about 24 GB of RAM. The smallest quantization of the 80B coding model (about 1.6 bits per weight): expect a large quality loss. Nothing was tested at this size by the Buriti developers; the own engine tries it first in an experimental mode, and llama.cpp stays as the alternative if it fails. Mixture-of-experts, 3B active parameters, 256k context, no thinking mode. Apache 2.0 licence.",
+      "file": "Qwen3-Coder-Next-UD-IQ1_S.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-UD-IQ1_S.gguf",
+      "size": 21508749344, "sha256": "98c98964d9dbc8aaba3153abe2aca35f6202a867e9e3ba2568b982621815d4ce", "min_ram_gb": 24,
+      "native": false, "provider": "Alibaba Cloud (Qwen)", "released": "2026-01", "params": "80B (3B active)", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "deepseek-v4.1-flash-iq1s", "name": "DeepSeek V4.1 Flash (UD-IQ1_S, giant)",
+      "desc": "HUGE and EXPERIMENTAL: 233 GB in 5 files, about 110 GB of it a lookup table read from disk; plan on 256 GB of RAM. NOT verified: the Buriti developers never loaded these weights and never compared this architecture with another program, so the answers may be wrong. DeepSeek's mixture-of-experts model (about 16B parameters active per token) at about 1 bit per weight: expect a large quality loss. Text only here. MIT licence.",
+      "file": "DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf",
+      "url": "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/resolve/main/UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf",
+      "size": 232979612925, "sha256": "db57d7c49eae10aeb69c8b15ebfe103716b22e8bebe247de19456f3396f8c6e8", "min_ram_gb": 256,
+      "native": false, "provider": "DeepSeek", "released": "2026-12", "params": "748B (16B active)", "ctx_k": 1024,
+      "license": "MIT", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "laguna-s-2.1-iq1s", "name": "Laguna S 2.1 (UD-IQ1_S, very large)",
+      "desc": "LARGE: a 33.8 GB file; it needs about 37 GB of RAM and does not fit a 16 GB or 32 GB computer. Nothing was tested at this size by the Buriti developers; EXPERIMENTAL in the own engine (written from the llama.cpp sources, checked only on small synthetic files, never on the real file, so answers may be wrong); llama.cpp is the fallback (the laguna architecture is in the installed build by its source, not by a run). Poolside's open-weight coding model (118B parameters, about 8B active per token, mixture of experts) in the smallest quantization, about 1 bit per weight: expect a large quality loss. OpenMDW-1.1 licence (permissive).",
+      "file": "Laguna-S-2.1-UD-IQ1_S.gguf",
+      "url": "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/Laguna-S-2.1-UD-IQ1_S.gguf",
+      "size": 33766781984, "sha256": "177fd430e507cc25011e532276b0ab7b573d2fc6dc720adcd48a5324ef927340", "min_ram_gb": 37,
+      "native": false, "provider": "Poolside", "released": "2026-07", "params": "118B", "ctx_k": 256,
+      "license": "OpenMDW-1.1", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "laguna-s-2.1", "name": "Laguna S 2.1 (UD-Q4_K_M, giant)",
+      "desc": "HUGE: 73.1 GB in 3 files; it needs about 79 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; EXPERIMENTAL in the own engine (written from the llama.cpp sources, checked only on small synthetic files, never on the real file, so answers may be wrong); llama.cpp is the fallback. Poolside's open-weight coding model (118B parameters, about 8B active per token, mixture of experts) in a 4-bit quantization. OpenMDW-1.1 licence (permissive).",
+      "file": "Laguna-S-2.1-UD-Q4_K_M-00001-of-00003.gguf",
+      "url": "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/UD-Q4_K_M/Laguna-S-2.1-UD-Q4_K_M-00001-of-00003.gguf",
+      "size": 73119183552, "sha256": "0cfaf46917260d253773e5e2fab64329fa5c9c60fdf0db0f59f31205b5f5dd32", "min_ram_gb": 79,
+      "native": false, "provider": "Poolside", "released": "2026-07", "params": "118B", "ctx_k": 256,
+      "license": "OpenMDW-1.1", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "ministral-3-3b", "name": "Ministral 3 3B Instruct 2512 (Q4_K_M)",
+      "desc": "A small, recent model from Mistral AI for ordinary computers: about 2.1 GB file, chat in many languages (English, French, Spanish, German, Italian, Portuguese, Dutch, Chinese, Japanese, Korean, Arabic), long context (256k in the file). Text only here (the image encoder is not downloaded). Apache 2.0 licence. Tool calls work on the own engine (a small model can still get them wrong).",
+      "file": "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+      "url": "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/main/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+      "size": 2147023008, "sha256": "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8", "min_ram_gb": 4,
+      "native": false, "provider": "Mistral AI", "released": "2025-12", "params": "3.4B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "D240 (2026-12-12): models the own engine learned to run in this round (Ministral 3, DeepSeek V2 Lite, Laguna XS 2.1); `native: false`, experimental state."
+    },
+    {
+      "id": "ministral-3-8b", "name": "Ministral 3 8B Instruct 2512 (Q4_K_M)",
+      "desc": "A mid-size model from Mistral AI: about 5.2 GB file, chat in many languages, long context (256k in the file). Text only here (the image encoder is not downloaded). Apache 2.0 licence. Tool calls work on the own engine (a small model can still get them wrong).",
+      "file": "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+      "url": "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/resolve/main/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+      "size": 5198911904, "sha256": "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761", "min_ram_gb": 8,
+      "native": false, "provider": "Mistral AI", "released": "2025-12", "params": "8B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "ministral-3-14b", "name": "Ministral 3 14B Instruct 2512 (Q4_K_M)",
+      "desc": "The largest Ministral 3 model: about 8.2 GB file, chat in many languages, long context (256k in the file). Needs about 12 GB of RAM or more and is slow on a CPU. Text only here (the image encoder is not downloaded). Apache 2.0 licence. Tool calls work on the own engine (a small model can still get them wrong).",
+      "file": "Ministral-3-14B-Instruct-2512-Q4_K_M.gguf",
+      "url": "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512-GGUF/resolve/main/Ministral-3-14B-Instruct-2512-Q4_K_M.gguf",
+      "size": 8239593024, "sha256": "824e0f3373e69b84f2cae46fdcb9bd1ebc6ab3bfc7acc125d818b7b8178cc613", "min_ram_gb": 12,
+      "native": false, "provider": "Mistral AI", "released": "2025-12", "params": "14B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "deepseek-v2-lite-chat", "name": "DeepSeek-V2-Lite Chat (Q2_K)",
+      "desc": "DeepSeek's 2024 mixture-of-experts chat model (15.7B in total, 2.4B working on each word), in a small 2-bit file. 2-bit loses quality: use it to try the family on a 16 GB computer (it needs about 12 GB of RAM). EXPERIMENTAL in the own engine: the DeepSeek 2 architecture is tested on small synthetic files, but this real file was not compared with llama.cpp, so answers may be wrong.",
+      "file": "DeepSeek-V2-Lite-Chat.Q2_K.gguf",
+      "url": "https://huggingface.co/mradermacher/DeepSeek-V2-Lite-Chat-GGUF/resolve/main/DeepSeek-V2-Lite-Chat.Q2_K.gguf",
+      "size": 6430464768, "sha256": "cd262360794c912bd86fbf69781049e2418de242bd692062876ff36554fff71e", "min_ram_gb": 12,
+      "native": false, "provider": "DeepSeek", "released": "2024-05", "params": "15.7B", "ctx_k": 160,
+      "license": "DeepSeek Model License (use restrictions)", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "deepseek-coder-v2-lite", "name": "DeepSeek-Coder-V2-Lite Instruct (Q2_K)",
+      "desc": "DeepSeek's 2024 coding model (mixture of experts, 15.7B in total, 2.4B working on each word), in a small 2-bit file. 2-bit loses quality: try it on a 16 GB computer before choosing a larger file (it needs about 12 GB of RAM). EXPERIMENTAL in the own engine: the DeepSeek 2 architecture is tested on small synthetic files, but this real file was not compared with llama.cpp, so answers may be wrong.",
+      "file": "DeepSeek-Coder-V2-Lite-Instruct-Q2_K.gguf",
+      "url": "https://huggingface.co/bartowski/DeepSeek-Coder-V2-Lite-Instruct-GGUF/resolve/main/DeepSeek-Coder-V2-Lite-Instruct-Q2_K.gguf",
+      "size": 6430464768, "sha256": "5e2ac4b3477aa11ff460739ec326040ad07a3fc1c42da8e15b0465054879b5d3", "min_ram_gb": 12,
+      "native": false, "provider": "DeepSeek", "released": "2024-06", "params": "15.7B", "ctx_k": 160,
+      "license": "DeepSeek Model License (use restrictions)", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": false, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "laguna-xs-2.1", "name": "Laguna XS 2.1 (Q4_K_M)",
+      "desc": "Poolside's open-weight coding model made for a local machine: 33B parameters in total but only about 3B active per token (mixture of experts, 256 experts plus one shared), so it generates at the speed of a small model. 4-bit file, 20.3 GB: it needs about 24 GB of RAM. Interleaved reasoning that can be switched off. EXPERIMENTAL in the own engine: the Laguna architecture was implemented and tested against a synthetic reference, the real model was not compared with llama.cpp yet. OpenMDW-1.1 licence (permissive).",
+      "file": "Laguna-XS-2.1-Q4_K_M.gguf",
+      "url": "https://huggingface.co/poolside/Laguna-XS-2.1-GGUF/resolve/main/Laguna-XS-2.1-Q4_K_M.gguf",
+      "size": 20274300032, "sha256": "1ac7079101fca5a6df8c5a7523a3c30ea7d1c0e4b1258090e7d6d4039287f6cb", "min_ram_gb": 24,
+      "native": false, "provider": "Poolside", "released": "2026-06", "params": "33B", "ctx_k": 256,
+      "license": "OpenMDW-1.1", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "laguna-xs-2.1-iq1s", "name": "Laguna XS 2.1 (i1-IQ1_S, small)",
+      "desc": "The smallest Laguna XS 2.1 file: about 1.4 bits per weight, 6.9 GB, so it runs on a computer with 8 GB of RAM (10 GB is comfortable). Expect a large loss of quality compared with the 4-bit file: it is for trying the model and for small machines. Third-party quantization (mradermacher, weighted by an importance matrix) of Poolside's 33B-A3B coding model. EXPERIMENTAL in the own engine. OpenMDW-1.1 licence (permissive).",
+      "file": "Laguna-XS-2.1.i1-IQ1_S.gguf",
+      "url": "https://huggingface.co/mradermacher/Laguna-XS-2.1-i1-GGUF/resolve/main/Laguna-XS-2.1.i1-IQ1_S.gguf",
+      "size": 6886374688, "sha256": "54a50f9de7a661adac8c520c3962111f5d09c26f3725c4a15f20d10bb7a033e1", "min_ram_gb": 10,
+      "native": false, "provider": "Poolside", "released": "2026-06", "params": "33B", "ctx_k": 256,
+      "license": "OpenMDW-1.1", "non_commercial": false, "langs": "",
+      "english_best": true, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "kimi-k3-q1", "name": "Kimi K3 (UD-Q1_0, giant)",
+      "desc": "HUGE: 466.4 GB in 11 files; it needs about 504 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp and may need a newer llama.cpp than the one installed (the publisher's card points to a patched build). Moonshot AI's mixture-of-experts model (about 2.8T parameters, 104B active, 1M-token context; it always thinks before answering) in a 1-bit class quantization: expect a large quality loss. Text only here: no image encoder is downloaded for it. The Kimi K3 licence is MIT-style: free to use, copy and sell; a company that runs a Model-as-a-Service business with more than US$ 20 million revenue in 12 months needs a separate agreement with Moonshot AI, and a product with more than 100 million monthly users or US$ 20 million monthly revenue must show 'Kimi K3' on its screen; internal use is exempt.",
+      "file": "Kimi-K3-UD-Q1_0-00001-of-00011.gguf",
+      "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00001-of-00011.gguf",
+      "size": 466369456320, "sha256": "6a4bef3afb5edb2223c210dd591d8f6f4b8d4ade105d26d5505d1acaeb25131c", "min_ram_gb": 504,
+      "native": false, "provider": "Moonshot AI", "released": "2026-06", "params": "2.8T (104B active)", "ctx_k": 1024,
+      "license": "Kimi K3 (MIT-style)", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "A24 (item 10): Kimi K3 (data only; the 466 GB file cannot be run or tested here) and the two Nemotron 3.5 Bolt rows (the gemma4 architecture of the own engine)."
+    },
+    {
+      "id": "nemotron-bolt-e2b", "name": "Nemotron 3.5 Bolt E2B (Q4_K_M)",
+      "desc": "NVIDIA's small assistant model, post-trained from Google's Gemma 4 E2B: 5B parameters with about 2B effective ones (per-layer embeddings that are only looked up), 64K context, text in and text out. The card says it is made for fast local voice and device assistants and stresses tool use, instruction following and answers grounded in the given text; its metadata lists 34 languages and it says post-training used mostly English, French, German, Italian, Japanese, Spanish and Chinese. It has a reasoning switch (enable_thinking) that the own engine does not offer. EXPERIMENTAL in the own engine: it has the Gemma 4 architecture the own engine runs, and a first comparison with llama.cpp (tokens and chat prompt ids equal, same top choice on 4 of 4 texts) shows differences above the usual range for this file type, with no float file to tell which engine is closer, so answers may be wrong. It needs about 6 GB of RAM (the file is 4.1 GB). OpenMDW 1.1 licence: free to use, with no restriction on how it is used or on its outputs; keep the licence text if you pass the file on. Gemma 4 itself is Apache 2.0.",
+      "file": "Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB/resolve/main/Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf",
+      "size": 4094252352, "sha256": "ca72b685d193c997f7a118aa00d95bf82b6ca69de7b91e540b4b602ac570c014", "min_ram_gb": 6,
+      "native": false, "provider": "NVIDIA", "released": "2026-11", "params": "5B (2B effective)", "ctx_k": 64,
+      "license": "OpenMDW 1.1", "non_commercial": false, "langs": "34",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "nemotron-bolt-e4b", "name": "Nemotron 3.5 Bolt E4B (Q4_K_M)",
+      "desc": "NVIDIA's mid-size assistant model, post-trained from Google's Gemma 4 E4B: 8B parameters with about 4B effective ones, 64K context, text in and text out; 6.2 GB, so the Buriti developers could not run it on their machine. The card says it is made for fast local voice and device assistants and stresses tool use, instruction following and answers grounded in the given text; its metadata lists 34 languages and it says post-training used mostly English, French, German, Italian, Japanese, Spanish and Chinese. It has a reasoning switch (enable_thinking) that the own engine does not offer. EXPERIMENTAL in the own engine: it has the Gemma 4 architecture the own engine runs, but nobody has compared this file, or its chat template (NVIDIA changed the Gemma 4 one), with llama.cpp, so answers may be wrong. It needs about 10 GB of RAM. OpenMDW 1.1 licence: free to use, with no restriction on how it is used or on its outputs; keep the licence text if you pass the file on. Gemma 4 itself is Apache 2.0.",
+      "file": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+      "size": 6180446624, "sha256": "813360d24b7a366bd376f6ad479d4064d33c00568a9ca69eee514832f31f6514", "min_ram_gb": 10,
+      "native": false, "provider": "NVIDIA", "released": "2026-10", "params": "8B (4B effective)", "ctx_k": 64,
+      "license": "OpenMDW 1.1", "non_commercial": false, "langs": "34",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "clef-flash", "name": "Clef-Flash 9B (Q4_K_M)",
+      "desc": "Cloudflare's small decision model (a Qwen3.5 9B with a small decision head). It does NOT chat and writes no text: you give it a situation and a list of typed questions (yes or no, pick one option, or a level) and it answers with a probability for every option in one pass, for jobs such as routing a request, checking a rule or screening a message. Pictures are not read by Buriti's own engine yet, so it is text only here. The probabilities and the benchmark figures come from Cloudflare and were not reproduced by the Buriti developers; a model that screens messages lowers a risk and does not remove it. Apache 2.0 licence (the base model is Apache 2.0 too, read on its Hugging Face page on 2026-12-22). EXPERIMENTAL: the decision route of the own engine (/v1/systemone) was written from the published reference and tested only on small synthetic files; it never ran on the real file. The file is 6.7 GB, so it needs a roomy computer (about 9 GB of free memory).",
+      "file": "Clef-Flash-Q4_K_M.gguf",
+      "url": "https://huggingface.co/ggml-org/Clef-Flash-GGUF/resolve/main/Clef-Flash-Q4_K_M.gguf",
+      "size": 6732781824, "sha256": "eef2968c238a80d49d340430f22410ea3db9934ad1c6fdb233a503cbf9a9b54e", "min_ram_gb": 9,
+      "native": false, "provider": "Cloudflare", "released": "2026-10", "params": "9.1B", "ctx_k": 64,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": true,
+      "note": "A40 / D491 (2026-12-22): Cloudflare Clef decision models, added as EXPERIMENTAL data rows at the owner's request (the owner asked for Clef 27B and Clef 2 57B as experimental and for Clef-Flash to be implemented). Official ggml-org conversions; sizes and SHA-256 from the Hugging Face tree API and the X-Linked-Size / X-Linked-ETag headers on 2026-12-22. Licences read on the model cards: Apache 2.0 for the three models and for their bases (Qwen3.5 9B, Qwen3.8 27B, Qwen4-35B-A3B). `decision: true` rows are not chat models (they also carry `embedding: true`), never an embedder, never a reranker. Never `native: true` without a real comparison. The projector files (mmproj Q8_0: Flash 624,229,728 bytes sha256 9dd8bc279f57d33b0697d4d0fe900fe751a24c9e3d30ab90969d4714ffc0722d; 27B 629,247,456 bytes 744ad2db24c336fc9120dd5ba06344c0601b9efd365fe96be01ce5c4e6ab64cf; Clef 2 614,194,400 bytes 55bb5028c727402742f3b0169939fa7d7a9e15a498e64151a6b67fd88b3d6557) are NOT in MMPROJ on purpose: the own engine reads no pictures for these models yet and MMPROJ rows are downloaded with the model, so they would be 0.6 GB of dead weight. Above the \"Nos ajude\" download cut (about 2.5 GB), so no golden and no battery entry; above the CI disk budget, so not in validate-models."
+    },
+    {
+      "id": "clef-flash-q8", "name": "Clef-Flash 9B (Q8_0)",
+      "desc": "The same Clef-Flash 9B decision model in the larger 8-bit file, closer to the original weights. It does NOT chat and writes no text: you give it a situation and a list of typed questions (yes or no, pick one option, or a level) and it answers with a probability for every option in one pass, for jobs such as routing a request, checking a rule or screening a message. Pictures are not read by Buriti's own engine yet, so it is text only here. The probabilities and the benchmark figures come from Cloudflare and were not reproduced by the Buriti developers; a model that screens messages lowers a risk and does not remove it. Apache 2.0 licence (the base model is Apache 2.0 too, read on its Hugging Face page on 2026-12-22). EXPERIMENTAL: the decision route of the own engine (/v1/systemone) was written from the published reference and tested only on small synthetic files; it never ran on the real file. The file is 9.7 GB, so it needs a roomy computer (about 12 GB of free memory).",
+      "file": "Clef-Flash-Q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/Clef-Flash-GGUF/resolve/main/Clef-Flash-Q8_0.gguf",
+      "size": 9657260288, "sha256": "25f801e2a27610b0ccc0cb1558d7eda3d7a304e34e2c4a04e3079357ff7d906e", "min_ram_gb": 12,
+      "native": false, "provider": "Cloudflare", "released": "2026-10", "params": "9.1B", "ctx_k": 64,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": true
+    },
+    {
+      "id": "clef-27b", "name": "Clef 27B (Q4_K_M)",
+      "desc": "Cloudflare's first full-size decision model (a Qwen3.8 27B with a decision head). It does NOT chat and writes no text: you give it a situation and a list of typed questions (yes or no, pick one option, or a level) and it answers with a probability for every option in one pass, for jobs such as routing a request, checking a rule or screening a message. Pictures are not read by Buriti's own engine yet, so it is text only here. The probabilities and the benchmark figures come from Cloudflare and were not reproduced by the Buriti developers; a model that screens messages lowers a risk and does not remove it. Apache 2.0 licence (the base model is Apache 2.0 too, read on its Hugging Face page on 2026-12-22). EXPERIMENTAL: the own engine reads it as the same family as Clef-Flash, but it never ran on the real file. The file is 19.5 GB and needs about 24 GB of free memory; the Buriti developers could not run it (their machine is limited to files of 5 GB).",
+      "file": "Clef-Q4_K_M.gguf",
+      "url": "https://huggingface.co/ggml-org/Clef-GGUF/resolve/main/Clef-Q4_K_M.gguf",
+      "size": 19540136096, "sha256": "06a819954debafc9664ac6bf3898818185d21d7efe36d0f01009d9958bf6e1fd", "min_ram_gb": 24,
+      "native": false, "provider": "Cloudflare", "released": "2026-10", "params": "27B", "ctx_k": 64,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": true
+    },
+    {
+      "id": "clef-2-57b", "name": "Clef 2 57B (Q4_K_M)",
+      "desc": "Cloudflare's second decision model, released on 2026-12-11: a mixture-of-experts model with a Qwen4 backbone (the base activates about 3B of its parameters per token, a vendor figure for the base, 57B in total with large n-gram embedding tables). It does NOT chat and writes no text: you give it a situation and a list of typed questions (yes or no, pick one option, or a level) and it answers with a probability for every option in one pass, for jobs such as routing a request, checking a rule or screening a message. Pictures are not read by Buriti's own engine yet, so it is text only here. The probabilities and the benchmark figures come from Cloudflare and were not reproduced by the Buriti developers; a model that screens messages lowers a risk and does not remove it. Apache 2.0 licence (the base model is Apache 2.0 too, read on its Hugging Face page on 2026-12-22). EXPERIMENTAL: it never ran; the own engine may refuse the Qwen4 n-gram architecture and the decision head of this model may differ from the first Clef, and llama.cpp may need a newer build than the installed one. The file is 33.0 GB and needs about 40 GB of free memory; the Buriti developers could not run it (their machine is limited to files of 5 GB).",
+      "file": "Clef-2-Q4_K_M.gguf",
+      "url": "https://huggingface.co/ggml-org/Clef-2-GGUF/resolve/main/Clef-2-Q4_K_M.gguf",
+      "size": 33014210912, "sha256": "3ec0af46ba4bec685f87e26980a3a3e76504f415673ad13d8318d78de63ea66b", "min_ram_gb": 40,
+      "native": false, "provider": "Cloudflare", "released": "2026-12", "params": "57B", "ctx_k": 64,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": false, "rerank": false, "decision": true
+    },
+    {
+      "id": "madlad400-3b-mt", "name": "MADLAD-400 3B MT (Q4_K_M)",
+      "desc": "Google's MADLAD-400 (3 billion parameters), made only for translation, in one file of 1.9 GB that also suits computers with little memory. It covers all the languages of this program and about 400 in all. Use it from the Translate button: it does NOT chat and does not follow instructions. EXPERIMENTAL on Buriti's own engine: on the real file 12 of 14 short sentences came out right in a first look, but the Swahili and the Yoruba ones had a wrong day and a wrong greeting, so check the languages with few speakers online. Google calls it a research model, evaluated on 204 of its languages and not assessed for production use. It translates one sentence at a time, so a word whose meaning depends on the sentence before may come out wrong. Community conversion of Google's file to GGUF. llama.cpp's server cannot run it. Apache 2.0 licence.",
+      "file": "madlad400-3b-mt-q4_k_m.gguf",
+      "url": "https://huggingface.co/mtsdurica/madlad400-3b-mt-Q4_K_M-GGUF/resolve/main/madlad400-3b-mt-q4_k_m.gguf",
+      "size": 1858124864, "sha256": "fc56f16d215db71e856de3c3770974c867e3d95a782d415d4cfabc9fb470b8e4", "min_ram_gb": 4,
+      "native": false, "provider": "Google", "released": "2023-11", "params": "2.9B", "ctx_k": 0,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "400+",
+      "english_best": false, "thinking": false, "coding": false, "embedding": true, "translation": true, "rerank": false, "decision": false,
+      "note": "MADLAD-400 3B MT (Google, Apache 2.0; ROADMAP 94, round a64): an encoder-decoder (T5) that only translates. Google publishes safetensors in float (11.8 GB); this GGUF was made from that repository with the GGUF-my-repo space of ggml-org and published by a user. Size and SHA-256 read from the headers of the file on 2026-12-26 (X-Linked-Size, X-Linked-ETag). `embedding: true` carries the \"not a chat model\" rules, as for the decision models; every list of real embedders leaves out `translation`. The llama-server of b13683 does not run the encoder of a T5."
+    }
+  ],
+  "mmproj": [
+    { "model_id": "qwen3vl-2b", "url": "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf", "size": 445053216, "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82", "audio_languages": [], "note": "Qwen3-VL: the Q8_0 encoder (445 MB) rather than the F16 one (819 MB), for small machines (D105)" },
+    { "model_id": "smolvlm-500m", "url": "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/mmproj-SmolVLM-500M-Instruct-f16.gguf", "size": 199468800, "sha256": "4b2fca922e549e9b9608f4ba56f93565dd5220e935ba5570a2a864a0fcc988a6", "audio_languages": [] },
+    { "model_id": "glm-ocr", "url": "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/main/mmproj-GLM-OCR-Q8_0.gguf", "size": 484403648, "sha256": "9c4b58e33e316ed142eb5dcb41abec3844d3e6e5dc361ffb782c3fa9d175141f", "audio_languages": [], "note": "D125: GLM-OCR and Granite Docling (Q8_0 encoders, from the same ggml-org repositories as the models)" },
+    { "model_id": "granite-docling-258m", "url": "https://huggingface.co/ggml-org/granite-docling-258M-GGUF/resolve/main/mmproj-granite-docling-258M-Q8_0.gguf", "size": 103769792, "sha256": "3d440e65a91e640dc0a53897ad7897700c39324802aaff2072232b6f21d0cadb", "audio_languages": [] },
+    { "model_id": "gemma4-e2b", "url": "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/main/mmproj-gemma-4-E2B-it-Q8_0.gguf", "size": 557368096, "sha256": "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429", "audio_languages": [], "note": "A20-G4AUD: the Gemma 4 audio tower and the vision one live in ONE mmproj file from ggml-org (Q8_0); the own engine reads both. Size and SHA-256 from the X-Linked-Size and X-Linked-ETag headers on 2026-12-17. No language list: the model card and Google's audio guide say \"multiple languages\" for speech recognition and name none (the card's \"35+\" is about the model as a whole), so none is claimed (`AUDIO_WITHOUT_LANGUAGE_LIST` keeps them audio models)." },
+    { "model_id": "gemma4-e4b", "url": "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/main/mmproj-gemma-4-E4B-it-Q8_0.gguf", "size": 559874848, "sha256": "9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34", "audio_languages": [] },
+    { "model_id": "qwen3.8-flash-next", "url": "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/mmproj-F16.gguf", "size": 904004000, "sha256": "1f7b7f0b984cf065c604360c29c8098362ed61b290db0ff12c6f360bb1a8a980", "audio_languages": [], "note": "A21 (item 10): the image encoders (F16) published next to the huge unsloth quantizations; size and LFS SHA-256 from the Hub tree API on 2026-12-18. Images work only through llama.cpp (the own engine has no tower for these architectures); nobody ran them, the models are too big." },
+    { "model_id": "glm-5.3-flash", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/mmproj-F16.gguf", "size": 1128047296, "sha256": "922b809664d6a89cc1e40bfeaa63618000edc6651baf4082ce0718a784adf947", "audio_languages": [] },
+    { "model_id": "glm-5.3-flash-iq1s", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/mmproj-F16.gguf", "size": 1128047296, "sha256": "922b809664d6a89cc1e40bfeaa63618000edc6651baf4082ce0718a784adf947", "audio_languages": [] },
+    { "model_id": "voxtral-mini-3b", "url": "https://huggingface.co/ggml-org/Voxtral-Mini-3B-2507-GGUF/resolve/main/mmproj-Voxtral-Mini-3B-2507-Q8_0.gguf", "size": 715714080, "sha256": "4f24c4ef3ce929d02ed9d1cfb050ae9a7365f057c0ddec0d489580982ebe0d02", "audio_languages": ["en", "fr", "de", "es", "it", "pt", "nl", "hi"] }
+  ],
+  "splits": [
+    {
+      "model_id": "qwen4-35b-a3b",
+      "parts": [
+        { "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "size": 23664328800, "sha256": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433" },
+        { "file": "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", "size": 11520258240, "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4" }
+      ]
+    },
+    {
+      "model_id": "qwen4-35b-a3b-iq2",
+      "parts": [
+        { "file": "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", "size": 11876524128, "sha256": "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b" },
+        { "file": "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", "size": 11520258240, "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4" }
+      ]
+    },
+    {
+      "model_id": "qwen4-35b-a3b-iq1s",
+      "parts": [
+        { "file": "Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf", "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf", "size": 9752076384, "sha256": "4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee" },
+        { "file": "Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf", "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf", "size": 11520258240, "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4" }
+      ]
+    },
+    {
+      "model_id": "qwen3.8-flash-next",
+      "parts": [
+        { "file": "Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf", "url": "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf", "size": 10946618, "sha256": "acc44040f74d0e55fb89c3967056cce5dbda1bcc52e909c3ba6fc72b5e9c0858" },
+        { "file": "Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf", "url": "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf", "size": 49720539552, "sha256": "45792ae869072d8229384c51c7c73dd959e191505252b41dd71852d9746f5ce4" },
+        { "file": "Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf", "url": "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf", "size": 32803030176, "sha256": "8c76e79d444b16a663d9c8db54e585ed3b1da13eebd2619c37b0c355da803c82" },
+        { "file": "Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf", "url": "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf", "size": 28800138432, "sha256": "5de8b5dbf89409acc39468decafd4a4a95b13c29d88a14b0356107897829ec36" }
+      ]
+    },
+    {
+      "model_id": "glm-5.3-flash-iq1s",
+      "parts": [
+        { "file": "GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf", "size": 9429984, "sha256": "909a8a2dedb493c5a694facfd1e0e9a3309ac66fbb9d270c024ff5d12e0d565f" },
+        { "file": "GLM-5.3-Flash-UD-IQ1_S-00002-of-00003.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00002-of-00003.gguf", "size": 49621122496, "sha256": "b99c4dd929601884ff95d9ddeb581a5ef93fd281c37c162e48b2981bf23c0830" },
+        { "file": "GLM-5.3-Flash-UD-IQ1_S-00003-of-00003.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00003-of-00003.gguf", "size": 43456692608, "sha256": "9bb0ff754968d588793d795c715cc2a7d5292280ff9d0df46b7e1edd57da34a1" }
+      ]
+    },
+    {
+      "model_id": "glm-5.3-flash",
+      "parts": [
+        { "file": "GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf", "size": 9429984, "sha256": "b59c030090f012b38213bc8c4f78ce10767f2693d730d0dbcd3dc16a5f69e2bc" },
+        { "file": "GLM-5.3-Flash-UD-Q4_K_XL-00002-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00002-of-00006.gguf", "size": 49198039200, "sha256": "d3ecb6ff3957a99878f9a0352676a0913748a431a9a4a1b1ffa5ade9b8947a74" },
+        { "file": "GLM-5.3-Flash-UD-Q4_K_XL-00003-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00003-of-00006.gguf", "size": 49988626304, "sha256": "328073c004e7c5395b208247feed26089db247b94dd8fa4ab0f2569d86c1d770" },
+        { "file": "GLM-5.3-Flash-UD-Q4_K_XL-00004-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00004-of-00006.gguf", "size": 48700701344, "sha256": "6803ab7effa6da4a0b02c9c7865952fdd6c5b2e10e53903348da369e90bd13f9" },
+        { "file": "GLM-5.3-Flash-UD-Q4_K_XL-00005-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00005-of-00006.gguf", "size": 49026026752, "sha256": "852f3df9dacde3d196796f9fe738468e80c8701555ff0a8c30bc010fb8974dd8" },
+        { "file": "GLM-5.3-Flash-UD-Q4_K_XL-00006-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00006-of-00006.gguf", "size": 2784497888, "sha256": "c6ba510fafc1e12cc0addbc361a329c0c592ab96980098e7e25e107d8faa983e" }
+      ]
+    },
+    {
+      "model_id": "glm-5.3-iq1s",
+      "parts": [
+        { "file": "GLM-5.3-UD-IQ1_S-00001-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00001-of-00006.gguf", "size": 9428677, "sha256": "ff3adab0853dfb00bdf3889ec3f5556196f56b65783115720d57767bbd760dd9" },
+        { "file": "GLM-5.3-UD-IQ1_S-00002-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00002-of-00006.gguf", "size": 49968868928, "sha256": "659d04cf4fc0b6026944f34c0b590a635803bff06c1775361e28490db7b168f8" },
+        { "file": "GLM-5.3-UD-IQ1_S-00003-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00003-of-00006.gguf", "size": 49728982688, "sha256": "433302bac0e2d54da64c7c2f28509fa1b235aeccdf5b215a8a446ebaad1b5b27" },
+        { "file": "GLM-5.3-UD-IQ1_S-00004-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00004-of-00006.gguf", "size": 49210788064, "sha256": "d0a6f19452d5b5cd498e1eb8fbe856e00aed7da1f80c27c095301eabe81e9bc1" },
+        { "file": "GLM-5.3-UD-IQ1_S-00005-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00005-of-00006.gguf", "size": 49471673632, "sha256": "2ea1537ffab40fa8b8584a8647ec10fbaa6199dfed45e4019b822da2b319db37" },
+        { "file": "GLM-5.3-UD-IQ1_S-00006-of-00006.gguf", "url": "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00006-of-00006.gguf", "size": 18325623904, "sha256": "42a76ef04ffc5e321e1240f4e572b6fa6fc3315da5bea22fb598d7460db210fe" }
+      ]
+    },
+    {
+      "model_id": "deepseek-v4.1-flash-iq1s",
+      "parts": [
+        { "file": "DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf", "url": "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/resolve/main/UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf", "size": 5782365, "sha256": "db57d7c49eae10aeb69c8b15ebfe103716b22e8bebe247de19456f3396f8c6e8" },
+        { "file": "DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00002-of-00005.gguf", "url": "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/resolve/main/UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00002-of-00005.gguf", "size": 49120285760, "sha256": "ca57e3c3ff9bb4181b349c55e8da6ccba8ee25fa8ae5366801a3c35d227a95c5" },
+        { "file": "DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00003-of-00005.gguf", "url": "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/resolve/main/UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00003-of-00005.gguf", "size": 48899707968, "sha256": "dc2afbeda2a6ffc1fa8a214efd8517c7f0a709885e1ae9cd8357dc29183231ce" },
+        { "file": "DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00004-of-00005.gguf", "url": "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/resolve/main/UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00004-of-00005.gguf", "size": 24358546240, "sha256": "389ee98fcaa99d103585c9bd869b8fbf9469b968697466a9b74333a79948481c" },
+        { "file": "DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00005-of-00005.gguf", "url": "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/resolve/main/UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00005-of-00005.gguf", "size": 110595290592, "sha256": "64315411878314acf0910127e2c8693ad854d37517953218bf9570ac8bff5371" }
+      ]
+    },
+    {
+      "model_id": "qwen3-coder-next",
+      "parts": [
+        { "file": "Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf", "url": "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf", "size": 15524827040, "sha256": "6bcfc9f9c37901eeb92172e2ab871224dab36a453d263bcb2547f737409534da" },
+        { "file": "Qwen3-Coder-Next-Q4_K_M-00002-of-00004.gguf", "url": "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00002-of-00004.gguf", "size": 14872168352, "sha256": "817def0691ee9d08bf3dc4444be7aed29c9e52091e8fa9d97901ce7e7f6f01d3" },
+        { "file": "Qwen3-Coder-Next-Q4_K_M-00003-of-00004.gguf", "url": "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00003-of-00004.gguf", "size": 14503294496, "sha256": "23aa634d47dca9b4ca3ea249384e6f01951b24c83cdc076f37f6f43d6c99883f" },
+        { "file": "Qwen3-Coder-Next-Q4_K_M-00004-of-00004.gguf", "url": "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00004-of-00004.gguf", "size": 3510702144, "sha256": "249c768cc5f130dc731567d6edcbdacc48e14dec9e02c5dbe2b2185d2c5bdb2b" }
+      ]
+    },
+    {
+      "model_id": "kimi-k3-q1",
+      "parts": [
+        { "file": "Kimi-K3-UD-Q1_0-00001-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00001-of-00011.gguf", "size": 6934176, "sha256": "6a4bef3afb5edb2223c210dd591d8f6f4b8d4ade105d26d5505d1acaeb25131c" },
+        { "file": "Kimi-K3-UD-Q1_0-00002-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00002-of-00011.gguf", "size": 49451648256, "sha256": "acfa63854d29c5903f7911d458ea62811c28bce183c163af3c720d31d8ea3e16" },
+        { "file": "Kimi-K3-UD-Q1_0-00003-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00003-of-00011.gguf", "size": 49915144704, "sha256": "d87c6e05e0c26e56d756a82e77a20843e2013c7122f1e7d9aa13aea80aea82f8" },
+        { "file": "Kimi-K3-UD-Q1_0-00004-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00004-of-00011.gguf", "size": 48718816992, "sha256": "bebce65d763eaa4d617bc9f10568e4d68cb14a1da5c16b656a714ab78ba0bd40" },
+        { "file": "Kimi-K3-UD-Q1_0-00005-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00005-of-00011.gguf", "size": 48704075008, "sha256": "4326257c8e4aab36725a0f330b7d2e7bf4b5e74b04fa1efa8650666faf11bfd4" },
+        { "file": "Kimi-K3-UD-Q1_0-00006-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00006-of-00011.gguf", "size": 48812431168, "sha256": "f73541f61bdcbb1d256fe691a2d1ae78e399b54205b1c914de969958de0de360" },
+        { "file": "Kimi-K3-UD-Q1_0-00007-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00007-of-00011.gguf", "size": 49955195808, "sha256": "28ebbc7ce2b2593687d17da08c4adb6820933939479edfb8e6f2dd2ab8aab060" },
+        { "file": "Kimi-K3-UD-Q1_0-00008-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00008-of-00011.gguf", "size": 48678765856, "sha256": "754ab1f3ded34ea92277a9f97ab5586420fd7ce56828a988a618f12fc41c9fd2" },
+        { "file": "Kimi-K3-UD-Q1_0-00009-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00009-of-00011.gguf", "size": 48831701952, "sha256": "a2da78211d9821974657ed6e053bb267cae021ae03d738f79a8f9a3aef8b3931" },
+        { "file": "Kimi-K3-UD-Q1_0-00010-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00010-of-00011.gguf", "size": 48684804256, "sha256": "1ddbe59fc65d1419f04b6dedba47353ceac5c5134db7b72d81edbb4d2ca18a63" },
+        { "file": "Kimi-K3-UD-Q1_0-00011-of-00011.gguf", "url": "https://huggingface.co/unsloth/Kimi-K3-GGUF/resolve/main/UD-Q1_0/Kimi-K3-UD-Q1_0-00011-of-00011.gguf", "size": 24609938144, "sha256": "2609b7b714f570bd40243e73b59244df412cf599047ea2df17357f3d7fda933e" }
+      ]
+    },
+    {
+      "model_id": "laguna-s-2.1",
+      "parts": [
+        { "file": "Laguna-S-2.1-UD-Q4_K_M-00001-of-00003.gguf", "url": "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/UD-Q4_K_M/Laguna-S-2.1-UD-Q4_K_M-00001-of-00003.gguf", "size": 3683648, "sha256": "0cfaf46917260d253773e5e2fab64329fa5c9c60fdf0db0f59f31205b5f5dd32" },
+        { "file": "Laguna-S-2.1-UD-Q4_K_M-00002-of-00003.gguf", "url": "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/UD-Q4_K_M/Laguna-S-2.1-UD-Q4_K_M-00002-of-00003.gguf", "size": 49930584576, "sha256": "94f075774ca99355f6146acf6292f689fbe92d1adfd06059f6ebabc0e6eb8a71" },
+        { "file": "Laguna-S-2.1-UD-Q4_K_M-00003-of-00003.gguf", "url": "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/UD-Q4_K_M/Laguna-S-2.1-UD-Q4_K_M-00003-of-00003.gguf", "size": 23184915328, "sha256": "0d730b919a0591739091f135cde53c28631c89d0221482778f6fc70a3101eb49" }
+      ]
+    }
+  ],
+  "native_experimental": [
+    { "id": "qwen3.5-2b", "note": "2026-12-16 (0.8.4): Granite 4.2 (D261, ratio 0.90 against the BF16), SmolLM3 (D262, F16 at the strict bar) and Ornith (tokens and chat ids identical, logits at the Q4_K_M level, no float control) left this list for native: true; GigaChat 3.1 followed later the same day (D264: tokens and chat ids identical, top-1 equal on 4 of 4, differences 0.19 to 0.67, quantized file only)" },
+    { "id": "nanbeige4.3-3b", "note": "A28: Nanbeige4.3 3B, only against its own reference; no llama.cpp comparison yet" },
+    { "id": "qwen3.8-flash-next", "note": "2026-12-14: Qwen3.5 4B and 9B, Jan v3.5 4B and MiniCPM5 1B left this list for native: true after the llama.cpp comparison (D248) 2026-12-12: qx1 (qwen4exp) and gl2 (glm-dsa) delivered; both only against their own references, no llama.cpp comparison yet" },
+    { "id": "glm-5.3-iq1s" },
+    { "id": "glm-5.3-flash" },
+    { "id": "glm-5.3-flash-iq1s" },
+    { "id": "qwen4-35b-a3b" },
+    { "id": "qwen4-35b-a3b-iq2" },
+    { "id": "qwen4-35b-a3b-iq1s" },
+    { "id": "gpt-oss-20b" },
+    { "id": "bge-m3" },
+    { "id": "bge-reranker-v2-m3" },
+    { "id": "qwen3-reranker-4b" },
+    { "id": "qwen3-reranker-8b" },
+    { "id": "qwen-sea-lion-v5-9b" },
+    { "id": "embeddinggemma-300m" },
+    { "id": "glm-ocr" },
+    { "id": "granite-docling-258m" },
+    { "id": "deepseek-r1-distill-qwen-7b" },
+    { "id": "deepseek-r1-distill-qwen-14b" },
+    { "id": "deepseek-r1-0528-qwen3-8b" },
+    { "id": "qwen3.8-27b" },
+    { "id": "qwen3.8-27b-q2" },
+    { "id": "qwen3-coder-next-iq1s" },
+    { "id": "ministral-3-3b", "note": "D240 (this round): architectures that were added to the own engine (mistral3, deepseek2/MLA, laguna) and the split reader (sp1)" },
+    { "id": "ministral-3-8b" },
+    { "id": "ministral-3-14b" },
+    { "id": "devstral-small-2-24b" },
+    { "id": "devstral-small-2-24b-q3" },
+    { "id": "deepseek-v2-lite-chat" },
+    { "id": "deepseek-coder-v2-lite" },
+    { "id": "deepseek-v4.1-flash-iq1s", "note": "DeepSeek-V4.1 (ROADMAP item 51): own engine only tried as experimental, never loaded on real weights" },
+    { "id": "laguna-xs-2.1" },
+    { "id": "laguna-xs-2.1-iq1s" },
+    { "id": "laguna-s-2.1" },
+    { "id": "laguna-s-2.1-iq1s" },
+    { "id": "qwen3-coder-next" },
+    { "id": "gemma4-e2b", "note": "D243 draft: Gemma 4 text (E2B, E4B, 12B) in the own engine; nothing compared with llama.cpp yet" },
+    { "id": "gemma4-e4b" },
+    { "id": "gemma4-26b-a4b", "note": "A20 draft: the 26B-A4B mixture of experts (gemma4_moe.rs); nothing run on the real file" },
+    { "id": "nemotron-bolt-e2b", "note": "A24 (item 10): NVIDIA's Gemma 4 post-trains (same architecture; the chat template differs from the stock one and was not compared)" },
+    { "id": "nemotron-bolt-e4b" },
+    { "id": "ling-3.0-tiny", "note": "A28 (item 29): Ling-3.0-tiny (bailingmoe3), compared with llama.cpp on the Q4_K_M file (D437), no float control" },
+    { "id": "muse-glimmer-1.5-30b", "note": "A28 (item 128): Muse Glimmer 1.5, text only, never run on the real file" },
+    { "id": "nemotron-3.5-lightning-q4-0", "note": "A34 (item 131): Nemotron 3.5 Lightning (nemotron_h_moe), Mamba-2 hybrid; never run on the real file" },
+    { "id": "nemotron-3.5-lightning-ud-q4-k-m" },
+    { "id": "muse-glimmer-1.5-30b-iq3s", "note": "A64: smaller Muse Glimmer 1.5 files and Nemotron Labs Cascade 3 (same architectures as above); never run on the real files" },
+    { "id": "muse-glimmer-1.5-30b-iq2xs" },
+    { "id": "nemotron-labs-cascade-3" },
+    { "id": "nemotron-labs-cascade-3-q4-0" },
+    { "id": "mistral-5-nano-iq2xxs", "note": "A66: Mistral 5 Nano (nemochonk), synthetic models and a five-layer cut of the real file only" },
+    { "id": "mistral-5-nano-iq3s" },
+    { "id": "lfm2-8b-a1b", "note": "A35 (item 99): LFM2-MoE (arch lfm2moe), loader and routed layers only against synthetic models and a reference written from the rule; never run on the real files" },
+    { "id": "lfm2.5-8b-a1b" },
+    { "id": "lfm2.5-24b-a2b" },
+    { "id": "clef-flash", "note": "A40 (D491): Cloudflare Clef decision models; the own engine tries them (decision head, /v1/systemone), nothing ran on a real file" },
+    { "id": "clef-flash-q8" },
+    { "id": "clef-27b" },
+    { "id": "clef-2-57b" },
+    { "id": "madlad400-3b-mt", "note": "a64 (item 94): MADLAD-400 3B MT (t5 encoder-decoder, `src/native/seq2seq/`), only the Translate window runs it; never run on the real file" }
+  ],
+  "audio_without_language_list": [
+    { "id": "gemma4-e2b" },
+    { "id": "gemma4-e4b" }
+  ]
+}

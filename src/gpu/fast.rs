@@ -7,12 +7,13 @@
 //!
 //! - prefill (`gemm`): `nz` (plain text, no clear of the shared memory), `pk` (four quants packed in one shared u32), `split` (quants as
 //!   vec4<f32>), `f16` (quants as vec4<f16>, exact; accumulators f32; needs SHADER_F16) and `<name>_wide` (128 rows per workgroup of 512 threads).
+//!   `coop` uses the 8 x 8 matrix instructions (Metal, M1 family and later).
 //!   `f16x` also rounds the ACTIVATIONS to f16: outside our tolerance, so it exists only in the bench, to show what that would buy.
 //! - generation (matrix by vector): `nz`, `u8` (`unpack4xU8`), `sg` and `sg_u8` (the final sums with `subgroupAdd` and one barrier), `f16`
 //!   for F16 weights, and for short rows `lanes`, `lanes_nz`, `lanes_u8`.
 //! - fused dispatch: Q/K/V in one dispatch and gate/up in one, so the barrier between them disappears.
 //!
-//! Switches (environment only): `BURITI_NO_GPU_FAST=1` turns all of it off, `BURITI_NO_GPU_F16`, `_SUBGROUP`, `_U8`, `_SUBMIT_SPLIT` (the `split` tile), `_WIDE` and `_FUSED`
+//! Switches (environment only): `BURITI_NO_GPU_FAST=1` turns all of it off, `BURITI_NO_GPU_F16`, `_SUBGROUP`, `_U8`, `_SUBMIT_SPLIT` (the `split` tile), `_WIDE`, `_COOP` and `_FUSED`
 //! one kind each; `BURITI_GPU_FORCE_GEMM=<variant>` and `BURITI_GPU_FORCE_MV=<variant>` skip the timing (a wrong variant is still refused).
 //! `buriti --gpu-fast [--json] [--adapter <sel>]` measures every variant in a child process.
 
@@ -38,7 +39,7 @@ pub const MIN_GAIN: f64 = 0.03;
 /// Planted defects for the tests (`BURITI_PLANT_A68_GPUFAST=<n>`): 1 any gain is enough, 2 a variant that did not run counts as the fastest,
 /// 3 the second matrix of a fused dispatch starts at group 0, 4 the switches are ignored, 5 a wide tile ignores the limits of the adapter,
 /// 6 the fast tile keeps the clear of the shared memory, 7 a variant that did not run is printed as a speed of 0,
-/// 8 the offset of the signed quants is not removed.
+/// 8 the offset of the signed quants is not removed, 9 the matrix kernel reads the first eight columns of the activations twice.
 #[cfg(test)]
 pub(crate) fn plant(n: u32) -> bool {
     static P: std::sync::OnceLock<u32> = std::sync::OnceLock::new();

@@ -14,10 +14,14 @@
 //!
 //! Each slot has its own rayon pool on purpose: in a shared pool, a worker waiting for its own sub-jobs may pick up another
 //! request's whole generation and run it nested, holding the first request until the second one ends.
+//!
+//! Requests that start with the same text compute it once: `prefix_share.rs`. The KV cache of an extra slot exists only while it is
+//! useful (ROADMAP 115): it is made at the first request of the slot and given back to the system after a while without one
+//! (`idle_limit`), so requests at once that nobody uses cost no memory.
 
 use std::{
     collections::VecDeque,
-    sync::{Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
@@ -33,7 +37,7 @@ const AFFINITY_GRACE: Duration = Duration::from_millis(50);
 const POLL: Duration = Duration::from_millis(10);
 
 struct ExtraSlot {
-    session: Mutex<Session>,
+    session: Arc<Mutex<Session>>,
     pool: rayon::ThreadPool,
 }
 
@@ -44,6 +48,8 @@ struct Meta {
     key: Vec<u8>,
     /// order of use; 0 = never used
     used: u64,
+    /// when its last request ended
+    ended: Option<Instant>,
     /// the request occupying the slot, held weakly so it does not keep the response stream open
     client: Option<mpsc::WeakSender<Bytes>>,
 }
@@ -106,11 +112,17 @@ fn choose(slots: &[Meta], key: &[u8], waited: Duration, gone: impl Fn(usize) -> 
 
 impl Slots {
     /// `n` slots in total: `n - 1` extra sessions of `ctx` tokens, each with a pool of `threads` threads.
-    pub(super) fn new(model: &super::Model, ctx: usize, threads: usize, n: usize) -> Result<Slots, String> {
+    pub(super) fn new(model: &super::Model, main: &Arc<Mutex<Session>>, ctx: usize, threads: usize, n: usize) -> Result<Slots, String> {
         let mut extra = Vec::new();
         for _ in 1..n {
             let pool = rayon::ThreadPoolBuilder::new().num_threads(threads.max(1)).build().map_err(|e| format!("pool de threads: {e}"))?;
-            extra.push(ExtraSlot { session: Mutex::new(model.new_session(ctx)), pool });
+            let mut session = model.new_session(ctx);
+            session.drop_kv(); // made again by the first request (`with_slot`)
+            extra.push(ExtraSlot { session: Arc::new(Mutex::new(session)), pool });
+        }
+        if !extra.is_empty() {
+            let all: Vec<_> = std::iter::once(main.clone()).chain(extra.iter().map(|e: &ExtraSlot| e.session.clone())).collect();
+            super::prefix_share::Board::seat_all(&all); // kept alive by the seats of the sessions
         }
         let slots = if extra.is_empty() { Vec::new() } else { (0..n).map(|_| Meta::default()).collect() };
         Ok(Slots { extra, gate: Mutex::new(Gate { slots, ..Default::default() }), cv: Condvar::new() })
@@ -145,13 +157,32 @@ impl Slots {
                     g.queue.pop_front();
                     g.clock += 1;
                     let used = g.clock;
-                    g.slots[i] = Meta { busy: true, key: key.to_vec(), used, client: Some(tx.downgrade()) };
+                    g.slots[i] = Meta { busy: true, key: key.to_vec(), used, client: Some(tx.downgrade()), ended: None };
                     self.cv.notify_all();
                     return Some(Taken { slots: self, index: i });
                 }
             }
             g = self.cv.wait_timeout(g, POLL).unwrap_or_else(|e| e.into_inner()).0;
         }
+    }
+
+    /// Gives back the memory of the extra slots without a request for `limit`. Returns how many. A busy slot is never touched.
+    pub(super) fn release_idle(&self, limit: Duration) -> usize {
+        let mut g = self.gate();
+        let mut n = 0;
+        for (i, e) in self.extra.iter().enumerate() {
+            let m = &mut g.slots[i + 1];
+            let keep = if m.busy { !plant(1) } else { m.ended.is_none_or(|t| t.elapsed() < limit) };
+            if keep || plant(3) {
+                continue;
+            }
+            // held while another request copies its rows (`prefix_share.rs`): the next look will do
+            let Ok(mut s) = e.session.try_lock() else { continue };
+            s.drop_kv();
+            *m = Meta::default();
+            n += 1;
+        }
+        n
     }
 
     /// Slots occupied right now (tests).
@@ -164,6 +195,13 @@ impl Slots {
     #[cfg(test)]
     pub(super) fn waiting(&self) -> usize {
         self.gate().queue.len()
+    }
+
+    /// Runs `f` while a slot is taken but its session is not locked yet, the moment between the two in `with_slot` (tests).
+    #[cfg(test)]
+    pub(super) fn reserved<R>(&self, tx: &mpsc::Sender<Bytes>, f: impl FnOnce() -> R) -> Option<R> {
+        let _taken = self.acquire(b"", tx)?;
+        Some(f())
     }
 
     /// The session of slot `i >= 1` (tests).
@@ -183,6 +221,7 @@ impl Drop for Taken<'_> {
     fn drop(&mut self) {
         let mut g = self.slots.gate();
         g.slots[self.index].busy = false;
+        g.slots[self.index].ended = Some(Instant::now());
         g.slots[self.index].client = None;
         self.slots.cv.notify_all();
     }
@@ -200,8 +239,58 @@ impl Loaded {
             0 => (&self.session, &self.pool),
             i => (&self.slots.extra[i - 1].session, &self.slots.extra[i - 1].pool),
         };
-        with_session(session, tx, |s| f(s, pool))
+        with_session(session, tx, |s| {
+            if s.hollow && !plant(2) {
+                let (seat, ctx) = (s.seat.take(), s.ctx());
+                *s = self.model.new_session(ctx);
+                s.seat = seat;
+            }
+            f(s, pool)
+        })
     }
+}
+
+/// Planted bugs for the tests with teeth: `BURITI_PLANT_A69_IDLE=<n>`. 1 a busy slot is emptied and offered too; 2 an emptied slot is not filled again; 3 nothing is ever released.
+fn plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        *P.get_or_init(|| std::env::var("BURITI_PLANT_A69_IDLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) == n
+    }
+    #[cfg(not(test))]
+    {
+        let _ = n;
+        false
+    }
+}
+
+/// How long an extra slot keeps its cache without a request: 30 minutes on a machine with memory to spare, 5 when less than a quarter
+/// of it is free.
+fn idle_limit() -> Duration {
+    let (total, free) = crate::embeddings::measure_ram();
+    let short = free.is_some_and(|f| f * 4 < total);
+    Duration::from_secs(if short { 5 } else { 30 } * 60)
+}
+
+/// Looks at the extra slots once a minute while the model is loaded. No thread with one slot.
+pub(super) fn watch_idle(l: &Arc<Loaded>) {
+    if l.slots.extra.is_empty() {
+        return;
+    }
+    let weak = Arc::downgrade(l);
+    let _ = std::thread::Builder::new().name("slots-idle".into()).spawn(move || loop {
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_secs(2));
+            if weak.strong_count() == 0 {
+                return;
+            }
+        }
+        let Some(l) = weak.upgrade() else { return };
+        let n = l.slots.release_idle(idle_limit());
+        if n > 0 {
+            eprintln!("[native] requests at once: the memory of {n} unused slot(s) was given back");
+        }
+    });
 }
 
 /// The text that identifies a chat request for slot choice: a next turn starts with the whole previous one.
@@ -228,7 +317,7 @@ mod tests {
     use super::*;
 
     fn meta(busy: bool, key: &str, used: u64) -> Meta {
-        Meta { busy, key: key.as_bytes().to_vec(), used, client: None }
+        Meta { busy, key: key.as_bytes().to_vec(), used, client: None, ended: None }
     }
 
     fn pick(slots: &[Meta], key: &str) -> Choice {

@@ -562,6 +562,12 @@ impl Job {
     }
 
     fn finish(&self, state: &'static str, error: Option<String>) {
+        // nothing to resume from (stopped before the first checkpoint): do not leave the folder with the person's data behind. Before the new state is
+        // visible: whoever sees "failed" or "cancelled" finds the folder gone (a test of the full suite caught the other order, 2026-12-27)
+        let gone = matches!(state, "cancelled" | "failed") && !self.work_path().join("train.ckpt").is_file();
+        if gone {
+            let _ = std::fs::remove_dir_all(self.work_path());
+        }
         {
             let mut g = self.lock();
             g.state = state;
@@ -573,12 +579,7 @@ impl Job {
                 g.adapter_id = Some(self.adapter_id.clone());
             }
         }
-        if state == "done" {
-            return;
-        }
-        // nothing to resume from (stopped before the first checkpoint): do not leave the folder with the person's data behind
-        if matches!(state, "cancelled" | "failed") && !self.work_path().join("train.ckpt").is_file() {
-            let _ = std::fs::remove_dir_all(self.work_path());
+        if state == "done" || gone {
             return;
         }
         self.write_state_file();

@@ -27,6 +27,8 @@ pub mod errplan; // A55-QUANT: the plan by measured error (P16)
 #[cfg(test)]
 mod errplan_tests;
 #[cfg(test)]
+mod plan_real_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_iq;

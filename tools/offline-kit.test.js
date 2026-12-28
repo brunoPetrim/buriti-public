@@ -67,11 +67,11 @@ const sample = {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
-  // the source of catalog.rs: the count of rows follows from the count of hashes (each hash is written once)
-  const src = fs.readFileSync(path.join(__dirname, "..", "src", "catalog.rs"), "utf8");
+  // the catalog of the source tree: the count of rows follows from the count of hashes (each hash is written once)
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "catalog", "data.json"), "utf8");
   const parsed = kit.rowsFromCatalogSource(src);
-  const hashes = (src.match(/sha256:\s*"[0-9a-f]{64}"/g) || []).length;
-  const splitModels = (src.match(/SplitModel\s*\{\s*model_id:/g) || []).length;
+  const hashes = (src.match(/"sha256": "[0-9a-f]{64}"/g) || []).length;
+  const splitModels = (src.match(/"parts": \[/g) || []).length;
   assert.ok(splitModels >= 1, "the catalog has split models");
   assert.strictEqual(parsed.length, hashes - splitModels, "every hash but the first-shard duplicates of the split models is a row");
   assert.ok(parsed.every((x) => /^[0-9a-f]{64}$/.test(x.sha256) && x.url.startsWith("https://") && x.size > 0 && x.file));
@@ -83,7 +83,7 @@ const sample = {
   // a dump of the real app, when given
   if (process.env.BURITI_KIT_JSON) {
     const real = kit.rowsFromKit(JSON.parse(fs.readFileSync(process.env.BURITI_KIT_JSON, "utf8")));
-    assert.ok(real.length >= parsed.length, "the app lists at least the GGUF files of catalog.rs");
+    assert.ok(real.length >= parsed.length, "the app lists at least the GGUF files of the catalog");
     const files = new Set(real.map((x) => x.file));
     for (const p of parsed) assert.ok(files.has(p.file), "the app's list has " + p.file);
     for (const p of parsed) assert.strictEqual(real.find((x) => x.file === p.file).sha256, p.sha256, p.file);

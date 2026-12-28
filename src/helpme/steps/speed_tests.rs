@@ -60,7 +60,7 @@ fn a68_each_computer_gets_its_own_configurations() {
     let (v, _) = configs(&plain_facts());
     assert!(v[0].env.is_empty() && v[0].threads == 0 && v[0].place == Place::Cpu && v[0].speculative == "auto", "the first one changes nothing");
     assert!(!v.iter().any(|c| c.on_gpu() || c.is_llama() || c.draft));
-    assert!(!v.iter().any(|c| c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NEON_ATTN, hooks::NO_VNNI, hooks::NO_AVX512].contains(k))));
+    assert!(!v.iter().any(|c| c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NO_NEON_ATTN, hooks::NO_VNNI, hooks::NO_AVX512].contains(k))));
     assert!(v.iter().any(|c| c.speculative == "off"));
     let batches = |v: &[Config], accelerate: bool| -> Vec<String> {
         let mut b: Vec<String> = v.iter().filter(|c| c.env.iter().any(|(k, _)| *k == hooks::ACCELERATE) == accelerate).filter_map(|c| c.env.iter().find(|(k, _)| *k == hooks::PREFILL_BATCH).map(|(_, v)| v.clone())).collect();
@@ -72,7 +72,7 @@ fn a68_each_computer_gets_its_own_configurations() {
     let (v, _) = configs(&facts_all());
     assert_eq!(batches(&v, true), ["128", "512"], "256 is what Accelerate uses by itself");
     assert_eq!(v.iter().filter(|c| c.env.iter().any(|(k, _)| *k == hooks::ACCELERATE)).count(), 3);
-    for var in [hooks::NEON_ATTN, hooks::NO_VNNI, hooks::NO_AVX512] {
+    for var in [hooks::NO_NEON_ATTN, hooks::NO_VNNI, hooks::NO_AVX512] {
         assert_eq!(v.iter().filter(|c| c.env.iter().any(|(k, _)| *k == var)).count(), 1, "{var}");
     }
     for p in [Place::Gpu, Place::Split(12), Place::Llama(0), Place::Llama(99)] {
@@ -84,7 +84,7 @@ fn a68_each_computer_gets_its_own_configurations() {
     labels.dedup();
     assert_eq!(labels.len(), v.len(), "labels are unique");
     // sums in another order or another engine: rounding is allowed there, and only there
-    assert!(v.iter().all(|c| c.same_bits != (c.on_gpu() || c.is_llama() || c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NEON_ATTN, hooks::NO_REPACK, hooks::ARM_REPACK_ALL].contains(k)))));
+    assert!(v.iter().all(|c| c.same_bits != (c.on_gpu() || c.is_llama() || c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NO_NEON_ATTN, hooks::NO_REPACK, hooks::ARM_REPACK_ALL].contains(k)))));
 
     let mut f = facts_all();
     f.layers = None;

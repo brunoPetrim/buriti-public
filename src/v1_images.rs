@@ -160,10 +160,14 @@ pub fn take_images_tagged(body: &mut Value, tag: bool) -> Result<Vec<RawImage>, 
     Ok(out)
 }
 
-/// After `tools::plan`: finds the sentinel of each image in the rendered `messages`, removes it, and points the image at that message
+/// After `tools::plan`: finds the sentinel of each image in the rendered `messages`, turns it into the mark of `media_order` (the picture stays where
+/// it was written), and points the image at that message
 /// (a tool template may merge, move or add messages, so the index of the request is no longer the right one). A sentinel that is
 /// missing or appears twice is an error, never a guess.
 pub fn place_images(messages: &mut [crate::engine::ChatMsg], images: &mut [RawImage]) -> Result<(), String> {
+    for m in messages.iter_mut() {
+        m.content = crate::media_order::scrub(&m.content); // a typed mark is not a picture
+    }
     for (k, im) in images.iter_mut().enumerate() {
         let s = sentinel(k);
         let mut hits = messages.iter().enumerate().filter(|(_, m)| m.content.contains(&s)).map(|(i, m)| (i, m.content.matches(&s).count()));
@@ -175,7 +179,7 @@ pub fn place_images(messages: &mut [crate::engine::ChatMsg], images: &mut [RawIm
             return Err("Images are only accepted in user messages.".into());
         }
         if !plant_img(3) {
-            messages[at].content = messages[at].content.replace(&s, "");
+            messages[at].content = messages[at].content.replace(&s, crate::media_order::IMAGE);
         }
         if !plant_img(2) {
             im.msg = at;
@@ -685,7 +689,7 @@ pub(crate) mod tests {
     }
 
     /// A21-S26: with `tag` the image parts stay as sentinels; `place_images` finds them in the rendered messages (merged or moved),
-    /// removes them and re-points the images. Planted: `BURITI_PLANT_A21_IMAGES=2` (not re-pointed) and `=3` (sentinel left).
+    /// turns them into marks and re-points the images. Planted: `BURITI_PLANT_A21_IMAGES=2` (not re-pointed) and `=3` (sentinel left).
     #[test]
     fn tagged_images_are_placed_after_rendering() {
         use crate::engine::ChatMsg;
@@ -700,7 +704,8 @@ pub(crate) mod tests {
         let mut rendered = vec![ChatMsg { role: "system".into(), content: "s".into() }, ChatMsg { role: "user".into(), content: text(0) }, ChatMsg { role: "user".into(), content: text(2) }];
         place_images(&mut rendered, &mut raw).unwrap();
         assert_eq!(raw.iter().map(|i| i.msg).collect::<Vec<_>>(), vec![1, 2]);
-        assert_eq!((rendered[1].content.as_str(), rendered[2].content.as_str()), ("a", "b"));
+        let mark = crate::media_order::IMAGE;
+        assert_eq!((&rendered[1].content, &rendered[2].content), (&format!("{mark}a"), &format!("b{mark}")), "each where it was written");
         // lost, duplicated, or in a message that is not the user's: refused
         let mut lost = vec![ChatMsg { role: "user".into(), content: "a".into() }];
         assert!(place_images(&mut lost, &mut take_images_tagged(&mut json!({ "messages": [{ "role": "user", "content": [img.clone()] }] }), true).unwrap()).unwrap_err().contains("dropped"));

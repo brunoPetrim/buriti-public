@@ -549,7 +549,9 @@ impl Paths {
             }
         }
         std::fs::create_dir_all(&self.models).map_err(|e| not_ours(e, &self.home))?;
-        std::fs::create_dir_all(&self.engine_dir).map_err(|e| not_ours(e, &self.home))?;
+        if !self.engine_dir.exists() {
+            crate::fsafe::ensure_private_dir(&self.engine_dir).map_err(|e| not_ours(e, &self.home))?;
+        }
         // the history folder holds the names and sizes of the saved chats: 0700 on Unix (an existing folder is repaired)
         crate::fsafe::ensure_private_dir(&self.history)
     }
@@ -705,7 +707,7 @@ impl Paths {
     pub fn save_settings(&self, s: &Settings) -> std::io::Result<()> {
         let json = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
         // a whole-file replace (the caller holds the complete Settings, nothing is read back first): atomic, last writer wins
-        crate::fsafe::write_atomic(&self.settings_file, json.as_bytes())
+        crate::fsafe::write_atomic_with(&self.settings_file, json.as_bytes(), true)
     }
 }
 
@@ -1016,6 +1018,12 @@ mod write_private_tests {
         new.ensure_dirs().unwrap();
         assert_eq!(mode(&new.home), 0o700);
         assert!(new.models.is_dir() && new.engine_dir.is_dir());
+        assert_eq!(mode(&new.engine_dir), 0o700);
+        new.save_settings(&super::Settings::default()).unwrap();
+        assert_eq!(mode(&new.settings_file), 0o600);
+        let crate::instance::Take::Got(lock) = crate::instance::take(&new.home).unwrap() else { panic!("the lock of a new folder") };
+        assert_eq!(mode(&crate::instance::lock_path(&new.home)), 0o600, "as created");
+        drop(lock);
         let old = paths(base.join("old"));
         std::fs::create_dir_all(&old.home).unwrap();
         std::fs::set_permissions(&old.home, std::fs::Permissions::from_mode(0o755)).unwrap();
