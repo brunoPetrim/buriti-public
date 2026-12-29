@@ -585,6 +585,10 @@ impl TokenTrie {
     }
 }
 
+/// What the grammar forces next (ROADMAP 133).
+#[path = "grammar_forced.rs"]
+pub(crate) mod forced_text;
+
 /// The constraint of one request: the grammar state; the masks are cached in the trie.
 pub struct Constraint {
     grammar: Arc<Grammar>,
@@ -593,6 +597,8 @@ pub struct Constraint {
     eos: Vec<u32>,
     /// id of `grammar` in the mask cache of `trie`
     id: u64,
+    /// how the answer lays out its white space (`forced_text`)
+    style: forced_text::Style,
 }
 
 impl Constraint {
@@ -602,7 +608,7 @@ impl Constraint {
             return Err("grammar: it accepts no text (or it is too ambiguous)".into());
         }
         let id = trie.mask_cache().register(&grammar);
-        Ok(Constraint { grammar, trie, stacks, eos, id })
+        Ok(Constraint { grammar, trie, stacks, eos, id, style: Default::default() })
     }
 
     pub fn is_complete(&self) -> bool {
@@ -638,11 +644,16 @@ impl Constraint {
     /// Advances over the bytes of an accepted token. Returns false (and keeps the state) if the grammar rejects them.
     pub fn accept(&mut self, token_bytes: &[u8]) -> bool {
         let mut st = self.stacks.clone();
+        let mut allowed = Vec::with_capacity(token_bytes.len());
         for &b in token_bytes {
+            allowed.push(self.grammar.allowed(&st));
             st = self.grammar.step(&st, b);
             if st.is_empty() {
                 return false;
             }
+        }
+        for (&b, a) in token_bytes.iter().zip(&allowed) {
+            self.style.saw(b, a);
         }
         self.stacks = st;
         true

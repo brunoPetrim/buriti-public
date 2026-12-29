@@ -92,20 +92,22 @@ pub(crate) fn switch(sess: &mut Session, prompt: &[u32], lora_key: u64) -> usize
     }
     let Some(rows) = sess.prefix_kv_rows() else { return 0 };
     let l = limits();
-    let ours = sess.cache_owner == 1 && sess.lora_key == lora_key && sess.img_key == 0 && sess.spans.is_empty() && sess.tokens.len() <= sess.ctx();
+    let intact = sess.cache_owner == 1 && sess.img_key == 0 && sess.spans.is_empty() && sess.tokens.len() <= sess.ctx();
+    let ours = intact && sess.lora_key == lora_key; // under another adapter set (a70) all of the live cache is lost
     let have = if ours { common(&sess.tokens, prompt) } else { 0 };
     let usable = prompt.len().saturating_sub(1);
     let old = sess.stash.take();
     let from_old = old
         .as_deref()
-        .filter(|o| o.rows == rows && (o.lora_key == lora_key || plant(3)))
+        .filter(|o| o.rows == rows && (o.lora_key == lora_key || plant(3) || super::lora::plant70(13)))
         .map(|o| if plant(1) { o.tokens.len().min(usable) } else { common(&o.tokens, prompt).min(usable) })
         .filter(|&n| n >= have.min(usable) + l.min_gain);
     let lost = sess.tokens.len().saturating_sub(have);
     // Another conversation's copy is replaced only by a real switch (more lost than kept), by a swap, or by a newer copy of the same
-    // conversation: a regenerated or edited tail must not throw the other chat away.
-    let may_replace = plant(4) || lost > have || from_old.is_some() || old.as_deref().is_none_or(|o| common(&o.tokens, &sess.tokens) * 2 > o.tokens.len());
-    let fresh = if ours && lost >= l.min_lost && may_replace && !plant(5) { copy_of(sess, &rows, lora_key, l.max_bytes) } else { None };
+    // conversation: a regenerated or edited tail must not throw the other chat away. A request with other adapters does not either: the
+    // copy it finds goes only in a swap.
+    let may_replace = plant(4) || (ours && lost > have) || from_old.is_some() || old.as_deref().is_none_or(|o| common(&o.tokens, &sess.tokens) * 2 > o.tokens.len());
+    let fresh = if intact && lost >= l.min_lost && may_replace && !plant(5) { copy_of(sess, &rows, sess.lora_key, l.max_bytes) } else { None };
     let mut taken = 0;
     if let (Some(n), Some(o)) = (from_old, old.as_deref()) {
         // keep positions 0..n of every tensor
@@ -181,6 +183,20 @@ mod tests {
         let a = s.tokens.clone();
         go(&m, &mut s, &chat(2, 20));
         assert!(same_as_new(&m, &mut s, &follow_up(&a)), "back to A differs from a new session");
+        assert_eq!(LAST.with(|c| c.get()), a.len());
+        test_limits(None);
+    }
+
+    #[test]
+    fn a70_kvq4_going_back_works_with_the_4_bit_cache_too() {
+        test_limits(Some(SMALL));
+        let m = model_hd32("llama");
+        assert!(m.set_kv_type("q4_0"), "the synthetic model must be able to use the 4-bit cache");
+        let mut s = m.new_session(128);
+        go(&m, &mut s, &chat(1, 40));
+        let a = s.tokens.clone();
+        go(&m, &mut s, &chat(2, 20));
+        assert!(s.kv_kind().name() == "q4_0" && same_as_new(&m, &mut s, &follow_up(&a)), "back to A differs from a new session");
         assert_eq!(LAST.with(|c| c.get()), a.len());
         test_limits(None);
     }

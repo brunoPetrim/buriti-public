@@ -65,6 +65,11 @@ impl Provenance {
 /// The provenance of the GGUF at `path`, or `None` when the file has none (or is not a readable GGUF). Reads only the start
 /// of the file: the metadata comes before the tensor data; the window grows until the whole metadata fits.
 pub fn provenance(path: &Path) -> Option<Provenance> {
+    with_header(path, from_header)
+}
+
+/// Reads as much of the start of `path` as its metadata needs and gives it to `read` (`None`: not a readable GGUF).
+pub(super) fn with_header<T>(path: &Path, read: impl Fn(&[u8], &header::RawHeader) -> Option<T>) -> Option<T> {
     let mut f = std::fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     let mut want: u64 = 1 << 20;
@@ -76,7 +81,7 @@ pub fn provenance(path: &Path) -> Option<Provenance> {
             return None;
         }
         match header::scan(&buf, 32) {
-            Ok(h) => return from_header(&buf, &h),
+            Ok(h) => return read(&buf, &h),
             Err(_) if want >= len || want >= (1 << 29) || plant(18) => return None,
             Err(_) => {
                 // not enough bytes yet: read again from the start with a larger window

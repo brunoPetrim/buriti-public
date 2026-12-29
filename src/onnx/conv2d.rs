@@ -180,8 +180,29 @@ fn block<const NBW: usize>(p: &Plan, xbase: usize, wpk: &[f32], bias: &[f32; MB]
     }
 }
 
-/// One task: the output channels `m0 .. m0 + mc` (`mc <= 4`, all in group `g`) of batch item `ni`; `out` is their `mc * oh * ow` values.
+/// `conv_task` compiled for AVX2: the same Rust code, so the same bits (a70).
+///
+/// # Safety
+/// The processor must have AVX2 (`mm_fast::wide_cpu`).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn conv_task_avx2(p: &Plan, ni: usize, g: usize, m0: usize, mc: usize, out: &mut [f32]) {
+    conv_task_body(p, ni, g, m0, mc, out)
+}
+
 fn conv_task(p: &Plan, ni: usize, g: usize, m0: usize, mc: usize, out: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    if super::mm_fast::wide_cpu() {
+        // SAFETY: the processor was checked
+        unsafe { conv_task_avx2(p, ni, g, m0, mc, out) };
+        return;
+    }
+    conv_task_body(p, ni, g, m0, mc, out)
+}
+
+/// One task: the output channels `m0 .. m0 + mc` (`mc <= 4`, all in group `g`) of batch item `ni`; `out` is their `mc * oh * ow` values.
+#[inline(always)]
+fn conv_task_body(p: &Plan, ni: usize, g: usize, m0: usize, mc: usize, out: &mut [f32]) {
     let taps = p.cg * p.kh * p.kw;
     // the weights of the block side by side: [tap][channel]; a missing channel has zero weights and its output is dropped
     let mut wpk = vec![0f32; taps * MB];
@@ -421,6 +442,67 @@ pub(crate) fn span(off: isize, len_in: usize, stride: usize, len_out: usize) -> 
     (lo, hi.min(len_in))
 }
 
+/// One output plane of `conv_transpose2d` with a column stride above 1 (a70). The columns of one kernel column all have the same remainder by the
+/// stride, so a row is kept as `stride` runs of neighbours (`row[phase][column / stride]`) while the sums are made and is woven together at the
+/// end: the inner loop adds two plain runs. Every output element gets the same terms in the same order as the direct loop, so the same bits.
+#[allow(clippy::too_many_arguments)]
+fn strided_plane<'a>(
+    plane: &mut [f32],
+    [oh, ow]: [usize; 2],
+    [h, wd]: [usize; 2],
+    [kh, kw]: [usize; 2],
+    stride: [usize; 2],
+    dil: [usize; 2],
+    [pt, pl]: [isize; 2],
+    bias: f32,
+    channels: std::ops::Range<usize>,
+    x_of: impl Fn(usize) -> &'a [f32],
+    w_of: impl Fn(usize) -> &'a [f32],
+) {
+    let sw = stride[1];
+    let run = ow.div_ceil(sw);
+    let mut tmp = vec![bias; oh * sw * run];
+    // the kernel columns that touch the output: their weight index, the first and last input column, the phase and the first cell of the run
+    let cols: Vec<(usize, usize, usize, usize, usize)> = (0..kw)
+        .filter_map(|b| {
+            let off = (b * dil[1]) as isize - pl;
+            let (lo, hi) = span(off, wd, sw, ow);
+            if lo >= hi {
+                return None;
+            }
+            let pos = ((lo * sw) as isize + off) as usize;
+            let phase = if super::ops_seg::plant70(15) { b % sw } else { pos % sw }; // planted: the padding is forgotten in the phase
+            Some((b, lo, hi, phase, pos / sw))
+        })
+        .collect();
+    for ci in channels {
+        let (xp, wk) = (x_of(ci), w_of(ci));
+        for ih in 0..h {
+            let xrow = &xp[ih * wd..(ih + 1) * wd];
+            for a in 0..kh {
+                let y = (ih * stride[0] + a * dil[0]) as isize - pt;
+                if y < 0 || y >= oh as isize {
+                    continue;
+                }
+                let base = y as usize * sw * run;
+                for &(b, lo, hi, phase, first) in &cols {
+                    let wv = wk[a * kw + b];
+                    let at = base + phase * run + first;
+                    for (ov, &xv) in tmp[at..at + (hi - lo)].iter_mut().zip(&xrow[lo..hi]) {
+                        *ov += wv * xv;
+                    }
+                }
+            }
+        }
+    }
+    for (y, orow) in plane.chunks_mut(ow).enumerate() {
+        let base = y * sw * run;
+        for (px, o) in orow.iter_mut().enumerate() {
+            *o = tmp[base + (px % sw) * run + px / sw];
+        }
+    }
+}
+
 /// ONNX `ConvTranspose` in two dimensions. `x` is `[N, C, H, W]`, `w` is `[C, M/group, KH, KW]`, the result is `[N, M, OH, OW]` with
 /// `OH = stride_h*(H-1) + output_padding_h + dil_h*(KH-1) + 1 - top - bottom` (the same for the width). Every output element receives its
 /// contributions in the order (input channel, input row, kernel row, input column or kernel column), whatever the number of threads.
@@ -474,6 +556,12 @@ pub(crate) fn conv_transpose2d(
         let o = idx % m;
         let g = o / mg;
         let ml = o % mg;
+        if stride[1] > 1 {
+            let wo = |ci: usize| &w[(ci * mg + ml) * kh * kw..(ci * mg + ml + 1) * kh * kw];
+            let xo = |ci: usize| &x[(ni * c + ci) * h * wd..(ni * c + ci + 1) * h * wd];
+            strided_plane(plane, [oh, ow], [h, wd], [kh, kw], stride, dil, [pt, pl], bias.map_or(0.0, |b| b[o]), g * cin_g..(g + 1) * cin_g, xo, wo);
+            return;
+        }
         if let Some(b) = bias {
             plane.fill(b[o]);
         }
@@ -496,16 +584,9 @@ pub(crate) fn conv_transpose2d(
                         if lo >= hi {
                             continue;
                         }
-                        if stride[1] == 1 {
-                            let start = (lo as isize + off) as usize;
-                            for (ov, &xv) in orow[start..start + (hi - lo)].iter_mut().zip(&xrow[lo..hi]) {
-                                *ov += wv * xv;
-                            }
-                        } else {
-                            for iw in lo..hi {
-                                let pos = (iw * stride[1]) as isize + off;
-                                orow[pos as usize] += wv * xrow[iw];
-                            }
+                        let start = (lo as isize + off) as usize;
+                        for (ov, &xv) in orow[start..start + (hi - lo)].iter_mut().zip(&xrow[lo..hi]) {
+                            *ov += wv * xv;
                         }
                     }
                 }

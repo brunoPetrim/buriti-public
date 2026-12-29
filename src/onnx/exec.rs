@@ -14,7 +14,7 @@ use super::proto::{GraphProto, MAX_SUBGRAPH_DEPTH};
 use super::tensor::R;
 use super::types::{Tensor, TensorData};
 use super::{a40_onnx_plant, a41_canora_plant};
-use super::{conv2d, pool, resize2d, shuffle};
+use super::{conv2d, ops_seg, pool, resize2d, shuffle};
 use super::{ops_basic as b, ops_extra as ex, ops_seq as sq, ops_tts as tt, wire};
 
 /// What an operator may need besides its inputs.
@@ -63,7 +63,7 @@ const PROMOTE_F16: &[&str] = &[
 
 /// True when the interpreter implements the operator of that domain ("" and "ai.onnx" are the same domain).
 pub(crate) fn supported(domain: &str, op: &str) -> bool {
-    (domain.is_empty() || domain == "ai.onnx") && (BASIC_OPS.contains(&op) || NN_OPS.contains(&op) || EXTRA_OPS.contains(&op) || TTS_OPS.contains(&op) || IMG_OPS.contains(&op))
+    (domain.is_empty() || domain == "ai.onnx") && (BASIC_OPS.contains(&op) || NN_OPS.contains(&op) || EXTRA_OPS.contains(&op) || TTS_OPS.contains(&op) || IMG_OPS.contains(&op) || super::ops_diar::OPS.contains(&op) || ops_seg::SEG_OPS.contains(&op))
 }
 
 fn one(r: R<Tensor>) -> R<Vec<Tensor>> {
@@ -146,7 +146,8 @@ pub(crate) fn run_node(node: &Node, ins: &[Option<&Tensor>], ctx: &Ctx) -> R<Vec
         "LSTM" => wire::lstm(node, ins),
         "Resize" => one(resize2d::resize_any(node, ins)),
         "Upsample" => one(resize2d::upsample(node, ins)),
-        "MaxPool" => pool::max_pool(node, ins),
+        "LogSoftmax" | "Flatten" => one(super::ops_diar::run(node, x()?)),
+        "MaxPool" => super::ops_diar::max_pool_any(node, ins),
         "AveragePool" => one(pool::average_pool(node, ins)),
         "GlobalAveragePool" => one(pool::global_pool(x()?, false)),
         "GlobalMaxPool" => one(pool::global_pool(x()?, true)),
@@ -162,6 +163,7 @@ pub(crate) fn run_node(node: &Node, ins: &[Option<&Tensor>], ctx: &Ctx) -> R<Vec
         "Split" => tt::split(node, ins),
         "Tile" => one(tt::tile(x()?, y()?)),
         "BatchNormalization" => one(tt::batch_norm(node, ins)),
+        _ if ops_seg::SEG_OPS.contains(&op) => ops_seg::run(node, ins), // a70: BEN3 and SAM 2.1
         _ => Err(format!("onnx: unsupported operator {op}")),
     }
 }

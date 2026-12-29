@@ -231,6 +231,18 @@ impl Loaded {
     /// Runs `f` with a session and the thread pool that goes with it, as soon as a slot is free (blocking: call from a
     /// blocking thread). A request whose client has left by then is discarded: `None`, and `f` never runs.
     pub(super) fn with_slot<R>(&self, key: &[u8], tx: &mpsc::Sender<Bytes>, f: impl FnOnce(&mut Session, &rayon::ThreadPool) -> R) -> Option<R> {
+        // the adapters that a request chose (a70) end with it
+        let f = |s: &mut Session, pool: &rayon::ThreadPool| {
+            let keep = super::lora::plant70(3);
+            if !keep {
+                s.set_adapters(None); // also when the request before ended in a panic
+            }
+            let r = f(s, pool);
+            if !keep {
+                s.set_adapters(None);
+            }
+            r
+        };
         if self.slots.extra.is_empty() {
             return with_session(&self.session, tx, |s| f(s, &self.pool));
         }
@@ -303,6 +315,15 @@ pub(super) fn chat_key(messages: &[ChatMsg]) -> Vec<u8> {
         }
     }
     k
+}
+
+/// The key of a request that chose its adapters (a70): a slot whose cache belongs to another set is not a continuation of it.
+/// `set` = `None` for the adapters of the settings.
+pub(super) fn with_set(key: Vec<u8>, set: Option<u64>) -> Vec<u8> {
+    match set {
+        Some(s) if !super::lora::plant70(4) => [&b"A"[..], &s.to_le_bytes(), &key].concat(),
+        _ => key,
+    }
 }
 
 /// Same for raw text completion and fill-in-the-middle (the text before the cursor).

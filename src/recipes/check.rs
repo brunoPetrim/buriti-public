@@ -368,7 +368,7 @@ pub async fn offer(st: &Shared) -> Result<Value, String> {
             .collect();
         json!({
             "loaded": l.loaded, "chat": chat, "best": best, "images": images, "speech": speech,
-            "whisper": st.whisper.resolve_model(&l.settings).ok().map(|(m, _)| m.id),
+            "whisper": st.whisper.ready_model(&l.settings),
             "rank": crate::rerank::resolve_model(&st.paths.models, None).ok().map(|(n, _)| n),
             "photos": crate::photos::ready(&st).is_ok(),
         })

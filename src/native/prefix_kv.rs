@@ -1,16 +1,19 @@
 //! Access to the plain KV cache of a `Session` for the on-disk prefix cache (`prefix_cache.rs`), the saved conversations
 //! (`convstate.rs`) and the copy in memory (`chat_stash.rs`). A child module of `model`, so it can see the private fields. Only the
-//! plain layout is supported, f16 or 8-bit blocks (`kv_type`): CPU, no recurrent state, no Gemma 4 sliding buffer, no indexer caches.
+//! plain layout is supported, f16, 8-bit or 4-bit blocks (`kv_type`): CPU, no recurrent state, no Gemma 4 sliding buffer, no indexer caches.
 //! Every other session gets `None` from `prefix_kv_rows` and is never saved or restored.
 //!
 //! Everything is counted in 16-bit units, so the callers do not care about the type: one 8-bit block (32 values) is 17 units, the f16
-//! scale and then the 32 signed bytes. A block is copied exactly, never converted: the restored cache has the same bits.
+//! scale and then the 32 signed bytes; one 4-bit block is 9 units, the scale and then its 16 bytes. A block is copied exactly, never converted: the restored cache has the same bits.
 
+use super::super::kvq4::{self, KvKind, Q4Blk};
 use super::super::kvq8::{Q8Blk, BLOCK_BYTES};
 use super::{Model, Session};
 
 /// 16-bit units of one 8-bit block.
 const BLOCK_UNITS: usize = BLOCK_BYTES / 2;
+/// 16-bit units of one 4-bit block.
+const Q4_UNITS: usize = kvq4::BLOCK_BYTES / 2;
 
 /// Planted bugs for the tests with teeth: `BURITI_PLANT_A61_KVQ8=<n>`. 1 the scale of a block is not restored; 2 the last byte of a
 /// block is not restored; 3 the values (V) of an 8-bit cache are not written into the session.
@@ -45,6 +48,9 @@ impl Session {
         for t in self.kq.iter_mut().chain(&mut self.vq) {
             *t = Vec::new();
         }
+        for t in self.k4.iter_mut().chain(&mut self.v4) {
+            *t = Vec::new();
+        }
         for t in &mut self.gidx {
             *t = Vec::new();
         }
@@ -67,11 +73,16 @@ impl Session {
             return None;
         }
         // a session keeps one type only; anything else is not a layout this file knows
-        let other_is_used = if self.q8 { self.k.iter().chain(&self.v).any(|x| !x.is_empty()) } else { self.kq.iter().chain(&self.vq).any(|x| !x.is_empty()) };
-        if other_is_used {
+        let kind = self.kv_kind();
+        let (f, q8, q4) = (self.k.iter().chain(&self.v).any(|x| !x.is_empty()), self.kq.iter().chain(&self.vq).any(|x| !x.is_empty()), self.k4.iter().chain(&self.v4).any(|x| !x.is_empty()));
+        if (f && kind != KvKind::F16) || (q8 && kind != KvKind::Q8) || (q4 && !matches!(kind, KvKind::Q4 { .. })) {
             return None;
         }
-        let lens: Vec<(usize, usize)> = if self.q8 { self.kq.iter().chain(&self.vq).map(|t| (t.len(), BLOCK_UNITS)).collect() } else { self.k.iter().chain(&self.v).map(|t| (t.len(), 1)).collect() };
+        let lens: Vec<(usize, usize)> = match kind {
+            KvKind::F16 => self.k.iter().chain(&self.v).map(|t| (t.len(), 1)).collect(),
+            KvKind::Q8 => self.kq.iter().chain(&self.vq).map(|t| (t.len(), BLOCK_UNITS)).collect(),
+            KvKind::Q4 { .. } => self.k4.iter().chain(&self.v4).map(|t| (t.len(), Q4_UNITS)).collect(),
+        };
         let mut rows = Vec::with_capacity(lens.len());
         for (len, units) in lens {
             if len % self.ctx != 0 {
@@ -95,6 +106,15 @@ impl Session {
                 for b in &t[..r / BLOCK_UNITS * n] {
                     out.extend_from_slice(&b.d.to_le_bytes());
                     out.extend(b.q.iter().map(|&q| q as u8));
+                }
+            }
+            return out;
+        }
+        if self.q4 {
+            for (t, &r) in self.k4.iter().chain(self.v4.iter()).zip(rows) {
+                for b in &t[..r / Q4_UNITS * n] {
+                    out.extend_from_slice(&b.d.to_le_bytes());
+                    out.extend_from_slice(&b.q);
                 }
             }
             return out;
@@ -136,6 +156,18 @@ impl Session {
             }
             return true;
         }
+        if self.q4 {
+            let mut blocks = data.chunks_exact(kvq4::BLOCK_BYTES);
+            for (t, &r) in self.k4.iter_mut().chain(self.v4.iter_mut()).zip(rows) {
+                for (b, src) in t[..r / Q4_UNITS * n].iter_mut().zip(&mut blocks) {
+                    let mut new = Q4Blk { d: u16::from_le_bytes([src[0], src[1]]), q: b.q };
+                    let keep = if kvq4::plant(6) { new.q.len() - 1 } else { new.q.len() };
+                    new.q[..keep].copy_from_slice(&src[2..2 + keep]);
+                    *b = new;
+                }
+            }
+            return true;
+        }
         let mut pos = 0usize;
         for (t, &r) in self.k.iter_mut().chain(self.v.iter_mut()).zip(rows) {
             for x in &mut t[..r * n] {
@@ -148,12 +180,12 @@ impl Session {
 }
 
 impl Model {
-    /// A string that names the architecture, the shape of the model and the KV type of its sessions, for the keys of the prefix cache
+    /// A string that names the architecture, the shape of the model and the KV type of its sessions (rotated or not included), for the keys of the prefix cache
     /// and of the saved conversations.
     pub(crate) fn prefix_arch(&self) -> String {
         let a = self.gguf.meta.get("general.architecture").and_then(|v| v.as_str()).unwrap_or("?");
         let c = &self.cfg;
-        let kv = if self.kv_q8.load(std::sync::atomic::Ordering::Relaxed) { "q8_0" } else { "f16" };
+        let kv = self.kv_kind().tag();
         format!("{a}/{}/{}/{}/{}/{}/{}/kv={kv}", c.n_layer, c.n_embd, c.n_head, c.n_kv, c.head_dim, c.n_vocab)
     }
 }

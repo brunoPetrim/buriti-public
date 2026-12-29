@@ -112,6 +112,13 @@ pub fn shared() -> Arc<Lanes> {
     .clone()
 }
 
+/// A slot of the same lanes for a parser that runs inside another route (a file cited in a `/v1` request, `v1_files.rs`); `None` = busy.
+pub async fn slot(network: bool) -> Option<OwnedSemaphorePermit> {
+    let all = shared();
+    let lane = if network { &all.network } else { &all.owner };
+    lane.enter(all.wait).await
+}
+
 fn busy() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, coded("err_busy_heavy", &[], "Buriti is busy reading other files. Try again in a moment.")).into_response()
 }

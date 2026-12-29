@@ -19,7 +19,10 @@ const MMPROJ = { model_id: "s", url: "s", size: "n", sha256: "s", audio_language
 const PART = { file: "s", url: "s", size: "n", sha256: "s" };
 const SPLIT = { model_id: "s", parts: "p" };
 const NAMED = { id: "s" };
-const SECTIONS = { models: MODEL, mmproj: MMPROJ, splits: SPLIT, native_experimental: NAMED, audio_without_language_list: NAMED };
+// what a model did in the fixed small tasks (src/agent/trial.rs); only real runs, written by `node tools/agent-trials.js record`; a pair is [right, counted runs]
+const TRIED = { model_id: "s", set: "n", date: "s", runs: "n", files: "r", sums: "r", sheet: "r", missing: "r", calls: "r", mistake: "s" };
+const MISTAKES = ["invented_numbers", "invented_fact", "wrong_sum", "wrong_data", "other_name", "empty_file", "no_file", "no_tool", "bad_calls", "gave_up"];
+const SECTIONS = { models: MODEL, mmproj: MMPROJ, splits: SPLIT, native_experimental: NAMED, audio_without_language_list: NAMED, tried: TRIED };
 // where a line of a model row ends (only for the eyes)
 const BREAK_AFTER = new Set(["name", "desc", "file", "url", "min_ram_gb", "ctx_k", "langs", "decision"]);
 
@@ -29,6 +32,7 @@ const isType = {
   b: (v) => typeof v === "boolean",
   l: (v) => Array.isArray(v) && v.every((x) => typeof x === "string"),
   p: (v) => Array.isArray(v),
+  r: (v) => Array.isArray(v) && v.length === 2 && v.every(isType.n),
 };
 
 /** Unknown, missing or wrong-typed fields of one object. */
@@ -65,9 +69,14 @@ function problems(d) {
   twice(d.models.map((m) => m.id), "the id");
   twice(d.models.map((m) => m.file), "the file");
   for (const m of d.models) { file(m.id, m); for (const k of ["id", "name", "desc"]) if (!m[k]) out.push(`${m.id}: empty ${k}`); }
-  for (const [s, key] of [["mmproj", "model_id"], ["splits", "model_id"], ["native_experimental", "id"], ["audio_without_language_list", "id"]]) {
+  for (const [s, key] of [["mmproj", "model_id"], ["splits", "model_id"], ["native_experimental", "id"], ["audio_without_language_list", "id"], ["tried", "model_id"]]) {
     twice(d[s].map((r) => r[key]), s);
     for (const r of d[s]) if (!byId.has(r[key])) out.push(`${s}: ${r[key]} is not a model of the catalog`);
+  }
+  for (const t of d.tried) {
+    const pairs = [t.files, t.sums, t.sheet, t.missing, t.calls];
+    if (!/^\d{4}-\d\d-\d\d$/.test(t.date) || !t.set || !t.runs || pairs.some(([a, b]) => a > b) || pairs.every(([, b]) => !b)) out.push(`tried ${t.model_id}: the date or the numbers are wrong`);
+    if (t.mistake && !MISTAKES.includes(t.mistake)) out.push(`tried ${t.model_id}: unknown mistake ${t.mistake}`);
   }
   for (const m of d.mmproj) file("mmproj " + m.model_id, m);
   for (const s of d.splits) {
@@ -106,6 +115,7 @@ function canon(d) {
   for (const m of d.splits) { s += row("split", m, { model_id: 1 }); for (const p of m.parts) s += row("part", p, PART); }
   for (const e of d.native_experimental) s += row("experimental", e, NAMED);
   for (const e of d.audio_without_language_list) s += row("audio_without_language_list", e, NAMED);
+  for (const t of d.tried) s += row("tried", t, TRIED);
   return s;
 }
 const hash = (d) => crypto.createHash("sha256").update(canon(d), "utf8").digest("hex");
@@ -134,6 +144,7 @@ function format(d) {
     splits: list(d.splits.map(split)),
     native_experimental: list(d.native_experimental.map((e) => "    " + flat(e, NAMED))),
     audio_without_language_list: list(d.audio_without_language_list.map((e) => "    " + flat(e, NAMED))),
+    tried: list(d.tried.map((t) => "    " + flat(t, TRIED))),
   };
   return "{\n" + [...(d.note ? [`  "note": ${J(d.note)}`] : []), ...Object.entries(body).map(([k, v]) => `  ${J(k)}: ${v}`)].join(",\n") + "\n}\n";
 }
@@ -157,5 +168,5 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { DATA, HASH, MODEL, parse, lenient, load, problems, canon, hash, format, formatModel };
+module.exports = { DATA, HASH, MODEL, TRIED, MISTAKES, parse, lenient, load, problems, canon, hash, format, formatModel };
 if (require.main === module) { try { process.exitCode = main(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exitCode = 1; } }

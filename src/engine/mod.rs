@@ -55,6 +55,17 @@ pub struct SamplingOpts {
     pub think_limit: Option<u32>,
     /// A64-THINK: set when the person presses "Answer now"
     pub answer_now: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// a70: the LoRA adapters of this request (`lora_pick.rs`). `None` = those of the settings, empty = none
+    pub adapters: Option<Vec<AdapterPick>>,
+}
+
+/// An installed LoRA adapter that a request chose. The path comes from the settings or from the folder of trained adapters, never from the request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdapterPick {
+    pub path: std::path::PathBuf,
+    /// what the request called it (for messages)
+    pub name: String,
+    pub scale: f32,
 }
 
 pub struct ChatRequest {

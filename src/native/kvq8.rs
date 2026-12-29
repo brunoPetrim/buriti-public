@@ -8,6 +8,7 @@
 
 use super::{
     f16::f32_to_f16,
+    kvq4::Q4Blk,
     quant::f16_to_f32,
     vmath::{attend_group_capped, attend_group_q8_capped, MAX_HEAD_DIM},
 };
@@ -85,10 +86,11 @@ pub fn dequant_block(b: &Q8Blk, out: &mut [f32]) {
     }
 }
 
-/// Where the K and V rows of one layer are: f16 (the default) or Q8 blocks.
+/// Where the K and V rows of one layer are: f16 (the default), Q8 blocks or Q4 blocks (`kvq4.rs`; `rot`: they were rotated).
 pub enum KvView<'a> {
     F16 { k: &'a [u16], v: &'a [u16] },
     Q8 { k: &'a [Q8Blk], v: &'a [Q8Blk] },
+    Q4 { k: &'a [Q4Blk], v: &'a [Q4Blk], rot: bool },
 }
 
 impl KvView<'_> {
@@ -102,6 +104,10 @@ impl KvView<'_> {
             KvView::Q8 { k, v } => {
                 let o = t0 * kv_dim / QB;
                 attend_group_q8_capped(q, &k[o..], &v[o..], pos_rel, g, group, hd, kv_dim, scale, cap, scores, out)
+            }
+            KvView::Q4 { k, v, rot } => {
+                let o = t0 * kv_dim / QB;
+                super::kvq4::attend(q, &k[o..], &v[o..], pos_rel, g, group, hd, kv_dim, scale, cap, *rot, scores, out)
             }
         }
     }

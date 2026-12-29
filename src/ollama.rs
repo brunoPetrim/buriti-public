@@ -643,6 +643,7 @@ fn sampling_of(chat: &Value) -> SamplingOpts {
         reasoning_effort: crate::reasoning_effort::parse_request(chat).ok().flatten(), // A21: set from the `think` level
         think_limit: None,
         answer_now: None,
+        adapters: None, // Ollama's API has no such field
     }
 }
 

@@ -138,6 +138,7 @@ pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
         }
     }
     crate::search::spawn_watcher(state.clone()); // keeps the indexes marked "keep updated" current (D148)
+    crate::v1_files::spawn_cleaner(state.clone()); // files of `/v1/files` whose time is over (a70)
     crate::recipes::schedule::spawn(state.clone()); // scheduled recipes, only while the program runs (off by default)
 
     if let Err(e) = client::write_session(&paths, port, &token) {

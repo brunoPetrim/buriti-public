@@ -17,6 +17,8 @@
 //!
 //! The log lives in memory until the next run or the end of the program. Nothing is written to disk by the agent except the files that the person allowed.
 //!
+//! `names.rs`: the files that a task names. `trial.rs`: a fixed set of small tasks with known answers, run on the loaded model.
+//!
 //! Optional second look (`review`): the same model, with a fresh context, compares the answer with the log. Its opinion goes to the log; it changes nothing.
 //!
 //! Planted bugs: `BURITI_PLANT_A64_AGENT=<n>` (listed in `tests.rs`).
@@ -24,8 +26,11 @@
 pub mod api;
 pub mod files;
 pub mod model;
+pub mod names;
 pub mod talk;
 pub mod toolbox;
+pub mod trial;
+pub mod trial_api;
 #[cfg(test)]
 mod http_tests;
 #[cfg(test)]
@@ -168,6 +173,10 @@ pub trait Toolbox: Send + Sync {
     fn facts(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Whether the folder that the person picked has this file.
+    fn has_file(&self, _name: &str) -> bool {
+        false
+    }
     /// One call. `approved` = the person allowed THIS call; a tool with `asks` refuses without it. `stop` is set when the run stops.
     async fn call(&self, name: &str, args: &Value, approved: bool, stop: Arc<AtomicBool>) -> Result<String, String>;
 }
@@ -187,6 +196,7 @@ pub struct Entry {
     pub args: Value,
     pub result: String,
     pub result_chars: usize,
+    /// of an unusable reply: `unread` when it could not be read at all, empty when a rule of this file sent it back;
     /// of a call: `running`, `ok`, `failed`, `refused`, `no_answer`, `not_run`; of a review: `ok`, `problem`, `unclear`
     pub outcome: &'static str,
     /// a coded message for the screen
@@ -194,6 +204,9 @@ pub struct Entry {
     /// of the answer: a second one, what the program itself knows about files (`file_note`)
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note2: String,
+    /// and what else it knows about them
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<String>,
     pub ms: u64,
 }
 
@@ -337,7 +350,7 @@ impl Board {
         let mut s = format!("Buriti agent log\nTask: {}\nModel: {}\nState: {}\nTokens written by the model: {}\n", i.goal, i.model, i.status, self.tokens.load(Ordering::SeqCst));
         for e in &i.entries {
             s.push_str(&format!("\n--- step {}: {}\n", e.step, e.kind));
-            for n in [&e.note, &e.note2].into_iter().filter(|n| !n.is_empty()) {
+            for n in [&e.note, &e.note2].into_iter().chain(&e.more).filter(|n| !n.is_empty()) {
                 s.push_str(&format!("{}\n", english(n)));
             }
             if !e.said.is_empty() {
@@ -510,6 +523,46 @@ fn invented_numbers(goal: &str, args: &Value, board: &Board) -> Vec<String> {
     out
 }
 
+/// The files that the run wrote, with their text.
+fn written(board: &Board) -> Vec<(String, String)> {
+    let text = |e: &Entry, k: &str| e.args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    board.lock().entries.iter().filter(|e| e.kind == "call" && e.tool == WRITE && e.source.is_empty() && e.outcome == "ok").map(|e| (text(e, "name"), text(e, "content"))).collect()
+}
+
+/// What is odd about a file that the model wants to write: another name than the task says (`wanted` = the files of the task that are not there yet),
+/// or nothing in it. Words for the model.
+fn file_doubts(wanted: &[String], args: &Value, board: &Board) -> Vec<String> {
+    let text = |k: &str| args.get(k).and_then(Value::as_str);
+    let (Some(name), Some(content)) = (text("name").filter(|n| !n.trim().is_empty()), text("content")) else { return Vec::new() }; // the tool says what is missing
+    let mut out = Vec::new();
+    let done = written(board);
+    let open = wanted.iter().find(|w| !done.iter().any(|(n, _)| names::same(n, w)));
+    if let Some(w) = open.filter(|_| !wanted.iter().any(|w| names::same(name, w)) && !plant(31)) {
+        out.push(format!("the task names the file {w} and you wanted to write {}. If this text is for that file, call write_file again with exactly the name {w}", cut_chars(name, 80)));
+    }
+    if names::hollow(name, content) && !plant(33) {
+        out.push(format!("the content of {} is empty or only the name of the file. Call write_file again with the whole text in \"content\"", cut_chars(name, 80)));
+    }
+    out
+}
+
+/// What the program knows about the files at the end of the run, for the person.
+fn file_notes(wanted: &[String], board: &Board) -> Vec<String> {
+    let done = written(board);
+    let mut out = Vec::new();
+    let missing = wanted.iter().find(|w| !done.iter().any(|(n, _)| names::same(n, w)));
+    let other = done.iter().find(|(n, _)| !wanted.iter().any(|w| names::same(n, w)));
+    if let (Some(w), Some((n, _)), false) = (missing, other, plant(32)) {
+        let n = cut_chars(n.trim(), 80);
+        out.push(coded("err_agent_n_other_name", &[w, &n], format!("The task names the file {w}, but the file that was written is called {n}.")));
+    }
+    if let (Some((n, _)), false) = (done.iter().find(|(n, c)| names::hollow(n, c)), plant(34)) {
+        let n = cut_chars(n.trim(), 80);
+        out.push(coded("err_agent_n_hollow", &[&n], format!("The file {n} is empty or holds only its own name.")));
+    }
+    out
+}
+
 /// Room for one reply: a third of the context at most, and never more tokens than the run has left.
 fn reply_room(ctx: usize, left: u64) -> usize {
     REPLY_TOKENS.min(ctx / 3).min(left.min(REPLY_TOKENS as u64) as usize).max(48)
@@ -535,6 +588,10 @@ async fn drive(goal: &str, model: &dyn Model, tools: &dyn Toolbox, lim: &Limits,
     // asked again because it answered without a file
     let mut asked_file = false;
     let (mut asked_read, mut invented) = (false, false);
+    // asked again because the file had another name than the task says, or nothing in it
+    let mut asked_better = false;
+    let writes = defs.iter().any(|d| d.name == WRITE && d.source.is_empty());
+    let wanted: Vec<String> = if writes { names::named(goal).into_iter().filter(|n| plant(35) || !tools.has_file(n)).collect() } else { Vec::new() };
     let max = if plant(3) { lim.steps + 1 } else { lim.steps };
     loop {
         step += 1;
@@ -595,16 +652,22 @@ async fn drive(goal: &str, model: &dyn Model, tools: &dyn Toolbox, lim: &Limits,
                 items.push(Item::Bad { text: cut_chars(&text, 1_500), why: "no file was written so far. If the task wants a file, call write_file now with the whole text; if it does not, give the answer again and do not say that a file was saved".into() });
             }
             Decision::Answer(text) => {
-                let note2 = if files_state(&defs, board) != Files::Fine && !plant(26) { coded("err_agent_n_no_file", &[], "No file was written in this run, whatever the answer says.") } else if invented { coded("err_agent_n_invented", &[], "The file has numbers that are not in the task, and no file or tool gave them: they may be invented.") } else { String::new() };
+                let mut about = if files_state(&defs, board) != Files::Fine && !plant(26) { vec![coded("err_agent_n_no_file", &[], "No file was written in this run, whatever the answer says.")] } else { file_notes(&wanted, board) };
+                if invented {
+                    about.push(coded("err_agent_n_invented", &[], "The file has numbers that are not in the task, and no file or tool gave them: they may be invented."));
+                }
+                let mut about = about.into_iter();
+                let note2 = about.next().unwrap_or_default();
+                let more: Vec<String> = about.filter(|_| !plant(36)).collect();
                 let note = if !used_a_tool(items) && !plant(22) {
                     coded("err_agent_n_unchecked", &[], "No tool was used: this answer comes only from what the model remembers and may be invented.")
                 } else if reply.cut { coded("err_agent_n_cut", &[], "The answer had no more room and ends early.") } else { String::new() };
-                board.push(Entry { kind: "answer", step, result_chars: text.chars().count(), result: text.clone(), note, note2, ms: t0.elapsed().as_millis() as u64, ..Default::default() });
+                board.push(Entry { kind: "answer", step, result_chars: text.chars().count(), result: text.clone(), note, note2, more, ms: t0.elapsed().as_millis() as u64, ..Default::default() });
                 return End::Done(text);
             }
             Decision::Bad(why) => {
                 bad += 1;
-                board.push(Entry { kind: "bad", step, said: reply.text.clone(), result: why.clone(), ms: t0.elapsed().as_millis() as u64, ..Default::default() });
+                board.push(Entry { kind: "bad", step, said: reply.text.clone(), result: why.clone(), outcome: "unread", ms: t0.elapsed().as_millis() as u64, ..Default::default() });
                 if bad >= BAD_REPLIES {
                     return End::Limit(err_bad());
                 }
@@ -645,6 +708,17 @@ async fn drive(goal: &str, model: &dyn Model, tools: &dyn Toolbox, lim: &Limits,
                         continue;
                     }
                     invented |= !numbers.is_empty() && !plant(29);
+                }
+                // another name than the task says, or nothing in the file: asked once, while there is room for the call and for the answer after it
+                if def.name == WRITE && def.source.is_empty() && !asked_better && step + 1 < max {
+                    let doubts = file_doubts(&wanted, &args, board);
+                    if !doubts.is_empty() {
+                        asked_better = true;
+                        board.push(Entry { kind: "bad", step, said: reply.text.clone(), result: "it wanted to write a file with another name than the task says, or with nothing in it".into(), ms: t0.elapsed().as_millis() as u64, ..Default::default() });
+                        board.note(step, coded("err_agent_n_better", &[], "The model wanted to write a file with another name than the task says, or with nothing in it. It was asked once to correct that."));
+                        items.push(Item::Bad { text: cut_chars(&reply.text, 1_500), why: doubts.join("; ") });
+                        continue;
+                    }
                 }
                 let at = board.push(Entry { kind: "call", step, said: said.clone(), tool: name.clone(), source: def.source.clone(), args: args.clone(), outcome: "running", ..Default::default() });
                 let times = seen.entry(format!("{name} {args}")).or_insert(0);

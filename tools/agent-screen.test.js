@@ -55,8 +55,8 @@ function newsScenario(X) {
   assert.equal(X.news(run({}), run({ status: "limit" })).key, "agent_st_limit");
 }
 function warnScenario(X) {
-  const run = { entries: [{ kind: "note", note: "n" }, { kind: "answer", note: "unchecked", note2: "no file" }] };
-  assert.deepEqual([X.warnings(run), X.warnings(null), X.warnings({ entries: [{ kind: "answer", note: "" }] })], [["unchecked", "no file"], [], []], "what the program knows about the answer is shown with it");
+  const run = { entries: [{ kind: "note", note: "n" }, { kind: "answer", note: "unchecked", note2: "no file", more: ["other name"] }] };
+  assert.deepEqual([X.warnings(run), X.warnings(null), X.warnings({ entries: [{ kind: "answer", note: "" }] })], [["unchecked", "no file", "other name"], [], []], "what the program knows about the answer is shown with it");
 }
 function bodyScenario(X) {
   const p = { ...X.emptyPicks(), program: true, folder: "C:/old", index: "i1" };
@@ -73,7 +73,8 @@ test("planted bugs are caught", () => {
     ["visibleScenario", "(c >= 0x2028 && c <= 0x202e)", "false"],
     ["argsScenario", 'typeof args[k] === "string" ? args[k]', 'typeof args[k] === "string" ? args[k].slice(0, 100)'],
     ["newsScenario", "pa.call !== pb.call", "true"],
-    ["warnScenario", "[e.note, e.note2]).filter", "[e.note]).filter"],
+    ["warnScenario", "[e.note, e.note2, ...(e.more || [])]).filter", "[e.note]).filter"],
+    ["warnScenario", "...(e.more || [])]).filter", "]).filter"],
     ["bodyScenario", 'folder: p.read || p.write ? p.folder : ""', "folder: p.folder"],
   ];
   for (const [n, a, b] of plants) {

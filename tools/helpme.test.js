@@ -16,6 +16,9 @@ const INDEX = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
 const KEYS = require("./lib-i18n-en").pick(/^(hm_|err_hm_)/); // the English texts of the app itself (web/i18n*.js), no copy to keep in step
 // the keys of the MLX choices (also in the new-keys file handed to the translators; the lead merges them into the fixture above)
 Object.assign(KEYS, {
+  hm_tasks: "Try small tasks with files",
+  hm_tasks_hint: "One of the tested models gets seven small tasks with known answers, in a folder made for them: write a file, add up numbers, read a table, say that something is not there. The report says what it got right and what went wrong. About {min} minutes.",
+  hm_s_tasks: "Give one tested model seven small tasks with files and check its answers",
   hm_mlx: "MLX folders (macOS only)",
   hm_mlx_hint: "Model folders in Apple's MLX format. Each ticked folder is inspected, loaded alone, run on the fixed prompts twice, timed and unloaded.",
   hm_s_mlx: "Test {n} MLX folder(s): inspect, load, run the fixed prompts twice, measure speed and unload each",
@@ -379,11 +382,35 @@ const SCEN = {
     await a.click("hm-start");
     assert.deepEqual([a.calls("/helpme/start")[0].body.speed, a.calls("/helpme/start")[0].body.models], [true, []]);
   },
+  async tasks(src) { // the small tasks: offered where the plan has them, never ticked by itself, only with a GGUF model, its time counted
+    const plan = PLAN(); plan.tasks = { est_minutes: 10 };
+    const p = await boot0(src, { server: { plan } });
+    await p.openModal();
+    assert.ok(!p.$("hm-tasks").checked && !p.$("hm-tasks").disabled, "off until the person ticks it");
+    const min = () => Number(p.text("hm-total").match(/(\d+) minutes/)[1]), before = min();
+    await p.tickBox("hm-tasks", true);
+    assert.equal(min(), before + 10);
+    assert.match(p.text("hm-steps"), /seven small tasks/);
+    await p.click("hm-start");
+    assert.equal(p.calls("/helpme/start")[0].body.tasks, true);
+    const q = await boot0(src, { server: { plan } });
+    await q.openModal(); await q.click("hm-start");
+    assert.ok(!("tasks" in q.calls("/helpme/start")[0].body));
+    const none = Object.assign(PLAN(), { tasks: plan.tasks }); none.models.installed = [];
+    const r = await boot0(src, { server: { plan: none } });
+    await r.openModal();
+    for (const id of ["hm-d-0", "hm-d-1"]) if (r.$(id) && r.$(id).checked) await r.tickBox(id, false);
+    assert.ok(r.$("hm-tasks").disabled); assert.match(r.text("hm-tasks-h"), /GGUF/);
+    const o = await boot0(src);
+    await o.openModal();
+    assert.equal(o.$("hm-tasks"), null, "an older program has no such step");
+  },
   async everything(src) { // one click ticks what applies and shows time and size first; the bigger models are never ticked by it
     const plan = PLAN();
     plan.models.downloadable[1].size_mb = 1024;
     plan.everything = { download: ["qwen2.5-1.5b"], mlx_download: [], missing: ["image"], add: [{ id: "whisper:base", name: "Whisper base", size_mb: 57, license: "MIT", limited: false, est_minutes: 1 }, { id: "voice:v", name: "Voice", size_mb: 41, license: "Own", limited: true, est_minutes: 1 }] };
     plan.checks = { est_minutes: 7, whisper: 0, voices: 0 };
+    plan.tasks = { est_minutes: 10 };
     plan.clip = { name: "CLIP", installed: false, size_mb: 578, fits: "fits" };
     plan.videos = [{ id: "v", name: "V", est_minutes: 500 }];
     plan.bigger = [{ id: "gguf:gpt-oss-20b", name: "gpt-oss 20B", size_mb: 11000, license: "Apache 2.0", limited: false, fits: "fits", est_minutes: 48 }, { id: "gguf:z", name: "Z", size_mb: 20000, license: "Own licence", limited: true, fits: "tight", est_minutes: 80 }];
@@ -396,17 +423,17 @@ const SCEN = {
     await p.click("hm-every");
     assert.ok(p.$("hm-a-0").checked && p.$("hm-a-1").checked && p.$("hm-big-del").checked, "nothing to install first; what is downloaded is deleted again");
     assert.match(p.text("hm-afit-0"), /57 MB, licence: MIT/); assert.match(p.text("hm-alim-1"), /limits/); assert.equal(p.$("hm-alim-0"), null);
-    for (const id of ["hm-m-0", "hm-m-1", "hm-d-1", "hm-gpu", "hm-llama", "hm-clip", "hm-checks"]) assert.ok(p.$(id).checked, id);
+    for (const id of ["hm-m-0", "hm-m-1", "hm-d-1", "hm-gpu", "hm-llama", "hm-clip", "hm-checks", "hm-tasks"]) assert.ok(p.$(id).checked, id);
     assert.ok(!p.$("hm-m-2").checked && !p.$("hm-d-0").checked && !p.$("hm-v-0").checked, "not what does not fit, is not recommended or takes hours");
     assert.ok(!p.$("hm-b-0").checked && !p.$("hm-b-1").checked, "the bigger models stay a choice of the person");
-    // 5 + 3 x 4 + 2 (photo) + 10 + 6 + 7 + 2 added; 1024 + 60 + 578 + 98 MB
-    assert.match(p.text("hm-every-sum"), /6 model\(s\), about 44 minutes, 1\.7 GB to download/);
-    assert.ok(!p.$("hm-every-sum").hidden && p.announced.some((m) => /about 44 minutes/.test(m)));
+    // 5 + 3 x 4 + 2 (photo) + 10 + 6 + 7 + 10 (tasks) + 2 added; 1024 + 60 + 578 + 98 MB
+    assert.match(p.text("hm-every-sum"), /6 model\(s\), about 54 minutes, 1\.7 GB to download/);
+    assert.ok(!p.$("hm-every-sum").hidden && p.announced.some((m) => /about 54 minutes/.test(m)));
     assert.equal(p.doc.active, p.$("hm-every"));
     assert.equal(p.calls("/helpme/start").length, 0, "nothing starts by itself");
     assert.match(p.text("hm-warn"), /saved after every step/);
     await p.click("hm-start");
-    assert.deepEqual(p.calls("/helpme/start")[0].body, { models: ["qwen-0.5b.gguf", "llama-1b.gguf"], download: ["qwen2.5-1.5b"], llama: true, gpu: true, checks: true, clip: true, add: ["whisper:base", "voice:v"], delete_after: true });
+    assert.deepEqual(p.calls("/helpme/start")[0].body, { models: ["qwen-0.5b.gguf", "llama-1b.gguf"], download: ["qwen2.5-1.5b"], llama: true, gpu: true, tasks: true, checks: true, clip: true, add: ["whisper:base", "voice:v"], delete_after: true });
 
     // the bigger ones: size, time, licence limit; the disk needs only the biggest when each is deleted
     plan.machine.free_disk_mb = 25000;
@@ -484,6 +511,7 @@ const PLANTS = {
   extras: ["if (SEL.clip) body.clip = true;", ""],
   videos: ["if (SEL.videos.size) body.videos = [...SEL.videos];", ""],
   speed: ["if (speedOn()) body.speed = true;", "body.speed = true;"],
+  tasks: ["if (tasksOn()) body.tasks = true;", "body.tasks = true;"],
   mlxChoices: ["if (SEL.mlx.size) body.mlx = [...SEL.mlx];", ""],
   mlxGate: ["(PLAN && PLAN.mlx && PLAN.mlx.supported ? PLAN.mlx : {})", "(PLAN && PLAN.mlx ? PLAN.mlx : {})"],
 };
@@ -491,6 +519,8 @@ for (const [name, scen, from, to] of [
   ["everything ticks the bigger models", "everything", "SEL.videos = new Set((PLAN", "SEL.bigger = new Set((PLAN.bigger || []).map(modelId)); SEL.videos = new Set((PLAN"],
   ["the disk rule adds up models that are deleted", "everything", "delOn() && b.length", "false"],
   ["the added models are not sent", "everything", "if (SEL.add.size) body.add = [...SEL.add];", ""],
+  ["the small tasks can be ticked without a model", "tasks", "P.tasksCb.disabled = !tasksCan();", ""],
+  ["the small tasks are ticked by default", "tasks", "tasksCan() && SEL.tasks", "tasksCan()"],
   ["an answer is not sent", "eyes", 'try { await post("/helpme/answer", { id, value, comment }); }', "try { }"],
   ["a comment is written as HTML", "eyes", 'cm.value = had.comment || "";', 'cm.value = had.comment || ""; ok0.innerHTML = had.comment || "";'],
   ["a comment above the limit is sent", "eyes", "if (comment.length > max)", "if (false)"],

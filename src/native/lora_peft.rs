@@ -521,6 +521,6 @@ pub(super) fn load(path: &Path, base: &Gguf, user_scale: f32) -> Result<Adapter,
             }
         }
     }
-    Ok(Adapter { path: path.to_path_buf(), user_scale, info, layers, moe })
+    Ok(Adapter { path: path.to_path_buf(), stamp: None, user_scale, info, layers, moe })
 }
 

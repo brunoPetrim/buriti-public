@@ -51,7 +51,7 @@ fn wide() -> Option<super::x512::Wide> {
 pub const MAX_HEAD_DIM: usize = 512;
 
 #[cfg(target_arch = "x86_64")]
-fn has_avx2() -> bool {
+pub(super) fn has_avx2() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
         (!crate::native::force_generic() && std::is_x86_feature_detected!("avx2")) && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c")
@@ -344,7 +344,7 @@ pub fn attend_group_capped(
 }
 
 /// Soft capping of a run of attention scores (the same scalar code on every path, so batch and single token agree bit for bit).
-fn soft_cap(scores: &mut [f32], cap: f32) {
+pub(super) fn soft_cap(scores: &mut [f32], cap: f32) {
     if cap != 0.0 {
         let inv = 1.0 / cap;
         scores.iter_mut().for_each(|s| *s = cap * (*s * inv).tanh());

@@ -18,6 +18,9 @@ test("the fields are the ones of the Rust structs, in the same order", () => {
   assert.deepEqual(fields("CatalogEntry"), Object.keys(C.MODEL));
   assert.deepEqual(fields("SplitPart"), ["file", "url", "size", "sha256"]);
   assert.deepEqual(fields("MmprojFile"), ["model_id", "url", "size", "sha256", "audio_languages"]);
+  assert.deepEqual(fields("Tried"), Object.keys(C.TRIED));
+  const list = rd("src", "agent", "trial.rs").match(/MISTAKES: \[&str; \d+\] = \[([^\]]+)\]/)[1];
+  assert.deepEqual([...list.matchAll(/"(\w+)"/g)].map((m) => m[1]), C.MISTAKES, "the mistakes of src/agent/trial.rs");
 });
 
 test("every field changes the hash; a note does not", () => {
@@ -34,7 +37,17 @@ test("every field changes the hash; a note does not", () => {
   assert.notEqual(C.hash(d), h, "the order of the rows counts");
 });
 
+test("a tried model: its numbers count, and they are written in the one layout", () => {
+  const d = real(), h = C.hash(d);
+  d.tried = [{ model_id: d.models[0].id, set: 1, date: "2026-12-28", runs: 3, files: [5, 6], sums: [2, 6], sheet: [3, 3], missing: [0, 0], calls: [3, 3], mistake: "wrong_sum" }];
+  assert.deepEqual(C.problems(d), []);
+  assert.notEqual(C.hash(d), h);
+  assert.ok(C.format(d).includes(`"files": [5, 6], "sums": [2, 6]`));
+  assert.deepEqual(C.parse(C.format(d)), d);
+});
+
 test("each mistake is found", () => {
+  const T = (o) => (d) => { d.tried = [{ model_id: d.models[0].id, set: 1, date: "2026-12-28", runs: 1, files: [1, 2], sums: [0, 0], sheet: [0, 0], missing: [0, 0], calls: [0, 0], mistake: "", ...o }]; };
   const cases = [
     [(d) => { d.models[0].thinkin = true; }, /unknown field thinkin/],
     [(d) => { delete d.models[0].non_commercial; }, /missing field non_commercial/],
@@ -50,6 +63,12 @@ test("each mistake is found", () => {
     [(d) => { d.native_experimental.push({ id: "nothing" }); }, /nothing is not a model/],
     [(d) => { delete d.mmproj; }, /missing section mmproj/],
     [(d) => { d.extra = []; }, /unknown section extra/],
+    [T({ files: [3, 2] }), /numbers are wrong/],
+    [T({ files: [0, 0] }), /numbers are wrong/],
+    [T({ date: "today" }), /numbers are wrong/],
+    [T({ files: [1] }), /wrong type of files/],
+    [T({ mistake: "clumsy" }), /unknown mistake clumsy/],
+    [T({ model_id: "nothing" }), /nothing is not a model/],
   ];
   for (const [edit, says] of cases) {
     const d = real();

@@ -483,7 +483,8 @@ pub(crate) mod tests {
                 }
             }
         }
-        assert!(worst < 3e-6, "largest difference {worst:.2e}");
+        // rounding only: scores near 15 in f32 already move exp() by a few 1e-6; the Linux ARM64 CI gave 3.15e-6 (2026-12-28), x86-64 less than 3e-6
+        assert!(worst < 1e-5, "largest difference {worst:.2e}");
     }
 
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

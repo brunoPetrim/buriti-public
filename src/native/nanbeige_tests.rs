@@ -113,6 +113,8 @@ fn gguf(w: &Weights, skip_norm: bool) -> Gguf {
     b.set("tokenizer.ggml.bos_token_id", Value::U(IM_START as u64));
     b.set("tokenizer.ggml.eos_token_id", Value::U(IM_END as u64));
     b.set("tokenizer.ggml.add_bos_token", Value::B(true));
+    b.set("tokenizer.ggml.add_space_prefix", Value::B(true));
+    b.set("tokenizer.ggml.metaspace.prepend_scheme", s("first"));
     b.set("tokenizer.chat_template", s(&format!("<|im_start|>system\n{SYSTEM}<|im_end|> enable_thinking")));
     let mut names: Vec<&String> = w.keys().collect();
     names.sort();
@@ -296,7 +298,7 @@ fn show(ids: &[u32]) -> String {
     String::from_utf8(out).expect("utf8")
 }
 
-/// The SentencePiece engine puts a space mark in front of every piece of text that follows a special token: it is removed here
+/// The space mark of the start of the input is removed here
 /// (the comparison is about the layout; the ids are compared with llama.cpp on the real file).
 fn prompt(m: &Model, msgs: &[ChatMsg], thinking: bool) -> String {
     show(&m.tok.chat_prompt_think(msgs, None, thinking)).replace("> ", ">")
@@ -329,6 +331,19 @@ fn prompt_rewrites_old_answers_like_the_template() {
 <|im_start|>user\nb<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nplain<|im_end|>\n\
 <|im_start|>user\n<tool_response>\nr1\n</tool_response>\n<tool_response>\nr2\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n";
     assert_eq!(prompt(&m, &msgs, true), want);
+}
+
+/// `prepend_scheme` = "first" (llama.cpp b13683 and the official `tokenizer.json`): one mark at the start of the input, none after the other
+/// special tokens, none in front of a text that already starts with a space.
+#[test]
+fn a70_the_space_mark_goes_only_at_the_start_of_the_input() {
+    let m = model(false);
+    let got = show(&m.tok.chat_prompt_think(&[msg("user", "hi")], None, true));
+    assert_eq!(got, format!("<|im_start|> system\n{SYSTEM}<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\n"));
+    assert_eq!(show(&m.tok.encode_plain("ab")), " ab");
+    assert_eq!(show(&m.tok.encode_plain(" ab")), " ab", "no second mark");
+    assert_eq!(show(&m.tok.encode_plain("a<think>b")), " a<think>b", "none after a user-defined token");
+    assert_eq!(show(&m.tok.encode_plain("<think>b")), "<think>b", "a token at the start takes the place of the mark");
 }
 
 #[test]

@@ -4,6 +4,9 @@
 //! `false`, a Buriti extension of the built-in Whisper: skip the silent parts; without it the setting `whisper_vad` decides) and
 //! `POST /v1/audio/translations` (into English). Anything else is refused rather than ignored.
 //!
+//! `response_format=diarized_json` (a70, Whisper engine only) also says who spoke, see `src/diar/`; with it `chunking_strategy` may be `auto` and
+//! `num_speakers` (a Buriti extension) may say how many people talk.
+//!
 //! The model gives no timestamps. For `srt`, `vtt` and `verbose_json` the audio is cut into blocks of at most 30 s at the
 //! quietest moment near the end of each block, every block is transcribed on its own, and the times are those of the
 //! blocks: coarse, and a word at a cut may suffer.
@@ -40,6 +43,8 @@ const MAX_PARTS: usize = 16;
 #[derive(Debug)]
 pub struct Part<'a> {
     pub name: String,
+    /// the `filename` of the part, as the client wrote it (never used as a path)
+    pub filename: Option<String>,
     pub data: &'a [u8],
 }
 
@@ -109,19 +114,20 @@ pub fn parse_multipart<'a>(body: &'a [u8], boundary: &str) -> Result<Vec<Part<'a
             return Err(bad("the headers of a part are too long"));
         }
         let headers = String::from_utf8_lossy(&rest[..head_end]);
-        let name = headers
-            .lines()
-            .find_map(|l| {
+        let param = |key: &str| {
+            headers.lines().find_map(|l| {
                 let (k, v) = l.split_once(':')?;
-                k.trim().eq_ignore_ascii_case("content-disposition").then(|| disposition_param(v, "name"))?
+                k.trim().eq_ignore_ascii_case("content-disposition").then(|| disposition_param(v, key))?
             })
-            .ok_or_else(|| bad("a part has no name"))?;
+        };
+        let name = param("name").ok_or_else(|| bad("a part has no name"))?;
+        let filename = param("filename");
         let data = &rest[head_end + 4..];
         let end = find(data, &delim).ok_or_else(|| bad("a part is not closed (truncated upload?)"))?;
         if out.len() >= MAX_PARTS {
             return Err(bad("too many parts"));
         }
-        out.push(Part { name, data: &data[..end] });
+        out.push(Part { name, filename, data: &data[..end] });
         rest = &data[end + delim.len()..];
     }
 }
@@ -144,6 +150,8 @@ pub struct Fields<'a> {
     pub beam_size: usize,
     /// built-in Whisper only: skip the silent parts; `None` = the setting decides
     pub vad_filter: Option<bool>,
+    /// `diarized_json` only: how many people talk, when the client knows
+    pub speakers: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +161,8 @@ pub enum Format {
     Srt,
     Vtt,
     Verbose,
+    /// who spoke (`src/diar/`)
+    Diarized,
 }
 
 /// Checks the fields of the form. Unknown or unsupported fields are errors.
@@ -160,6 +170,7 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
     let (mut file, mut model, mut language, mut temperature, mut format, mut keep) = (None, None, None, None, None, None);
     let mut granularity: Vec<&str> = Vec::new();
     let (mut prompt, mut beam, mut vad) = (None, None, None);
+    let (mut chunking, mut speakers) = (None, None);
     for p in parts {
         let text = || std::str::from_utf8(p.data).map(str::trim).map_err(|_| format!("The field `{}` is not text.", p.name));
         let seen = match p.name.as_str() {
@@ -179,9 +190,11 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
             "prompt" => prompt.replace(text()?).is_some(),
             "beam_size" => beam.replace(text()?).is_some(),
             "vad_filter" => vad.replace(text()?).is_some(),
+            "chunking_strategy" => chunking.replace(text()?).is_some(),
+            "num_speakers" => speakers.replace(text()?).is_some(),
             // a client may say explicitly that it does not want streaming
             "stream" if text()?.eq_ignore_ascii_case("false") => false,
-            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format, timestamp_granularities[], keep_alive, prompt, beam_size, vad_filter).", other.chars().take(40).collect::<String>())),
+            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format, timestamp_granularities[], keep_alive, prompt, beam_size, vad_filter, chunking_strategy, num_speakers).", other.chars().take(40).collect::<String>())),
         };
         if seen {
             return Err(format!("The field `{}` is repeated.", p.name));
@@ -206,8 +219,17 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
         Some("srt") => Format::Srt,
         Some("vtt") => Format::Vtt,
         Some("verbose_json") => Format::Verbose,
-        Some(_) => return Err("`response_format` must be `json`, `text`, `srt`, `vtt` or `verbose_json`.".into()),
+        Some("diarized_json") => Format::Diarized,
+        Some(_) => return Err("`response_format` must be `json`, `text`, `srt`, `vtt`, `verbose_json` or `diarized_json`.".into()),
     };
+    let (chunking, speakers) = (chunking.filter(|c: &&str| !c.is_empty()), speakers.filter(|s: &&str| !s.is_empty()));
+    if (chunking.is_some() || speakers.is_some()) && format != Format::Diarized {
+        return Err("`chunking_strategy` and `num_speakers` need `response_format` = `diarized_json`.".into());
+    }
+    if chunking.is_some_and(|c| c != "auto") {
+        return Err("`chunking_strategy` accepts only `auto`.".into());
+    }
+    let speakers = speakers.map(crate::diar::api::parse_speakers).transpose()?;
     if let Some(g) = granularity.iter().find(|g| !matches!(**g, "segment" | "word")) {
         return Err(format!("`timestamp_granularities[]` accepts `segment` or `word`, not `{}`.", g.chars().take(20).collect::<String>()));
     }
@@ -235,7 +257,7 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
         Some("false" | "0") => Some(false),
         Some(_) => return Err("`vad_filter` must be `true` or `false`.".into()),
     };
-    Ok(Fields { file, language, temperature, format, words, words_only, keep, prompt, beam_size, vad_filter })
+    Ok(Fields { file, language, temperature, format, words, words_only, keep, prompt, beam_size, vad_filter, speakers })
 }
 
 /// The output budget of a transcription: generous for speech (about 3 to 5 tokens per second) and inside the context.
@@ -369,10 +391,10 @@ async fn serve_inner(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool
         let parts = parse_multipart(&raw, &b)?;
         let f = parse_fields(&parts)?;
         let samples = crate::wavconv::to_16k_mono(f.file)?;
-        Ok::<_, String>((samples, f.language, f.temperature, f.format, f.keep, (f.words, f.words_only), (f.prompt, f.beam_size, f.vad_filter)))
+        Ok::<_, String>((samples, f.language, f.temperature, f.format, f.keep, (f.words, f.words_only), (f.prompt, f.beam_size, f.vad_filter, f.speakers)))
     })
     .await;
-    let (samples, language, temperature, format, keep, words, (prompt, beam_size, vad_filter)) = match prepared {
+    let (samples, language, temperature, format, keep, words, (prompt, beam_size, vad_filter, speakers)) = match prepared {
         Ok(Ok(p)) => p,
         Ok(Err(e)) => return bad(e),
         Err(_) => return oai_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Could not process the audio file."),
@@ -386,18 +408,27 @@ async fn serve_inner(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool
     if translate && words.0 {
         return bad("Word timestamps are not available for translations.");
     }
+    if format == Format::Diarized && (translate || settings.transcribe_engine != "whisper") {
+        return bad("`diarized_json` is available for transcriptions with the Whisper engine only: choose Whisper as the transcription engine in Settings.");
+    }
     // asked for explicitly where it cannot be done: refused, never ignored
-    if vad_filter == Some(true) && (settings.transcribe_engine != "whisper" || settings.whisper_engine == "server") && !crate::vad::plant_vad(33) {
+    if vad_filter == Some(true) && (!built_in(&settings.transcribe_engine) || settings.transcribe_engine == "whisper" && settings.whisper_engine == "server") && !crate::vad::plant_vad(33) {
         return bad("`vad_filter` works with the built-in Whisper engine only: choose Whisper as the transcription engine in Settings, and not the whisper.cpp server.");
     }
-    if settings.transcribe_engine == "whisper" {
+    let cohere = settings.transcribe_engine == crate::whisper::cohere::ENGINE;
+    if cohere {
+        if let Err(e) = crate::whisper::cohere::check(language.as_deref(), translate, prompt.is_some(), beam_size) {
+            return bad(crate::whisper::api_text(&e));
+        }
+    }
+    if built_in(&settings.transcribe_engine) {
         if let Some(p) = pend.as_mut() {
-            let engine = if settings.whisper_engine == "server" { "whisper.cpp" } else { "own" };
-            p.run.model = if settings.whisper_model.is_empty() { "default".to_string() } else { settings.whisper_model.clone() };
+            let engine = if !cohere && settings.whisper_engine == "server" { "whisper.cpp" } else { "own" };
+            p.run.model = if cohere { crate::whisper::cohere::ID.to_string() } else if settings.whisper_model.is_empty() { "default".to_string() } else { settings.whisper_model.clone() };
             p.run.engine = engine.to_string();
             p.run.processor = "cpu".to_string();
         }
-        let extra = WhisperExtra { prompt, translate, beam_size, vad: wants_vad(vad_filter, settings.whisper_vad) };
+        let extra = WhisperExtra { prompt, translate, beam_size, vad: wants_vad(vad_filter, settings.whisper_vad && !cohere), speakers };
         return whisper_response(&st, &settings, samples, language, temperature, format, keep, words, extra).await;
     }
     if translate || prompt.is_some() || beam_size > 1 {
@@ -456,6 +487,7 @@ struct WhisperExtra {
     translate: bool,
     beam_size: usize,
     vad: bool,
+    speakers: Option<usize>,
 }
 
 /// The answer in the format asked for, from (start, end, text) segments; shared by every engine.
@@ -463,6 +495,8 @@ struct WhisperExtra {
 fn render(format: Format, segments: &[(f64, f64, String)], text: String, duration: f64, language: Option<String>, words: Option<(&[(f64, f64, String)], bool)>, task: &str) -> Response {
     match format {
         Format::Json => Json(json!({ "text": text })).into_response(),
+        // not reached with an audio model: only Whisper takes this format, and `Voices::answer` writes it
+        Format::Diarized => Json(crate::diar::api::body(&[], &text, duration)).into_response(),
         Format::Text => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], format!("{text}\n")).into_response(),
         Format::Srt => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], subtitles(segments, false)).into_response(),
         Format::Vtt => ([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], subtitles(segments, true)).into_response(),
@@ -483,13 +517,25 @@ fn render(format: Format, segments: &[(f64, f64, String)], text: String, duratio
     }
 }
 
+/// The engines of the `Whisper` front: they have their own model and need no chat model.
+fn built_in(engine: &str) -> bool {
+    engine == "whisper" || engine == crate::whisper::cohere::ENGINE
+}
+
 /// Transcription by whisper.cpp (D122): no chat model is needed, the segments carry the server's own times and the
 /// 30 s blocks of the other engines are not used.
 #[allow(clippy::too_many_arguments)]
 async fn whisper_response(st: &Shared, settings: &crate::config::Settings, samples: Vec<i16>, language: Option<String>, temperature: f32, format: Format, keep: Option<crate::idle::KeepAlive>, words: (bool, bool), extra: WhisperExtra) -> Response {
-    let timed = matches!(format, Format::Srt | Format::Vtt | Format::Verbose);
+    let timed = matches!(format, Format::Srt | Format::Vtt | Format::Verbose | Format::Diarized);
+    let voices = match format {
+        Format::Diarized => match crate::diar::api::prepare(st, &samples, extra.speakers) {
+            Ok(v) => Some(v),
+            Err(r) => return r,
+        },
+        _ => None,
+    };
     let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
-    let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed, words: words.0, prompt: extra.prompt, translate: extra.translate, beam_size: extra.beam_size, vad: extra.vad };
+    let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed, words: words.0 || voices.is_some(), prompt: extra.prompt, translate: extra.translate, beam_size: extra.beam_size, vad: extra.vad };
     let task = if extra.translate { "translate" } else { "transcribe" };
     drop(samples);
     let t = match st.whisper.transcribe_keep(settings, job, keep).await {
@@ -503,7 +549,11 @@ async fn whisper_response(st: &Shared, settings: &crate::config::Settings, sampl
         return no_speech(format, note, duration, language, words, task);
     }
     let segments = if timed { t.segments } else if t.text.is_empty() { vec![] } else { vec![(0.0, duration, t.text.clone())] };
-    let text = if timed { segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ") } else { t.text };
+    // Cohere Transcribe joins its own text: Chinese and Japanese take no space between segments
+    let text = if timed && settings.transcribe_engine != crate::whisper::cohere::ENGINE { segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ") } else { t.text };
+    if let Some(v) = voices {
+        return v.answer(segments, t.words, text, duration).await;
+    }
     if words.0 && t.words.is_empty() && !segments.is_empty() {
         return oai_err(StatusCode::BAD_GATEWAY, "engine_error", "The transcription engine gave no word times for this audio (an older whisper-server without token timestamps?).");
     }
@@ -516,6 +566,11 @@ async fn whisper_response(st: &Shared, settings: &crate::config::Settings, sampl
 fn no_speech(format: Format, note: &'static str, duration: f64, language: Option<String>, words: (bool, bool), task: &str) -> Response {
     let mut r = match format {
         Format::Json => Json(json!({ "text": "", "note": note })).into_response(),
+        Format::Diarized => {
+            let mut out = crate::diar::api::body(&[], "", duration);
+            out["note"] = json!(note);
+            Json(out).into_response()
+        }
         Format::Verbose => {
             let mut out = json!({ "task": task, "duration": duration, "text": "", "note": note });
             if !words.1 {
@@ -615,7 +670,8 @@ mod tests {
         assert_eq!((p[1].name.as_str(), p[1].data), ("file", &data[..]));
         // the name is not taken from `filename`
         let odd = b"--q\r\nContent-Disposition: form-data; filename=\"name=model\"; name=\"file\"\r\n\r\nx\r\n--q--\r\n";
-        assert_eq!(parse_multipart(odd, "q").unwrap()[0].name, "file");
+        let odd = parse_multipart(odd, "q").unwrap();
+        assert_eq!((odd[0].name.as_str(), odd[0].filename.as_deref()), ("file", Some("name=model")));
     }
 
     #[test]
@@ -667,7 +723,8 @@ mod tests {
         assert!(with(("stream", b"false")).is_ok());
         for (extra, word) in [
             (("response_format", &b"xml"[..]), "json"),
-            (("response_format", b"diarized_json"), "json"),
+            (("num_speakers", b"2"), "diarized_json"),
+            (("chunking_strategy", b"auto"), "diarized_json"),
             (("language", b"english"), "ISO"),
             (("temperature", b"2"), "0 to 1"),
             (("temperature", b"nan"), "0 to 1"),

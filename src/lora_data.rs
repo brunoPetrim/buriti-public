@@ -44,6 +44,13 @@ pub fn plant(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_A24_LORAP1").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
 
+/// A planted bug of "keep the best epoch" (`BURITI_PLANT_A70_TRAIN=<n>`, only in test builds): 1 the LAST state is exported, 2 the best epoch is not
+/// saved in the checkpoint, 3 the early stop never stops, 4 every later epoch replaces the best one, 5 an epoch end left without a validation by a
+/// pause is not validated on resume, 6 the child process does not send which epoch was kept, 7 the status hides the kept epoch.
+pub fn a70_plant(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A70_TRAIN").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Msg {
     pub role: String,

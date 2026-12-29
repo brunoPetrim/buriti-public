@@ -284,7 +284,7 @@ async fn planted_bugs_are_caught() {
     assert!(e.is_err(), "a translation that cancels the running chat went unnoticed");
 }
 
-/// D129: the catalog JSON the page loads carries `translation`, true for TranslateGemma and MADLAD-400 (a64) only (the Translate button of the
+/// D129: the catalog JSON the page loads carries `translation`, true for TranslateGemma, MADLAD-400 (a64) and Hy-MT3 (a70) only (the Translate button of the
 /// chat is enabled from this flag). `drop_flag` plants the bug "the server forgets to send the field".
 async fn check_catalog_flag(drop_flag: bool) -> Result<(), String> {
     let r = rig(Bug::None).await;
@@ -303,7 +303,7 @@ async fn check_catalog_flag(drop_flag: bool) -> Result<(), String> {
             other => return Err(format!("{}: `translation` is {other}, not a bool", e["id"])),
         }
     }
-    if yes != ["translategemma-4b", "madlad400-3b-mt"] {
+    if yes != ["translategemma-4b", "madlad400-3b-mt", "hy-mt3-1.8b"] {
         return Err(format!("translation models: {yes:?}"));
     }
     Ok(())
@@ -316,7 +316,7 @@ async fn catalog_exposes_the_translation_flag_only_for_the_translation_models() 
     let e = tokio::time::timeout(Duration::from_secs(30), check_catalog_flag(true)).await.expect("timed out");
     assert!(e.is_err(), "a catalog without the flag went unnoticed");
     let n = crate::catalog::CATALOG.iter().filter(|e| e.translation).count();
-    assert_eq!(n, 2, "only two entries are translation models");
+    assert_eq!(n, 3, "only three entries are translation models");
     assert!(crate::catalog::find("translategemma-4b").unwrap().translation);
 }
 
@@ -548,11 +548,15 @@ async fn translate_models_route_lists_models_with_state_and_tiers() {
     };
     let j = get("/api/translate/models").await;
     let m = &j["models"].as_array().unwrap();
-    assert_eq!(m.len(), 2, "{j}");
+    assert_eq!(m.len(), 3, "{j}");
     // a64: the encoder-decoder model says which languages it has and has no accuracy table
     assert_eq!((m[1]["id"].as_str(), m[1]["installed"].as_bool(), m[1]["seq2seq"].as_bool()), (Some("madlad400-3b-mt"), Some(false), Some(true)));
     assert!(m[1]["langs"].as_array().unwrap().iter().any(|l| l == "pt-BR") && m[1]["weak_langs"].as_array().unwrap().iter().any(|l| l == "pap") && m[1]["tiers"].is_null());
-    assert!(m[0]["seq2seq"] == false && m[0]["langs"].is_null() && m[0]["weak_langs"].is_null());
+    assert!(m[0]["seq2seq"] == false && m[0]["langs"].is_null() && m[0]["weak_langs"].is_null() && m[0]["plain"] == false && m[1]["plain"] == false);
+    // a70: Hy-MT3 is asked like a chat model and has its own languages
+    assert!(m[2]["id"] == "hy-mt3-1.8b" && m[2]["seq2seq"] == false && m[2]["plain"] == true && m[2]["tiers"].is_null() && m[2]["tier_cutoff"].is_null());
+    let has = |c: &str| m[2]["langs"].as_array().unwrap().iter().any(|l| l == c);
+    assert!(has("pt-BR") && has("ht") && has("nb") && !has("yo") && !has("pap"));
     assert_eq!((m[0]["id"].as_str(), m[0]["installed"].as_bool()), (Some("translategemma-4b"), Some(false)));
     assert!(m[0]["size"].as_u64().unwrap() > 1_000_000_000);
     assert_eq!(m[0]["tiers"]["pt-BR"]["tier"], "well");
@@ -564,11 +568,11 @@ async fn translate_models_route_lists_models_with_state_and_tiers() {
     install_model(&r, "llama-3.2-1b.gguf");
     let j = get("/api/translate/models").await;
     let m = j["models"].as_array().unwrap();
-    assert_eq!(m.len(), 3, "{j}");
+    assert_eq!(m.len(), 4, "{j}");
     assert_eq!(m[0]["installed"], true);
     assert_eq!((m[1]["id"].as_str(), m[1]["installed"].as_bool()), (Some("madlad400-3b-mt"), Some(false)));
-    assert_eq!(m[2]["id"], "other-TranslateGemma-12b.gguf");
-    assert_eq!((m[2]["installed"].as_bool(), m[2]["seq2seq"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(m[3]["id"], "other-TranslateGemma-12b.gguf");
+    assert_eq!((m[3]["installed"].as_bool(), m[3]["seq2seq"].as_bool()), (Some(true), Some(false)));
 }
 
 /// a64: an encoder-decoder model gets the plain text and the target in the role, never the written instruction of TranslateGemma.
@@ -589,6 +593,27 @@ async fn a64_mt_the_route_sends_the_plain_text_to_the_dedicated_model() {
             assert_eq!(tf.asked.lock().unwrap().last().unwrap().0, vec![(role.to_string(), "How are you?".to_string())]);
         }
         assert!(r.fake.asked.lock().unwrap().is_empty(), "the CHAT engine was used by a translation");
+    })
+    .await
+    .expect("timed out");
+}
+
+/// a70: Hy-MT3 gets the short instruction of its card, never the long one of TranslateGemma nor the role of the encoder-decoder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a70_hymt_the_route_sends_the_instruction_of_the_card() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let _ram = RamGuard::roomy();
+        let r = rig(Bug::None).await;
+        let tf = translator_fake(&r, false);
+        install_model(&r, crate::catalog::find("hy-mt3-1.8b").unwrap().file);
+        let ask = |target: &str| json!({ "model": "hy-mt3-1.8b", "source": "auto", "target": target, "text": " How are you? " });
+        let (code, body) = translate(r.port, Some("t"), None, &ask("yo")).await.unwrap();
+        assert!(code == 400 && body.contains("err_tr_lang_model"), "{code} {body}");
+        assert!(tf.asked.lock().unwrap().is_empty(), "a refused request reached the engine");
+        let (code, body) = translate(r.port, Some("t"), None, &ask("zh-Hant")).await.unwrap();
+        assert_eq!(code, 200, "{body}");
+        let want = "Translate the following text into Traditional Chinese. Note that you should only output the translated result without any additional explanation:\n\nHow are you?";
+        assert_eq!(tf.asked.lock().unwrap().last().unwrap().0, vec![("user".to_string(), want.to_string())]);
     })
     .await
     .expect("timed out");

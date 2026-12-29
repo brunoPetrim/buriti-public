@@ -45,6 +45,7 @@ mod fit;
 mod fit_api;
 #[allow(dead_code)] // `enabled_tools` and `call` are for the agent loop (a64)
 mod media_order; // where pictures and sound sit in the text of a request that has both (a69)
+mod metrics; // GET /metrics: counts for monitoring programs (a70)
 mod mcp; // MCP client: tools of other programs and servers, off by default, owner only (a64, ROADMAP 86)
 mod memory_panel; // "Memory of this conversation" and the expert-load view (A55 DS-1, DS-6): GET /api/memory/*
 mod fit_data;
@@ -59,6 +60,7 @@ mod grammar;
 mod hf;
 mod helpme;
 mod imagegen;
+mod diar; // who spoke when: segmentation, speaker vectors and clustering in the own engine (a70)
 mod imgtools; // background removal (U2-Netp) and upscaling (Real-ESRGAN) in the own engine (a56)
 mod videogen;
 mod hfmodel;
@@ -80,6 +82,7 @@ mod jinja;
 mod jsonschema;
 mod llama_opts;
 mod lora_api;
+mod lora_pick; // the adapters that a request chooses (a70)
 mod quantize_errplan_api; // the plan by measured error of the "make smaller" window (a55-quant)
 mod connect_api; // one click to connect Claude Code: POST /api/connect/claude-code (a44)
 #[cfg(test)]
@@ -88,6 +91,7 @@ mod lora_child;
 mod lora_data;
 mod lora_tools;
 mod lora_job;
+mod lora_join;
 mod lora_train_api;
 mod logprobs;
 mod mlx_api;
@@ -147,10 +151,12 @@ mod dbus_wire;
 #[allow(dead_code)] // the FFI half exists only on macOS; the pure half is tested everywhere
 mod tray_mac;
 mod translate;
+mod translate_hymt;
 mod translate_langs;
 mod translate_tiers;
 mod translate_tiers_data;
 mod translate_typed;
+mod v1_files; // /v1/files: files sent once and cited by id, encrypted on disk (a70)
 mod v1_images;
 #[allow(dead_code)] // video writers (a23 w5); the generation route wiring comes from the lead
 mod video_out;

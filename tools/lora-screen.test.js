@@ -48,7 +48,7 @@ const MUTANTS = [
   // 10: no range check on the advanced fields
   ['if (n < min || n > max) { errors[k] = "range"; continue; }', ""],
   // 11: resume from a checkpoint forgets which one
-  ['act("resume", { checkpoint_id: c.id })', 'act("resume")'],
+  ['act("resume", { checkpoint_id: cid })', 'act("resume")'],
   // 12: the overfitting warning needs a 10x rise
   ["num(last.valid) > num(best.valid) * 1.1", "num(last.valid) > num(best.valid) * 10"],
   // 13: a model the trainer cannot use is selectable
@@ -58,7 +58,7 @@ const MUTANTS = [
   // 15: Start is allowed while the chat is busy
   ["busyOther: chatBusy() ||", "busyOther: false ||"],
   // 16: the chats chosen are not sent
-  ["chat_ids: [...S.chatPick]", "chat_ids: []"],
+  ["ids: [...S.chatPick] });", "chat_ids: [...S.chatPick] });"],
   // 17: the curve is drawn outside its box
   ["const X = (s) => (num(s) / xmax) * W,", "const X = (s) => (num(s) / xmax) * H,"],
   // 18: a deleted adapter stays in the list
@@ -71,6 +71,28 @@ const MUTANTS = [
   ["if (sized.length > 1) sized.reduce((a, b) => (b.size < a.size ? b : a)).rec = true;", "if (sized.length > 1) sized.reduce((a, b) => (b.size > a.size ? b : a)).rec = true;"],
   // 22: a failed training is not announced
   ['if (n === "failed") return t("cust_st_failed")', 'if (n === "failed") return ""; if (false) return t("cust_st_failed")'],
+  // 23: the screen does not say which epoch is in the adapter that was just made
+  ['if (state === "done" && s.kept_epoch != null) {', "if (false) {"],
+  // 24: the epoch count is shown as the epoch that was kept
+  ['sub(t("cust_ad_kept"), { kept: num(a.kept_epoch)', 'sub(t("cust_ad_kept"), { kept: num(a.epochs_run)'],
+  // 25: a run that ended early looks unfinished
+  ['const pct = state === "done" ? 100 : steps > 0', "const pct = steps > 0"],
+  // 26: the checkpoint is read by a name the server does not send
+  ["const cid = c.checkpoint_id;", "const cid = c.id;"],
+  // 27: the date is cut out of a number
+  ["if (!isFinite(n)) return", "if (true) return"],
+  // 28: the format chosen for the joined file is not sent
+  ["type: j.type };", "};"],
+  // 29: a join starts with no room on the disk
+  ["if (!v || !v.fits || j.busy || joinRunning()) { announce", "if (!v || j.busy || joinRunning()) { announce"],
+  // 30: the licence of the base is not said
+  ['lines.push(l.license ? sub(t("cust_join_licence")', 'if (false) lines.push(l.license ? sub(t("cust_join_licence")'],
+  // 31: the join is not followed after it starts
+  ["if (joinRunning() && isOpen()) S.timers.join = setTimeout(fetchJoin, POLL_MS);", ""],
+  // 32: what the rounding lost is not shown
+  ["for (const w of v.warnings) card.append(", "for (const w of []) card.append("],
+  // 33: the plan of an older choice replaces the newer one
+  ["if (S.join !== j || j.seq !== n) return;", ""],
 ];
 function mutated(n) {
   const [from, to] = MUTANTS[n - 1];
@@ -156,6 +178,30 @@ function pureScenario(src) {
   assert.ok(!X.statusView({ state: "paused", step: 1, steps: 2, eta_s: 5 }, t).lines.join("").includes("Time left"), "no time left while paused");
   assert.strictEqual(X.statusView(null, t).state, "idle");
   assert.strictEqual(X.statusView({ state: "failed", error: "Out of memory" }, t, (m2) => m2 + "!").error, "Out of memory!");
+  // the epoch that is kept: the best one so far while it runs, the one in the file at the end
+  const bestRun = X.statusView({ state: "running", step: 50, steps: 200, epoch: 4, epochs: 9, best_epoch: 2, best_loss: 1.25, loss_train: 1 }, t).lines.join("|");
+  assert.ok(bestRun.includes("Best epoch so far: 2 (validation loss 1.25)"), bestRun);
+  assert.ok(!X.statusView({ state: "running", step: 1, steps: 200, epoch: 1, epochs: 9, best_epoch: 0, best_loss: null }, t).lines.join("").includes("Best epoch"));
+  const kd = X.statusView({ state: "done", step: 100, steps: 200, epoch: 5, epochs: 9, kept_epoch: 2, epochs_run: 5, stopped_early: true, loss_train: 0.5, loss_valid: 1.25 }, t);
+  assert.strictEqual(kd.pct, 100, "a run that ended early is finished");
+  assert.ok(kd.lines.join("|").includes("Epoch 2 of the 5") && kd.lines.join("|").includes("stopped early after epoch 5"), kd.lines.join("|"));
+  const kl = X.statusView({ state: "done", step: 200, steps: 200, kept_epoch: 0, epochs_run: 3, stopped_early: false }, t).lines.join("|");
+  assert.ok(kl.includes("last epoch") && !kl.includes("stopped early"), kl);
+  assert.ok(X.curveSummary({ curve: ov, best_epoch: 2 }, t).includes("epoch 2") && !X.curveSummary({ curve: ov, best_epoch: 2 }, t).includes("Consider stopping"));
+  assert.strictEqual(X.keptText({ kept_epoch: 2, epochs_run: 5 }, t), "Holds epoch 2 of the 5 that were run (the lowest validation loss)");
+  assert.strictEqual(X.keptText({}, t), ""); assert.strictEqual(X.keptText({ kept_epoch: 0, epochs_run: 3 }, t), t("cust_ad_kept_last"));
+  eq([X.dayOf(1797588000), X.dayOf("2026-12-18T10:00:00Z"), X.dayOf(null)], ["2026-12-18", "2026-12-18", "-"]);
+  // the joined file
+  const gb = 1073741824;
+  const jp = X.joinPlanView({ output: "b-joined.gguf", input_bytes: 2 * gb, output_bytes: 3 * gb, need_bytes: 4 * gb, free_bytes: gb, fits: false, lossy: true, licence: { license: "L1", catalog_id: "c" } }, t);
+  assert.ok(jp.lines[0].includes("b-joined.gguf, 3.0 GB") && jp.lines[0].includes("2.0 GB") && jp.lines.includes(t("cust_join_lossy")) && jp.lines.join("|").includes("L1"), jp.lines.join("|"));
+  assert.ok(!jp.fits && jp.space.includes("4.0 GB needed, 1.0 GB free") && jp.catalogId === "c");
+  eq(X.joinPlanView({ output: "x", fits: true, licence: {} }, t).lines.slice(1), [t("cust_join_licence_unknown")]);
+  assert.strictEqual(X.joinPlanView(null, t), null); assert.strictEqual(X.joinStatusView({ state: "idle" }, t), null);
+  assert.strictEqual(X.joinStatusView({ state: "running", phase: "joining", done: 1, total: 4, output: "o" }, t).line, "Writing o: 25%");
+  const jd = X.joinStatusView({ state: "done", output: "o", kept: 0.914, noise: 0.3, warnings: ["w"] }, t, (m2) => m2 + "!");
+  assert.ok(jd.kept.startsWith("91% ") && jd.kept.includes("30%")); eq(jd.warnings, ["w!"]);
+  assert.ok(X.joinStatusView({ state: "failed", error: "Broken" }, t).line.includes("Broken"));
   // what to announce
   const run = (step, epoch) => ({ state: "running", step, steps: 200, epoch: epoch || 1, epochs: 3 });
   assert.strictEqual(X.announceFor(null, null, t), "");
@@ -241,7 +287,7 @@ const resp = (status, body) => ({ ok: status < 400, status, statusText: "x", jso
 const MODELS = [{ id: "m2", name: "Qwen 1.5B", ok: true, size_bytes: 1.1e9 }, { id: "m1", name: "Qwen 0.5B", ok: true, size_bytes: 4e8 }, { id: "m3", name: "Gemma 3 4B", ok: false, why_key: "lora_why_arch" }];
 const SAMPLE = [1, 2, 3, 4, 5].map((i) => ({ prompt: "question " + i, answer: "answer " + i }));
 const PREVIEW = { data_id: "d1", examples: 120, tokens: 30000, train: 108, valid: 12, sample: SAMPLE, warnings: [{ code: "duplicates", text_key: "lora_warn_dup", vars: {} }] };
-const ADAPTER = { id: "a1", name: "My style", base_sha256: "0123456789abcdef0123", base_name: "Qwen 0.5B", created: "2026-12-18T10:00:00Z", settings: { rank: 8, epochs: 3 }, size_bytes: 2097152 };
+const ADAPTER = { id: "a1", name: "My style", base_sha256: "0123456789abcdef0123", base_name: "Qwen 0.5B", created: 1797588000, settings: { rank: 8, epochs: 3 }, size_bytes: 2097152, kept_epoch: 2, epochs_run: 3 };
 const estFor = (body) => {
   const ctx = body.advanced && body.advanced.ctx;
   if (body.mode === "fast") return { seconds: 600, mem_mb: 2000, free_mb: 8000, verdict: { level: "ok", text_key: "lora_v_ok", vars: {} }, settings: { rank: 4 } };
@@ -279,6 +325,11 @@ function boot(src, opts) {
     if (p === "/lora/adapters/use") return resp(200, {});
     if (p === "/lora/adapters/delete") return resp(200, {});
     if (p === "/lora/adapters/export") return resp(200, "bytes");
+    if (p === "/imatrix") return resp(200, { items: S.matrices || [] });
+    if (p === "/lora/join/plan") { if (S.planGate) await S.planGate(body); if (S.planError) return resp(400, S.planError); return resp(200, Object.assign({ output: "Qwen-joined-My-style" + (body.type === "same" ? "" : "-" + body.type) + ".gguf", input_bytes: 4e8, output_bytes: 4e8, need_bytes: 5e8, free_bytes: 9e9, fits: true, lossy: body.type === "same", licence: { license: "Apache 2.0", catalog_id: "qwen" } }, S.plan)); }
+    if (p === "/lora/join") { S.join = { state: "running", phase: "joining", done: 1, total: 4, output: "Qwen-joined.gguf", warnings: [] }; return resp(200, { ok: true }); }
+    if (p === "/lora/join/status") return resp(200, S.join || { state: "idle" });
+    if (p === "/lora/join/cancel") { S.join = { state: "cancelled", warnings: [] }; return resp(200, {}); }
     if (p === "/lora/compare") return resp(200, { base: "Plain answer.", adapted: "Styled answer." });
     return resp(404, "no route " + p);
   };
@@ -406,7 +457,7 @@ async function dataScenario(src) {
   await p.check("cust-chat-c2", false);
   await p.click("cust-chats-build");
   const cb = p.calls("/lora/data/preview").pop().body;
-  assert.deepStrictEqual(cb, { kind: "chats", name: "Saved chats", chat_ids: ["c1"] });
+  assert.deepStrictEqual(cb, { kind: "chats", name: "Saved chats", ids: ["c1"] });
   await p.click("cust-chats-all"); await p.click("cust-chats-all");
   assert.strictEqual(p.off("cust-chats-build"), true, "none ticked: build is off");
   const n0 = p.calls("/lora/data/preview").length;
@@ -579,7 +630,7 @@ async function hiddenScenario(src) {
 }
 
 async function checkpointScenario(src) {
-  const p = boot(src, { server: { checkpoints: [{ id: "c1", name: "Tone v1", step: 50, steps: 200 }, { id: "c2", name: "Old", step: 10, steps: 100 }] } });
+  const p = boot(src, { server: { checkpoints: [{ checkpoint_id: "c1", name: "Tone v1", step: 50, steps: 200 }, { checkpoint_id: "c2", name: "Old", step: 10, steps: 100 }] } });
   await p.open();
   assert.strictEqual(p.$("cust-step-1").getAttribute("aria-current"), "step");
   assert.strictEqual(p.off("cust-step-5"), false, "a saved checkpoint opens the training step");
@@ -610,7 +661,7 @@ async function resultScenario(src) {
   await p.click("cust-next");
   assert.strictEqual(p.$("cust-step-6").getAttribute("aria-current"), "step");
   const li = p.$("cust-ad-a1").textContent;
-  for (const w of ["My style", "Qwen 0.5B", "0123456789ab", "2.0 MB", "rank 8", "3 epochs", "2026-12-18"]) assert.ok(li.includes(w), w);
+  for (const w of ["My style", "Qwen 0.5B", "0123456789ab", "2.0 MB", "rank 8", "3 epochs", "2026-12-18", "Holds epoch 2 of the 3"]) assert.ok(li.includes(w), w);
   assert.ok(!li.includes("0123456789abcdef"), "only the start of the hash");
   // use in chat and stop using
   await p.click("cust-use-a1");
@@ -645,6 +696,69 @@ async function resultScenario(src) {
   assert.deepStrictEqual([...p.missing], [], "every text exists");
 }
 
+async function joinScenario(src) {
+  const p = boot(src, { server: { adapters: [ADAPTER], matrices: [{ name: "m.imatrix.gguf" }] } });
+  p.ctx.licenceOfCatalog = (id) => { const e = p.doc.createElement("div"); e.setAttribute("id", "lic-" + id); return e; };
+  const set = async (id, v) => { const e = p.$(id); assert.ok(e, "no element " + id); e.value = v; e.onchange(); await settle(); };
+  await p.open();
+  await p.click("cust-step-6");
+  assert.ok(!p.$("cust-join-card") && !p.$("cust-join-st"));
+  await p.click("cust-join-a1");
+  const plans = () => p.calls("/lora/join/plan");
+  assert.deepStrictEqual(plans()[0].body, { adapters: [{ id: "a1", scale: 1 }], type: "Q8_0" });
+  const card = () => p.$("cust-join-card").textContent;
+  await set("cust-join-type", "same");
+  assert.ok(card().includes("My style") && card().includes("Qwen 0.5B") && card().includes("Qwen-joined-My-style.gguf") && card().includes("Apache 2.0") && card().includes(t("cust_join_lossy")), card());
+  assert.ok(p.$("lic-qwen"), "the limits of the licence of the base");
+  for (const id of ["cust-join-scale", "cust-join-type", "cust-join-im"]) assert.ok(p.screen.find((n) => n.tag === "label" && n.getAttribute("for") === id), "label of " + id);
+  // every choice asks the server again
+  await set("cust-join-scale", "0,5"); await set("cust-join-type", "Q8_0"); await set("cust-join-im", "m.imatrix.gguf");
+  const want = { adapters: [{ id: "a1", scale: 0.5 }], type: "Q8_0", imatrix: "m.imatrix.gguf" };
+  assert.deepStrictEqual(plans()[plans().length - 1].body, want);
+  assert.ok(card().includes("-Q8_0.gguf") && !card().includes(t("cust_join_lossy")));
+  // a strength that makes no sense is refused here
+  const n = plans().length;
+  await set("cust-join-scale", "7");
+  assert.strictEqual(plans().length, n); assert.strictEqual(p.$("cust-join-err").textContent, t("cust_join_scale_bad")); assert.ok(p.off("cust-join-go"));
+  await p.click("cust-join-go");
+  assert.strictEqual(p.calls("/lora/join").filter((c) => c.path === "/lora/join").length, 0);
+  await set("cust-join-scale", "0.5");
+  // no room on the disk: said, and Start does nothing
+  p.S.plan = { fits: false, free_bytes: 1e6 }; await set("cust-join-type", "F16");
+  assert.ok(p.$("cust-join-space") && p.off("cust-join-go"));
+  await p.click("cust-join-go");
+  const starts = () => p.calls("/lora/join").filter((c) => c.path === "/lora/join");
+  assert.strictEqual(starts().length, 0);
+  // the answer of an older choice does not replace the newer one
+  p.S.plan = null; let free = null;
+  p.S.planGate = (b) => (b.type === "F16" ? new Promise((r) => { free = r; }) : null);
+  await set("cust-join-type", "same"); await set("cust-join-type", "F16"); await set("cust-join-type", "Q8_0");
+  free(); await settle();
+  assert.ok(card().includes("-Q8_0.gguf"), card());
+  p.S.planGate = null;
+  // a refusal of the server is an alert
+  p.S.planError = { error: "This model uses a format.", code: "err_lora_new_code" }; await set("cust-join-type", "same");
+  assert.strictEqual(p.$("cust-join-err").getAttribute("role"), "alert"); assert.ok(p.$("cust-join-err").textContent.includes("uses a format"));
+  p.S.planError = null; await set("cust-join-type", "Q8_0");
+  // the job
+  await p.click("cust-join-go");
+  assert.deepStrictEqual(starts()[0].body, want);
+  assert.ok(!p.$("cust-join-card")); assert.strictEqual(p.$("cust-join-progress").value, 25);
+  assert.strictEqual(p.doc.active.id, "cust-join-cancel"); assert.ok(p.announced.includes(t("cust_join_started")));
+  // one at a time
+  await p.click("cust-join-a1"); assert.ok(p.off("cust-join-go")); await p.click("cust-join-go"); assert.strictEqual(starts().length, 1);
+  await p.click("cust-join-close"); assert.ok(!p.$("cust-join-card")); assert.strictEqual(p.doc.active.id, "cust-join-a1");
+  p.S.join = { state: "done", output: "Qwen-joined.gguf", kept: 0.42, noise: 0.9, done: 4, total: 4, warnings: ["Only 42% is there."] }; await p.advance();
+  const st = p.$("cust-join-st").textContent;
+  assert.ok(st.includes("Ready: Qwen-joined.gguf") && st.includes("42% of what") && st.includes("Only 42% is there."), st);
+  assert.ok(p.announced.some((a) => a.includes("Ready: Qwen-joined.gguf") && a.includes("Only 42%")));
+  assert.strictEqual(p.timers.length, 0, "it stops asking at the end");
+  // cancel
+  await p.click("cust-join-a1"); await p.click("cust-join-go"); await p.click("cust-join-cancel");
+  assert.strictEqual(p.calls("/lora/join/cancel").length, 1); assert.strictEqual(p.$("cust-join-line").textContent, t("cust_join_cancelled"));
+  assert.deepStrictEqual([...p.missing], [], "every text exists");
+}
+
 function keysScenario() {
   // the texts that are picked by a word at run time exist for every word
   const need = [];
@@ -654,7 +768,7 @@ function keysScenario() {
   for (const s of ["idle", "running", "paused", "done", "failed", "cancelled"]) need.push("cust_st_" + s);
   for (const s of ["paused", "done", "cancelled", "started", "resumed"]) need.push("cust_ann_" + s);
   for (const s of ["goal", "model", "data", "settings", "training", "result"]) need.push("cust_step_" + s);
-  for (const k of ["rank", "alpha", "lr", "epochs", "ctx", "seed"]) need.push("cust_adv_" + k, "cust_adv_" + k + "_d");
+  for (const k of ["rank", "alpha", "lr", "epochs", "early_stop", "ctx", "seed"]) need.push("cust_adv_" + k, "cust_adv_" + k + "_d");
   for (const c of ["few_examples", "duplicates", "truncated", "empty_answers", "too_long", "other"]) need.push("cust_warn_" + c);
   // and every key written in the source
   for (const m of SRC0.matchAll(/["'](cust_[a-z0-9_]+)["']/g)) if (!m[1].endsWith("_")) need.push(m[1]);
@@ -692,6 +806,7 @@ test("training: progress, curve, announcements, pause, resume, stop, failure", (
 test("polling stops when the tab is hidden and a running training opens its step", () => hiddenScenario(SRC));
 test("a checkpoint can be resumed after the program was closed", () => checkpointScenario(SRC));
 test("result: compare, use, export with a warning, delete with a confirmation", () => resultScenario(SRC));
+test("join an adapter and its model into one file: the plan, the job, cancel", () => joinScenario(SRC));
 test("every text exists in English", () => keysScenario());
 test("the tab, the screen and the routes are wired", () => pageWiring());
 
@@ -701,7 +816,7 @@ test("every planted bug is caught by a scenario", async () => {
   for (let n = 1; n <= MUTANTS.length; n++) {
     const src = mutated(n);
     let caught = false;
-    for (const f of [pureScenario, stepsScenario, dataScenario, settingsScenario, busyScenario, trainScenario, hiddenScenario, checkpointScenario, resultScenario]) {
+    for (const f of [pureScenario, stepsScenario, dataScenario, settingsScenario, busyScenario, trainScenario, hiddenScenario, checkpointScenario, resultScenario, joinScenario]) {
       try { await f(src); } catch (e) { caught = true; break; }
     }
     if (!caught) uncaught.push(n);

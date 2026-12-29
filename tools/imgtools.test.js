@@ -39,6 +39,14 @@ test("whyNot gives the first reason, in order, and nothing when the tool can sta
   assert.equal(J.whyNot({ ...ok, outDir: "" }), "imgt_why_no_folder");
 });
 
+test("chooseEntry: the chosen model, else an installed one, else the first", () => {
+  const list = [{ id: "a" }, { id: "b", installed: true }, { id: "c" }];
+  assert.equal(J.chooseEntry(list, "c").id, "c");
+  assert.equal(J.chooseEntry(list, "").id, "b");
+  assert.equal(J.chooseEntry([{ id: "a" }, { id: "c" }], "zz").id, "a");
+  assert.equal(J.chooseEntry([], ""), null);
+});
+
 test("stageKey changes with the state and not with the progress", () => {
   assert.equal(J.stageKey(null), "");
   assert.equal(J.stageKey({ id: "a", state: "running", done: 1 }), J.stageKey({ id: "a", state: "running", done: 7 }));
@@ -72,9 +80,10 @@ test("the routes the page calls exist in the Rust router", () => {
 test("every text key the page uses is listed for translation (checked when the list file sits next to the tree)", () => {
   const list = path.join(root, "..", "NEW-I18N-KEYS.json");
   if (!fs.existsSync(list)) return; // in the repository the keys live in the translation files
-  const keys = JSON.parse(fs.readFileSync(list, "utf8"));
+  const added = JSON.parse(fs.readFileSync(list, "utf8"));
+  const keys = { ...require("./lib-i18n-en").english(), ...added }; // a later round lists only its new keys
   const used = new Set([...SRC.matchAll(/\b(imgt_[a-z0-9_]*[a-z0-9])\b/g)].map((m) => m[1]));
   for (const kind of ["removebg", "upscale"]) for (const x of ["title", "intro", "start", "alt"]) used.add(x === "alt" ? "imgt_alt_" + kind : "imgt_" + kind + "_" + x);
   for (const k of used) assert.ok(k in keys, "missing in NEW-I18N-KEYS.json: " + k);
-  for (const [k, v] of Object.entries(keys)) assert.ok(typeof v === "string" && v.length > 0, k);
+  for (const [k, v] of Object.entries(added)) assert.ok(typeof v === "string" && v.length > 0, k);
 });

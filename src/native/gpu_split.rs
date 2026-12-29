@@ -114,7 +114,7 @@ impl Model {
         if hidden.iter().any(|v| !v.is_finite()) {
             return Err("the GPU gave back a value that is not finite".into());
         }
-        if (from..self.layers.len()).any(|li| s.k[li].is_empty() && s.kq[li].is_empty()) {
+        if (from..self.layers.len()).any(|li| s.k[li].is_empty() && s.kq[li].is_empty() && s.k4[li].is_empty()) {
             return Err("the session has no KV cache for the layers of the CPU half".into());
         }
         let start = if plant(7) && start + n < s.ctx { start + 1 } else { start };
@@ -161,6 +161,11 @@ impl Session {
                 }
             }
             for c in [&mut self.kq, &mut self.vq] {
+                if let Some(c) = c.get_mut(li) {
+                    *c = Vec::new();
+                }
+            }
+            for c in [&mut self.k4, &mut self.v4] {
                 if let Some(c) = c.get_mut(li) {
                     *c = Vec::new();
                 }

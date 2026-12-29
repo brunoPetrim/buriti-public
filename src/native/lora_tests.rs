@@ -87,6 +87,18 @@ pub(crate) fn encode(ty: u32, vals: &[f32], cols: usize) -> Vec<u8> {
                 blk.iter().for_each(|v| b.push((v * id).round().clamp(-127.0, 127.0) as i8 as u8));
             }
         }
+        // Q4_0: 32 values, one scale taken from the value farthest from 0, `value = (q - 8) * d`
+        2 => {
+            assert_eq!(cols % 32, 0);
+            for blk in vals.chunks(32) {
+                let max = blk.iter().fold(0f32, |m, v| if v.abs() > m.abs() { *v } else { m });
+                let d = max / -8.0;
+                let id = if d == 0.0 { 0.0 } else { 1.0 / d };
+                b.extend(f16_bits(d).to_le_bytes());
+                let q = |v: f32| (v * id + 8.5).clamp(0.0, 15.0) as u8;
+                (0..16).for_each(|j| b.push(q(blk[j]) | (q(blk[16 + j]) << 4)));
+            }
+        }
         _ => panic!("type {ty}"),
     }
     b
@@ -437,6 +449,10 @@ fn logits_each(m: &Model, toks: &[u32]) -> Vec<Vec<f32>> {
 fn max_diff(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
     a.iter().zip(b).flat_map(|(x, y)| x.iter().zip(y).map(|(p, q)| (p - q).abs())).fold(0.0, f32::max)
 }
+
+/// "Join into one file" (ROADMAP 137).
+#[path = "lora_join_tests.rs"]
+mod join_tests;
 
 const ARCHS: [&str; 2] = ["qwen2", "llama"];
 

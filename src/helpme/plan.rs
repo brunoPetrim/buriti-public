@@ -25,7 +25,7 @@ const MLX_LIST_MAX: usize = 8;
 
 /// Models added recently to the catalog that the battery always offers (when they run on the own engine and the memory check does not
 /// say "does not fit"), even when they are above the size cut of a small computer. Data only: add the id of a new model here.
-pub const RECENT_IDS: &[&str] = &["qwen3.5-4b", "jan-v3.5-4b", "minicpm5-1b", "minicpm5-2b", "lfm2.5-1.2b", "lfm3-1.7b", "qwen2.5-coder-0.5b"];
+pub const RECENT_IDS: &[&str] = &["qwen3.5-4b", "jan-v3.5-4b", "minicpm5-1b", "minicpm5-2b", "lfm2.5-1.2b", "lfm3-1.7b", "qwen2.5-coder-0.5b", "qwen3-4b-2507", "hy-mt3-1.8b", "ternary-bonsai-2-2b", "ternary-bonsai-2-9b"];
 /// The same for models whose catalog id this file does not know yet: a lower-case piece of the catalog NAME (SEA-LION 4B text, Granite 4.2 3B,
 /// SmolLM3 3B, Ornith 9B, GigaChat 3.1 10B).
 pub const RECENT_NAME_HINTS: &[&str] = &["sea-lion", "granite 4.2", "smollm3", "ornith", "gigachat"];
@@ -325,6 +325,8 @@ pub async fn build(st: &Shared, lang: &str) -> Value {
         "speed": super::steps::speed::plan_json(gpu_available, inst.iter().any(|i| i.fits != "nofit" && i.model.size / 1_048_576 <= super::steps::speed::MAX_MB)),
         // memory, load time, permissions, connections, speech: about 2 minutes, 2 more per memory round (two rounds on macOS) and 1 per speech model
         "checks": { "est_minutes": 7 + 3 * if b.os == "macos" { 2 } else { 1 } + whispers + voices, "whisper": whispers, "voices": voices },
+        // the small tasks of the agent on one of the tested models
+        "tasks": { "est_minutes": super::steps::tasks::EST_MINUTES },
         // offered, never ticked: what no machine of the project could run and the memory of this one allows
         "bigger": bigger,
         "everything": { "download": everything(&gguf, &have, budget * 2 / 3, 8), "mlx_download": everything(&mlx, &mlx_have, budget / 3, 3), "add": super::steps::bigger::json_of(&add), "missing": missing },

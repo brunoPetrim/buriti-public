@@ -24,6 +24,8 @@
 //! same vocabulary (`draft.rs`; its `Governor` has its own limits, `MODEL_*`), and the multi-token-prediction block some files carry
 //! (`qwen35_mtp.rs`, `deepseek2/mtp.rs`; limits in `Head`). Order: draft model, lookup, block of the file.
 //!
+//! A fourth source, first in the order when the answer has a grammar: the text the grammar forces (`forced_draft.rs`, ROADMAP 133).
+//!
 //! THE CLOCK (A68): the lookup and the block are judged by `Budget`: the time drafting cost beyond plain decoding is a debt that plain passes pay back
 //! at 3% of their own time, and nothing drafts while it is above two plain passes. A request can therefore lose about 3% plus a few passes
 //! (for each of the two sources) whatever the acceptance. The draft model keeps its own rule (`Governor::draft_pass`).
@@ -134,6 +136,8 @@ pub(crate) struct Governor {
     budget: Option<Budget>,
     /// this governor watches the MTP block of the file
     head: Option<Head>,
+    /// this governor watches the text a grammar forces: right almost always, so long drafts from the start
+    forced: bool,
 }
 
 /// What drafting has cost beyond plain decoding, in seconds (see the header of the file).
@@ -288,6 +292,8 @@ pub(crate) fn test_clock(v: Option<(f64, f64)>) {
 pub(crate) const MODEL_START_DRAFT: usize = 3;
 pub(crate) const MODEL_RUN_DRAFT: usize = 6;
 const MODEL_GIVE_UP_DIV: usize = 3;
+/// Longest draft of forced text: with the sampled token a batch of 32, the default of the prefill.
+pub(crate) const FORCED_DRAFT: usize = 31;
 
 impl Governor {
     /// The governor of the draft model source (the lookup uses `Governor::default()`).
@@ -298,6 +304,11 @@ impl Governor {
     /// The governor of the MTP block of the file.
     pub(crate) fn for_head() -> Governor {
         Governor { head: Some(Head::default()), ..Default::default() }
+    }
+
+    /// The governor of the text a grammar forces.
+    pub(crate) fn for_forced() -> Governor {
+        Governor { forced: true, ..Default::default() }
     }
 
     /// The lookup or the block, judged by the time budget (`Budget`).
@@ -395,6 +406,9 @@ impl Governor {
         if let Some(h) = &self.head {
             return h.depth();
         }
+        if self.forced {
+            return if self.in_run || self.drafts == 0 { FORCED_DRAFT } else { MAX_DRAFT };
+        }
         if self.by_model {
             return if self.in_run { MODEL_RUN_DRAFT } else { MODEL_START_DRAFT };
         }
@@ -446,7 +460,7 @@ pub(crate) struct Report {
     /// tokens of the answer and the seconds they took
     pub generated: usize,
     pub gen_secs: f32,
-    /// who proposed: `"none"`, `"lookup"`, `"model"` (draft model), `"mtp"` (block of the file, or the Gemma 4 assistant) or `"mixed"`
+    /// who proposed: `"none"`, `"grammar"` (the text it forces), `"lookup"`, `"model"` (draft model), `"mtp"` (block of the file, or the Gemma 4 assistant) or `"mixed"`
     pub source: &'static str,
     /// `"clock"` (drafting was slower than plain decoding), `"misses"` (too few proposals were right) or `""`
     pub stopped: &'static str,
@@ -489,6 +503,20 @@ pub(crate) fn report(lookup: &Governor, head: &Governor, model: &Governor, assis
         stopped: used.iter().map(|(g, _)| g.stopped()).find(|s| !s.is_empty()).unwrap_or(""),
         supported,
     }
+}
+
+/// The report with what the text forced by the grammar added.
+pub(crate) fn with_forced(mut r: Report, f: &Governor) -> Report {
+    if f.drafts > 0 {
+        r.source = if r.drafts == 0 { "grammar" } else { "mixed" };
+        r.drafts += f.drafts;
+        r.proposed += f.proposed;
+        r.accepted += f.accepted;
+        if r.stopped.is_empty() {
+            r.stopped = f.stopped();
+        }
+    }
+    r
 }
 
 pub(crate) fn publish(r: Report) {
@@ -597,6 +625,8 @@ pub(crate) enum Src {
     Lookup,
     /// the MTP block of the file
     Head,
+    /// the text the grammar forces
+    Forced,
 }
 
 impl Pending {

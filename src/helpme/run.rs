@@ -34,7 +34,7 @@ pub async fn run(st: Shared, job: Arc<Job>, private: crate::report::Private) {
         format!("Options: installed models {:?}, to download {:?}, llama.cpp comparison {}, GPU tests {}, fastest settings {}", job.opts.models, job.opts.download, job.opts.llama, job.opts.gpu, job.opts.speed),
         format!("MLX folders: installed {:?}, to download {:?}", job.opts.mlx, job.opts.mlx_download),
         format!("Photo search model: {}, image models: {:?}, video models: {:?}", job.opts.clip, job.opts.images, job.opts.videos),
-        format!("Extra checks: {}, bigger models: {:?}{}", job.opts.checks, job.opts.bigger, if job.opts.delete_after { "; what this battery downloads is deleted after the tests" } else { "" }),
+        format!("Extra checks: {}, small tasks with files: {}, bigger models: {:?}{}", job.opts.checks, job.opts.tasks, job.opts.bigger, if job.opts.delete_after { "; what this battery downloads is deleted after the tests" } else { "" }),
         format!("Added because no model of that kind was installed: {:?}", job.opts.add),
     ]);
 
@@ -307,7 +307,7 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     }
     models.sort_by_key(|m| m.size);
     j.set_state("running");
-    j.progress(0, (models.len() + mlx_refs.len() + images.len() + j.opts.videos.len() + embedders.len() + translators.len()) as u32 + u32::from(j.opts.clip) + u32::from(j.opts.gpu) + u32::from(j.opts.llama) + u32::from(j.opts.speed) + 4 * u32::from(j.opts.checks) + j.opts.bigger.len() as u32);
+    j.progress(0, (models.len() + mlx_refs.len() + images.len() + j.opts.videos.len() + embedders.len() + translators.len()) as u32 + u32::from(j.opts.clip) + u32::from(j.opts.gpu) + u32::from(j.opts.llama) + u32::from(j.opts.speed) + u32::from(j.opts.tasks) + 4 * u32::from(j.opts.checks) + j.opts.bigger.len() as u32);
     if models.is_empty() && mlx_refs.is_empty() && !j.opts.clip && images.is_empty() && j.opts.add.is_empty() && j.opts.videos.is_empty() && translators.is_empty() && !j.opts.speed && j.opts.bigger.is_empty() {
         j.item("models", Status::Fail, "models", "no model could be tested (a download failed or the models disappeared)", None);
     }
@@ -393,6 +393,10 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
             steps::train::run(ctx, &tested).await;
             j.tick();
         }
+    }
+    if j.opts.tasks && !j.stopped() {
+        steps::tasks::run(ctx, &done, saved).await;
+        j.tick();
     }
     if j.opts.gpu && !j.stopped() {
         steps::gpu::run(ctx, &done).await;

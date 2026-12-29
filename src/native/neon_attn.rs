@@ -571,7 +571,7 @@ pub(crate) enum Verdict {
     Neon,
     /// The scalar code ran alone (the attention was switched off by a failed check, or the key table was full).
     Scalar,
-    /// Both ran; the scalar result was kept; `ok` = they agreed within the tolerance.
+    /// Both ran; `ok` = they agreed within the tolerance. The NEON result is kept then, the scalar one when they did not.
     Checked { ok: bool },
 }
 
@@ -626,8 +626,9 @@ impl Guard {
     }
 
     /// Runs one attention call. `check`: apply the runtime check (`needs_check`); `neon` runs the NEON kernel (writes scores and output).
-    /// Checked calls always return the SCALAR result in `scores`/`out`. Any difference beyond `CHECK_TOL` trips the process-wide flag and
-    /// logs once; every later call uses the scalar code.
+    /// A checked call that agrees returns the NEON result, the same bits as every later call: until 0.9.6 it returned the scalar one, so the first calls of a
+    /// shape differed in the last digits from the next ones, and the same prompt gave other bits the second time (seen in the macOS CI). Any difference
+    /// beyond `CHECK_TOL` returns the scalar result, trips the process-wide flag and logs once; every later call uses the scalar code.
     pub(crate) fn attend(&self, check: bool, c: &Call, neon: &dyn Fn(&mut [f32], &mut [f32]), scores: &mut [f32], out: &mut [f32]) -> Verdict {
         use std::sync::atomic::Ordering::Relaxed;
         let scalar = |s: &mut [f32], o: &mut [f32]| super::attend_group_scalar(c.q, c.kc, c.vc, c.pos, c.g, c.group, c.hd, c.kv_dim, c.scale, c.cap, s, o);
@@ -666,7 +667,7 @@ impl Guard {
                         worst = d;
                     }
                 }
-                if !chk_plant(2) {
+                if (bad && !chk_plant(2)) || chk_plant(7) {
                     scores[..c.group * np].copy_from_slice(&s2);
                     out[..c.group * c.hd].copy_from_slice(&o2);
                 }
@@ -866,19 +867,23 @@ mod tests {
         v.iter().map(|x| x.to_bits()).collect()
     }
 
-    /// (a) A correct kernel passes the check and stays on: the first CHECKS_PER_KEY calls of a key are checked (the scalar result comes back, bit for
-    /// bit), the next ones run the kernel alone, and the first call of a new position class (a new key) is checked again.
+    /// (a) A correct kernel passes the check and stays on: the first CHECKS_PER_KEY calls of a key are checked (the kernel's own result comes back,
+    /// bit for bit what the later calls give), the next ones run the kernel alone, and the first call of a new position class (a new key) is checked again.
     #[test]
     fn a45_neonchk_a_correct_kernel_passes_and_stays_on() {
         let g = Guard::new();
         let d = data(2, 256, 37, 2, 0.0);
+        let alone = call(&Guard::new(), false, false, &d).1;
+        assert_ne!(bits(&alone), bits(&call(&Guard::new(), false, false, &d).2), "this shape must tell the two results apart, or the test proves nothing");
         for i in 0..CHECKS_PER_KEY {
-            let (v, o, scalar) = call(&g, true, false, &d);
+            let (v, o, _) = call(&g, true, false, &d);
             assert_eq!(v, Verdict::Checked { ok: true }, "call {i}");
-            assert_eq!(bits(&o), bits(&scalar), "a checked call returns the scalar result, call {i}");
+            assert_eq!(bits(&o), bits(&alone), "a checked call returns the bits of the later calls, call {i}");
         }
         for _ in 0..3 {
-            assert_eq!(call(&g, true, false, &d).0, Verdict::Neon);
+            let (v, o, _) = call(&g, true, false, &d);
+            assert_eq!(v, Verdict::Neon);
+            assert_eq!(bits(&o), bits(&alone));
         }
         // a new position class (37 -> 100 positions: 6 bits to 7 bits) is checked from its first call
         let d2 = data(2, 256, 100, 2, 0.0);

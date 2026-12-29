@@ -51,6 +51,7 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route("/fim/plan", get(crate::fim::plan_handler)) // D78
         .route("/images/generations", post(crate::imagegen::api::v1_generate)) // image generation in the own engine
         .route("/audio/speech", post(crate::audiogen_api::v1_speech)) // text to speech in the own engine (owner-only, wav or pcm)
+        .merge(crate::v1_files::routes()) // files sent once and cited by id (a70)
         .merge(crate::videogen::api::v1::routes()) // video generation in the own engine (OpenAI-shaped, asynchronous)
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // prompts de editor com muito código
         .layer(middleware::from_fn_with_state(state, guard))
@@ -70,7 +71,7 @@ pub(crate) fn oai_err(status: StatusCode, kind: &str, msg: impl Into<String>) ->
 }
 
 /// Host de loopback (contra DNS rebinding) e chave da API (contra outros sites e programas locais).
-async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
+pub(crate) async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
     // test-only planted defect (imagegen tests): the image route without the key
     if cfg!(test) && crate::imagegen::plant(2) && req.uri().path().ends_with("/images/generations") {
         return next.run(req).await;
@@ -105,7 +106,10 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
     // developer panel: one line per request (method, path, status, time; never a body or a query)
     let (method, path, t0) = (req.method().to_string(), req.uri().path().to_string(), std::time::Instant::now());
     let r = next.run(req).await;
-    crate::devpanel::log_request(&method, &path, r.status().as_u16(), t0.elapsed().as_millis());
+    if path != "/metrics" {
+        // a monitoring program asks every few seconds: its lines would push the others out of the log
+        crate::devpanel::log_request(&method, &path, r.status().as_u16(), t0.elapsed().as_millis());
+    }
     r
 }
 
@@ -125,6 +129,11 @@ pub(crate) async fn models(State(st): State<Shared>) -> Json<Value> {
         let e = active(&st).await;
         if matches!(e.status().await.state, "ready" | "sleeping") {
             m["buriti_tools"] = e.tool_support().describe();
+        }
+        // a70: the LoRA adapters that a request can name (`lora` or `adapter`)
+        let adapters = crate::lora_pick::listed(&st).await;
+        if adapters.as_array().is_some_and(|a| !a.is_empty()) {
+            m["buriti_adapters"] = adapters;
         }
     }
     // D146: the other installed models, which a request can name (the engine loads one on demand)
@@ -218,6 +227,7 @@ pub(crate) fn parse_sampling(v: &Value) -> SamplingOpts {
         reasoning_effort: crate::reasoning_effort::parse_request(v).ok().flatten(), // A21 (an invalid value is refused by the chat handler)
         think_limit: parse_think_limit(v),
         answer_now: None, // the button of the page only
+        adapters: None,   // read by each handler (it needs the settings): `crate::lora_pick`
     }
 }
 
@@ -460,7 +470,7 @@ pub(crate) async fn ready_engine_for(st: &Shared, model: Option<&str>) -> Result
 
 pub(crate) fn engine_failure(e: String) -> Response {
     if let Some(msg) = e.strip_prefix(engine::BAD_REQUEST) {
-        oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", msg.trim().to_string())
+        oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", crate::errcode::english(msg.trim()))
     } else {
         oai_err(StatusCode::BAD_GATEWAY, "engine_error", e)
     }
@@ -659,6 +669,7 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         return Err(bad_request("`response_format` cannot be combined with `tools` in this version."));
     }
     let keep = crate::idle::parse_keep_alive(&body).map_err(bad_request)?;
+    let adapters = crate::lora_pick::from_body(st, &body).await.map_err(|e| bad_request(crate::errcode::english(&e)))?; // a70
     let (engine, lease) = ready_engine_for(st, body.get("model").and_then(Value::as_str)).await?;
     engine.set_keep_alive(keep);
     if mixed && (engine.vision().is_none() || engine.audio().is_none()) {
@@ -749,7 +760,7 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         temperature,
         max_tokens: parse_max_tokens(&body),
         stop: parse_stop(&body),
-        sampling: SamplingOpts { logprobs, ..parse_sampling(&body) },
+        sampling: SamplingOpts { logprobs, adapters, ..parse_sampling(&body) },
         images,
         audios,
         constraint,
@@ -766,6 +777,9 @@ async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Byt
     };
     if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
         return bad_request(e);
+    }
+    if let Err(e) = crate::v1_files::resolve(&st, &headers, &mut body, crate::v1_files::Door::Chat).await {
+        return e.answer(false);
     }
     let stream_out = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let include_usage = wants_stream_usage(&body);
@@ -985,6 +999,10 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         Ok(k) => k,
         Err(m) => return bad_request(m),
     };
+    let adapters = match crate::lora_pick::from_body(&st, &body).await {
+        Ok(a) => a,
+        Err(e) => return bad_request(crate::errcode::english(&e)),
+    };
     let (engine, lease) = match ready_engine_for(&st, body.get("model").and_then(Value::as_str)).await {
         Ok(e) => e,
         Err(r) => return r,
@@ -996,7 +1014,7 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         temperature,
         max_tokens: parse_max_tokens(&body),
         stop: parse_stop(&body),
-        sampling: SamplingOpts { logprobs, ..parse_sampling(&body) },
+        sampling: SamplingOpts { logprobs, adapters, ..parse_sampling(&body) },
         max_prompt_tokens: resolve_prompt_budget(&body, has_suffix),
     };
     let (id, created, model) = (rand_id("cmpl"), unix_now(), match lease.served() { Some(m) => m, None => model_id(&*st.settings.read().await) });

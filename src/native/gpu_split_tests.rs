@@ -98,6 +98,10 @@ fn a68_split_cpu_half_takes_memory_only_for_its_layers() {
     let all = q.kv_bytes();
     q.drop_kv_below(g);
     assert!(all > 0 && q.kv_bytes() == all / NL * (NL - g), "the same with the 8-bit cache");
+    let mut q = m.new_session_kind(CTX, crate::native::kvq4::KvKind::Q4 { rot: false });
+    let all4 = q.kv_bytes();
+    q.drop_kv_below(g);
+    assert!(all4 > 0 && all4 * 34 == all * 18 && q.kv_bytes() == all4 / NL * (NL - g), "the same with the 4-bit cache");
 
     // what the choice counts: every matrix of a layer, the embedding apart
     let c = whole.layer_costs(CTX, 32);

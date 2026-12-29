@@ -114,10 +114,13 @@ fn code_in(v: &Value) -> String {
 
 /// Starts a run. Jobs of other tests of this process may hold the computer for a moment: that refusal is tried again for at most 30 s.
 async fn start(r: &Rig, script: &[Value], body: Value) -> (u16, Value) {
+    start_at(r, "/agent/run", script, body).await
+}
+async fn start_at(r: &Rig, path: &str, script: &[Value], body: Value) -> (u16, Value) {
     *r.eng.0.lock().unwrap() = script.iter().map(Value::to_string).collect();
     let t0 = Instant::now();
     loop {
-        let (code, v) = call(r, "POST", "/agent/run", Some(body.clone())).await;
+        let (code, v) = call(r, "POST", path, Some(body.clone())).await;
         if code_in(&v) != "err_agent_machine_busy" || t0.elapsed() > Duration::from_secs(30) {
             return (code, v);
         }
@@ -127,10 +130,13 @@ async fn start(r: &Rig, script: &[Value], body: Value) -> (u16, Value) {
 
 /// Polls until the state is one of `want` (at most 20 s).
 async fn wait_for(r: &Rig, want: &[&str]) -> Value {
+    wait_at(r, "/agent/run", "run", want).await
+}
+async fn wait_at(r: &Rig, path: &str, key: &str, want: &[&str]) -> Value {
     let t0 = Instant::now();
     let mut v = Value::Null;
     while t0.elapsed() < Duration::from_secs(20) {
-        v = call(r, "GET", "/agent/run", None).await.1["run"].clone();
+        v = call(r, "GET", path, None).await.1[key].clone();
         if want.contains(&v["status"].as_str().unwrap_or("none")) {
             return v;
         }
@@ -153,6 +159,9 @@ async fn the_routes_of_the_agent() {
         ("POST", "/agent/run/stop", Some(json!({}))),
         ("POST", "/agent/run/answer", Some(json!({ "call": 1, "allow": true }))),
         ("GET", "/agent/log", None),
+        ("GET", "/agent/trial", None),
+        ("POST", "/agent/trial", Some(json!({}))),
+        ("POST", "/agent/trial/stop", Some(json!({}))),
     ] {
         let (code, v) = call_h(&r, m, p, b.clone(), true, "t").await;
         assert_eq!((code, code_in(&v).as_str()), (403, "err_agent_owner"), "{m} {p} answered the network");
@@ -212,5 +221,23 @@ async fn the_routes_of_the_agent() {
     assert_eq!(call(&r, "POST", "/agent/run/stop", Some(json!({}))).await.0, 200);
     let v = wait_for(&r, &["stopped", "failed", "done", "limit"]).await;
     assert_eq!(v["status"], "stopped", "{v}");
+
+    // the fixed tasks: one of them with its numbers, then one that never ends and keeps the agent waiting
+    let (code, v) = call(&r, "GET", "/agent/trial", None).await;
+    assert!(code == 200 && v["trial"].is_null() && v["tasks"].as_array().is_some_and(|t| t.len() == super::trial::TASKS.len()), "{v}");
+    assert_eq!(call(&r, "POST", "/agent/trial", Some(json!({ "tasks": ["nope"] }))).await.0, 400);
+    let one = json!({ "tasks": ["word"], "runs": 1 });
+    let script = [json!({ "action": "read_file", "args": { "name": "code.txt" } }), json!({ "action": "answer", "text": "lantern" })];
+    assert_eq!(start_at(&r, "/agent/trial", &script, one.clone()).await.0, 200);
+    let v = wait_at(&r, "/agent/trial", "trial", &["done", "failed", "stopped"]).await;
+    assert_eq!((v["status"].as_str(), &v["summary"]["calls"], v["rows"][0]["grade"].as_str()), (Some("done"), &json!([1, 1]), Some("right")), "{v}");
+    assert_eq!(start_at(&r, "/agent/trial", &[], one.clone()).await.0, 200);
+    for (p, b) in [("/agent/run", body(json!({ "program": true }))), ("/agent/trial", one)] {
+        let (code, e) = call(&r, "POST", p, Some(b)).await;
+        assert_eq!((code, code_in(&e).as_str()), (409, "err_agent_busy"), "{p} started during a trial");
+    }
+    assert_eq!(call(&r, "POST", "/agent/trial/stop", Some(json!({}))).await.0, 200);
+    let v = wait_at(&r, "/agent/trial", "trial", &["done", "failed", "stopped"]).await;
+    assert_eq!((v["status"].as_str(), v["done"].as_u64()), (Some("stopped"), Some(0)), "{v}");
     let _ = std::fs::remove_dir_all(&r.dir);
 }

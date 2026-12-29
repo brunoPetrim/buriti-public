@@ -76,6 +76,7 @@ pub(super) fn load(g: Gguf) -> Result<Model, String> {
         nh: None,
         nc: None,
         kv_q8: AtomicBool::new(false),
+        kv_q4: AtomicBool::new(false),
     })
 }
 

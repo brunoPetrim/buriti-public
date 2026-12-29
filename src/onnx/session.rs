@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::exec::run_graph;
 use super::graph::Graph;
-use super::proto::{parse_model, MAX_FILE_BYTES};
+use super::proto::{parse_model, parse_model_in, MAX_FILE_BYTES};
 use super::tensor::R;
 use super::types::{IoSpec, Tensor};
 
@@ -22,7 +22,10 @@ impl Session {
             return Err("onnx: the file is larger than 2 GiB".to_string());
         }
         let bytes = std::fs::read(path).map_err(|e| format!("onnx: cannot read {}: {e}", path.display()))?;
-        Session::from_bytes(&bytes)
+        // the folder of the file: tensors with external data are read from it (a70)
+        let model = parse_model_in(&bytes, path.parent())?;
+        drop(bytes);
+        Ok(Session { graph: Graph::from_model(model)? })
     }
 
     /// Builds a session from the bytes of a file.
@@ -72,6 +75,11 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn f32_cache_len(&self) -> usize {
         self.graph.f32_cache.len()
+    }
+
+    /// A named weight of the file (an initializer), as stored.
+    pub(crate) fn initializer(&self, name: &str) -> Option<&Tensor> {
+        self.graph.inits.get(name)
     }
 
     fn check_inputs(&self, inputs: &[(&str, Tensor)]) -> R<()> {

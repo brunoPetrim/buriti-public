@@ -72,6 +72,9 @@ pub struct Chat {
     /// The person chose the title (rename or import): the automatic title that the page sends with every save no longer replaces it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub custom_title: bool,
+    /// The LoRA adapter chosen for this conversation (a70): its id, "none", or "" for the ones of the settings.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub adapter: String,
 }
 
 #[derive(Serialize)]
@@ -250,7 +253,7 @@ mod tests {
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         let (store, dir) = temp_store("a37mode");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let chat = Chat { id: HistoryStore::new_id(), title: "x".into(), created: 1, updated: 1, messages: vec![], model: "some.gguf".into(), custom_title: false };
+        let chat = Chat { id: HistoryStore::new_id(), title: "x".into(), created: 1, updated: 1, messages: vec![], model: "some.gguf".into(), custom_title: false, adapter: String::new() };
         let file = dir.join(format!("{}.chat", chat.id));
         std::fs::write(&file, b"older").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -270,7 +273,7 @@ mod tests {
         assert!(out.contains("a.rs") && out.contains("\"size\":12"));
         // pelo cofre criptografado também
         let (store, dir) = temp_store("anexo");
-        let chat = Chat { id: HistoryStore::new_id(), title: "x".into(), created: 1, updated: 1, messages: vec![m], model: "some.gguf".into(), custom_title: false };
+        let chat = Chat { id: HistoryStore::new_id(), title: "x".into(), created: 1, updated: 1, messages: vec![m], model: "some.gguf".into(), custom_title: false, adapter: String::new() };
         store.save(&chat).unwrap();
         let back = store.load(&chat.id).unwrap();
         assert_eq!(back.messages[0].attachments, vec![AttachMeta { name: "a.rs".into(), size: 12, kind: "code".into(), secs: None }]);

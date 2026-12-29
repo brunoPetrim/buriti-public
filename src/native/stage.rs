@@ -84,6 +84,7 @@ pub(super) fn placeholder_layer() -> Layer {
     Layer {
         q_norm: Vec::new(),
         k_norm: Vec::new(),
+        norm_after_rope: false,
         post_attn_norm: Vec::new(),
         post_ffn_norm: Vec::new(),
         swa: false,
@@ -261,7 +262,7 @@ impl Stage {
         }
         // a session made by another stage (a different layer range) would have no KV for some layers of this one
         for li in self.span.lo..self.span.hi {
-            if s.k[li].is_empty() && s.kq[li].is_empty() {
+            if s.k[li].is_empty() && s.kq[li].is_empty() && s.k4[li].is_empty() {
                 return Err(format!("the session has no KV cache for layer {li}: it was not created by this stage"));
             }
         }

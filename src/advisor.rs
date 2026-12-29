@@ -212,9 +212,9 @@ fn outside(q: &str, it: &Intents) -> Option<&'static str> {
 
 pub(crate) const COMPLETION_ONLY: &[&str] = &["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b"];
 /// built to read scans and pages
-const READS_DOCUMENTS: &[&str] = &["glm-ocr", "granite-docling-258m", "qwen3vl-2b"];
+const READS_DOCUMENTS: &[&str] = &["glm-ocr", "granite-docling-258m", "qwen3vl-2b", "qwen3vl-4b"];
 /// image models that are not for general chat
-const IMAGE_ONLY: &[&str] = &["glm-ocr", "granite-docling-258m", "smolvlm-500m", "qwen3vl-2b"];
+const IMAGE_ONLY: &[&str] = &["glm-ocr", "granite-docling-258m", "smolvlm-500m", "qwen3vl-2b", "qwen3vl-4b"];
 /// reasoning models without a thinking switch in the catalog
 const STRONG_REASONING: &[&str] = &["phi-4", "phi-4-mini", "phi-3.5-mini", "phi-3.1-mini"];
 /// quantizations of two or three bits (and fewer): they fit, and answer clearly worse

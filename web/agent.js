@@ -72,7 +72,7 @@
   }
 
   // what the program itself says about the answer (nothing was looked up, it was cut, no file was written): shown above it, not only in the steps
-  const warnings = (run) => ((run && run.entries) || []).filter((e) => e.kind === "answer").flatMap((e) => [e.note, e.note2]).filter(Boolean);
+  const warnings = (run) => ((run && run.entries) || []).filter((e) => e.kind === "answer").flatMap((e) => [e.note, e.note2, ...(e.more || [])]).filter(Boolean);
 
   // the part of the state whose change needs the list to be painted again (the clock and the time left do not)
   const signature = (run) => (run ? JSON.stringify([run.status, run.entries, run.pending && run.pending.call, run.answer, run.error]) : "");
@@ -199,7 +199,7 @@
   const pre = (text) => { const p = h("div", { class: "agent-pre", tabindex: "0" }); p.textContent = text; return p; };
   const argList = (args) => argRows(args).map(([k, v]) => h("div", {}, k ? h("span", { class: "agent-name" }, k + ":") : null, pre(v)));
 
-  const notes = (e) => [e.note, e.note2].filter(Boolean).map((n) => h("p", {}, tm(n)));
+  const notes = (e) => [e.note, e.note2, ...(e.more || [])].filter(Boolean).map((n) => h("p", {}, tm(n)));
 
   function entryRow(e) {
     const secs = e.ms ? " · " + T("agent_secs", { s: (e.ms / 1000).toFixed(1) }) : "";

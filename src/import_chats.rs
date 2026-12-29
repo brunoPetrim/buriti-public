@@ -356,7 +356,7 @@ async fn chat_import(State(st): State<Shared>, headers: HeaderMap, Json(b): Json
         let mut v = summary(&p);
         if confirm || plant(7) {
             for c in p.chats {
-                let chat = Chat { id: HistoryStore::new_id(), title: c.title, created: c.created, updated: c.updated, messages: c.messages, model: c.model, custom_title: true };
+                let chat = Chat { id: HistoryStore::new_id(), title: c.title, created: c.created, updated: c.updated, messages: c.messages, model: c.model, custom_title: true, adapter: String::new() };
                 store.save(&chat).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
             }
         }

@@ -568,6 +568,11 @@
           <p class="hint" id="think-lim-hint" data-i18n="think_lim_hint"></p>
         </div>
         <div id="chat-opts">
+        <div id="adp-row" hidden>
+          <label for="adp-sel" data-i18n="adp_label"></label>
+          <select id="adp-sel" aria-describedby="adp-hint" style="max-width:100%"></select>
+          <p class="hint" id="adp-hint" data-i18n="adp_hint"></p>
+        </div>
         <details id="mem-box">
           <summary data-i18n="mem_title"></summary>
           <div id="mem-body"></div>
@@ -609,6 +614,7 @@
     <h2 class="sr" data-i18n="img_screen_tab"></h2>
     <div id="img-screen"></div>
     <div id="imgtools-screen" role="group" data-i18n-aria="imgt_heading"></div>
+    <div id="imgsel-screen" role="group" data-i18n-aria="imgsel_title"></div>
   </section>
 
   <!-- CREATE VIDEO (videogen-create.js; the models are in Models, Video generation tab) -->
@@ -621,6 +627,7 @@
   <section id="s-aud" aria-labelledby="t-aud">
     <h2 class="sr" data-i18n="aud_screen_tab"></h2>
     <div id="aud-screen"></div>
+    <div id="diar-screen" role="group" data-i18n-aria="diar_heading"></div>
   </section>
 
   <!-- RECIPES (recipes.js; routes /api/recipes*, loopback owner only) -->
@@ -985,6 +992,11 @@
     <input id="convmax" type="number" min="128" max="65536" step="128">
     <p class="hint" id="convinfo"></p>
     <button type="button" class="btn sec sm" id="convclear" data-i18n="cs_clear"></button>
+    <!-- Files that programs sent to /v1/files (api_file_days; web/api-files.js fills the list, hidden for a device of the network) -->
+    <label for="apifdays" data-i18n="apif_days_label"></label>
+    <input id="apifdays" type="number" min="1" max="90" step="1" aria-describedby="apifdayshint">
+    <p class="hint" id="apifdayshint" data-i18n="apif_days_hint"></p>
+    <div id="apif" role="group" aria-labelledby="apif-t"></div>
     <!-- Facts the person saved about themselves (web/remember.js fills it; hidden for a device of the network) -->
     <div id="rem-cfg" hidden></div>
     <!-- Reasoning effort of gpt-oss (reasoning_effort, A21): the Reasoning line of its system message; other models ignore it -->
@@ -1042,8 +1054,24 @@
       <option value="auto" data-i18n="wh_auto"></option>
       <option value="voxtral" data-i18n="wh_voxtral"></option>
       <option value="whisper" data-i18n="wh_whisper"></option>
+      <option value="cohere" data-i18n="co_option"></option>
     </select>
     <p class="hint" id="whhint" data-i18n="wh_hint"></p>
+    <!-- Cohere Transcribe 2 Nano (web/cohere.js, a70) -->
+    <div id="cohere-detail" role="group" data-i18n-aria="co_option" hidden>
+      <p class="hint" data-i18n="co_hint"></p>
+      <div id="colicence"></div>
+      <p class="hint" id="costate"></p>
+      <div class="row">
+        <button class="btn sec sm" type="button" id="codl" data-i18n="co_download"></button>
+        <progress id="cobar" max="100" value="0" hidden data-i18n-aria="dl_progress"></progress>
+        <span id="copct" class="hint"></span>
+        <button class="btn sec sm" type="button" id="cocancel" data-i18n="cancel" hidden></button>
+      </div>
+      <p class="hint" id="comsg"></p>
+      <label for="coclean"><input id="coclean" type="checkbox" aria-describedby="cocleanhint"> <span data-i18n="co_clean"></span></label>
+      <p class="hint" id="cocleanhint" data-i18n="co_clean_hint"></p>
+    </div>
     <div id="whisper-detail" hidden>
       <label for="whengine" data-i18n="wh_engine_label"></label>
       <select id="whengine" aria-describedby="whenginehint">
@@ -1132,6 +1160,8 @@
       <div class="ep"><code>GET /v1/models</code><span data-i18n="api_ep_models"></span></div>
       <div class="ep"><code>POST /v1/chat/completions</code><span data-i18n="api_ep_chat"></span></div>
       <div class="ep"><code>POST /v1/completions</code><span data-i18n="api_ep_comp"></span></div>
+      <div class="ep"><code>POST /v1/files</code><span data-i18n="api_ep_files"></span></div>
+      <div class="ep"><code>GET /metrics</code><span data-i18n="api_ep_metrics"></span></div>
       <div class="ep"><code>Authorization: Bearer &lt;key&gt;</code><span data-i18n="api_auth"></span></div>
       <h3 data-i18n="api_ex_chat"></h3>
       <pre class="code" id="api-curl-chat"></pre>
@@ -1634,6 +1664,7 @@ function loadLang(code, done) {
 <script src="/markdown.js"></script>
 <script src="/licence.js"></script>
 <script src="/scores.js"></script>
+<script src="/tried.js"></script>
 <script src="/translate-models.js"></script>
 <script src="/speak.js"></script>
 <script src="/quantize.js"></script>
@@ -1894,6 +1925,7 @@ function tab(name) {
   document.title = "Buriti — " + tabName(name);
   if (name === "api" && typeof nmRefresh === "function") nmRefresh();
   if (name === "cfg" && typeof asRefresh === "function") asRefresh();
+  if (name === "cfg" && typeof apifRefresh === "function") apifRefresh();
   if (name === "cfg" && typeof mcpRefresh === "function") mcpRefresh();
 }
 // aviso curto para leitores de tela (região role=status)
@@ -2025,7 +2057,7 @@ function recommended() {
   const ramGB = SYS.ram_mb / 1024, th = SYS.cpu_threads;
   const maxSize = th <= 4 ? 1.2e9 : th <= 8 ? 2.2e9 : 1e13;
   // não recomenda sozinho um modelo de licença não comercial (ele continua no catálogo, com o aviso)
-  const ok = CATALOG.filter((e) => !e.coding && !e.embedding && !e.audio && !e.vision && e.min_ram_gb <= ramGB / 2 && e.size <= maxSize && !e.non_commercial);
+  const ok = CATALOG.filter((e) => !e.coding && !e.embedding && !e.translation && !e.audio && !e.vision && e.min_ram_gb <= ramGB / 2 && e.size <= maxSize && !e.non_commercial);
   // D132: where the server says whether it fits, a model that does not fit is not recommended and one with room comes first;
   // "unknown" (no data) keeps today's rule
   const verdictOf = (e) => (e.fit && e.fit.verdict) || "unknown";
@@ -2137,7 +2169,7 @@ function catShowAll() { CAT_USES.forEach((u) => catOn.add(u)); catFit.on.add("fi
 // completion-only code models and the tiny vision one are not offered as conversation
 const NOT_CHAT = ["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b", "smolvlm-500m"];
 // models that read documents (scans, pages, tables) count under "Documents" too
-const DOC_MODELS = ["qwen3vl-2b", "glm-ocr", "granite-docling-258m"];
+const DOC_MODELS = ["qwen3vl-2b", "qwen3vl-4b", "glm-ocr", "granite-docling-258m"];
 function usesOf(e) {
   return [!e.embedding && !e.translation && !NOT_CHAT.includes(e.id) && "chat", ((e.embedding && !e.translation) || DOC_MODELS.includes(e.id)) && "docs", e.vision && "img", e.audio && "audio", e.coding && "code", e.translation && "translate"].filter(Boolean);
 }
@@ -2175,7 +2207,7 @@ function renderCatalog() {
       h("span", {}, h("button", { class: "btn sm", onclick: () => post("/catalog/download", { id: e.id }).then(pollDownloads).catch((x) => alert(tm(x.message))) }, t("cat_dl")), p && p.state === "error" ? dlBox(e.id) : null);
     el.append(h("div", { class: "card", id: "cat-" + e.id, tabindex: "-1" },
       h("div", { class: "cat-title" }, h("strong", {}, e.name), e.id === rec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("cat_have")) : null, e.vision ? h("span", { class: "badge" }, t("cat_vision")) : null, e.audio ? h("span", { class: "badge" }, t("cat_audio")) : null),
-      h("div", { class: "hint" }, modelText(e, "desc") || e.desc), fitBlock(e.fit, "cat:" + e.id), scoreBox(e.id), renderCatalogInfo(e), h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + t("cat_ram") + " " + e.min_ram_gb + " GB"),
+      h("div", { class: "hint" }, modelText(e, "desc") || e.desc), fitBlock(e.fit, "cat:" + e.id), scoreBox(e.id), renderCatalogInfo(e), triedBox(e), h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + t("cat_ram") + " " + e.min_ram_gb + " GB"),
       e.parts > 1 ? h("div", { class: "hint" }, fmt(t("hf_parts_note"), { n: e.parts }) + (SETTINGS.engine_kind === "native" ? " " + fmt(t("hf_split_hint"), { n: e.parts }) : "")) : null,
       e.embedding ? null : h("div", { class: "hint" }, acceptsText(e)),
       e.audio && e.audio_languages.length ? h("div", { class: "hint" }, fmt(t("cat_audio_langs"), { langs: langNames(e.audio_languages) })) : null,
@@ -2460,7 +2492,7 @@ function renderSys() {
   const s = SYS;
   const gpus = s.gpus.length ? s.gpus.map((g) => `${g.name}${g.vram_mb ? " (" + g.vram_mb + " MB)" : ""} — ${g.hint}`).join("; ") : t("sys_none");
   setIssueLink(s.version);
-  $("sys").textContent = `${s.version ? "Buriti " + s.version + " · " : ""}${s.os}/${s.arch} · ${s.cpu_threads} threads · ${(s.ram_mb / 1024).toFixed(1)} GB RAM · GPU: ${gpus} · ${s.engine_name}: ` +
+  $("sys").textContent = `${s.version ? "Buriti " + s.version + " · " : ""}${s.os}/${s.arch} · ${s.cpu_threads} threads · ${(s.ram_mb / 1024).toFixed(1)} GB RAM · GPU: ${gpus} · llama.cpp: ` +
     (s.engine_found ? t("sys_engine_ok") : `${t("sys_engine_missing")} ${s.engine_path || ""}`);
 }
 // ---------- add a model from Hugging Face by address (D131)
@@ -2618,7 +2650,7 @@ const qzQuery = (m) => (m.path ? "path=" + encodeURIComponent(m.path) : "model="
 const qzRunning = () => Object.values(DL).find((p) => p.kind === "quantize" && p.state === "running") || null;
 const qzJob = (m) => DL["quantize:" + m.name] || null;
 function qzModels() {
-  const list = (MODELS || []).map((x) => ({ name: x.name, size: x.size, fit: x.fit, parts: x.parts || 1, source: x.source || null, quantized: x.quantized || null }));
+  const list = (MODELS || []).map((x) => ({ name: x.name, size: x.size, fit: x.fit, parts: x.parts || 1, source: x.source || null, quantized: x.quantized || null, joined: x.joined || null }));
   const p = SETTINGS && SETTINGS.model_path;
   if (p) list.push({ name: p.split(/[\\/]/).pop(), path: p, size: 0 });
   return list;
@@ -2626,7 +2658,7 @@ function qzModels() {
 // the list in the Models tab: rebuilt only when something it shows changed (a rebuild every second would drop the keyboard focus)
 function renderMyModels() {
   const el = $("mymodels"), run = qzRunning(), ms = qzModels();
-  const sig = JSON.stringify([LANG, SETTINGS.engine_kind, ms.map((m) => { const c = QCHECK[qzKey(m)]; return [m.name, m.path || "", m.size, m.parts, m.source && m.source.repo, m.quantized && [m.quantized.qtype, m.quantized.from, m.quantized.imatrix, m.quantized.overrides, m.quantized.requantized], c && [c.can, c.err], m.fit && [m.fit.verdict, m.fit.needed_mb, m.fit.available_mb]]; }), run && run.id]);
+  const sig = JSON.stringify([LANG, SETTINGS.engine_kind, ms.map((m) => { const c = QCHECK[qzKey(m)]; return [m.name, m.path || "", m.size, m.parts, m.source && m.source.repo, m.quantized && [m.quantized.qtype, m.quantized.from, m.quantized.imatrix, m.quantized.overrides, m.quantized.requantized], m.joined && [m.joined.base, m.joined.adapters], c && [c.can, c.err], m.fit && [m.fit.verdict, m.fit.needed_mb, m.fit.available_mb]]; }), run && run.id]);
   if (sig === QZ_SIG && el.firstChild) return;
   QZ_SIG = sig;
   const had = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("data-qz");
@@ -2640,7 +2672,7 @@ function renderMyModels() {
     if (m.parts > 1 && !mine) why = t("hf_split_noquant");
     const btn = h("button", { type: "button", class: "btn sec sm", "data-qz": key, "aria-label": fmt(mine ? t("qz_show_for") : t("qz_btn_for"), { name: m.name }), onclick: () => openQuant(m) }, mine ? t("qz_show") : t("qz_btn"));
     if (why) btn.disabled = true;
-    el.append(h("li", {}, h("span", { class: "nm" }, m.name), m.size ? h("span", { class: "hint" }, qzSize(m.size)) : null, fitBlock(m.fit, "mdl:" + m.name), window.fitSpeedButton ? window.fitSpeedButton(m) : null, m.parts > 1 ? h("span", { class: "hint" }, fmt(t("hf_parts"), { n: m.parts }) + (SETTINGS.engine_kind === "native" ? " · " + fmt(t("hf_split_hint"), { n: m.parts }) : "")) : null, m.source ? h("span", { class: "hint" }, fmt(t("hf_from"), { repo: m.source.repo })) : null, m.quantized ? h("span", { class: "qz-badge" }, qzBadgeText(m.quantized, t, fmt)) : null, btn, m.path ? null : hfDelBtn(m), why ? h("span", { class: "hint" }, why) : null));
+    el.append(h("li", {}, h("span", { class: "nm" }, m.name), m.size ? h("span", { class: "hint" }, qzSize(m.size)) : null, fitBlock(m.fit, "mdl:" + m.name), window.fitSpeedButton ? window.fitSpeedButton(m) : null, m.parts > 1 ? h("span", { class: "hint" }, fmt(t("hf_parts"), { n: m.parts }) + (SETTINGS.engine_kind === "native" ? " · " + fmt(t("hf_split_hint"), { n: m.parts }) : "")) : null, m.source ? h("span", { class: "hint" }, fmt(t("hf_from"), { repo: m.source.repo })) : null, m.quantized ? h("span", { class: "qz-badge" }, qzBadgeText(m.quantized, t, fmt)) : null, m.joined ? h("span", { class: "qz-badge" }, qzJoinedText(m.joined, t, fmt)) : null, m.joined && m.joined.catalog_id ? licenceOfCatalog(m.joined.catalog_id) : null, btn, m.path ? null : hfDelBtn(m), why ? h("span", { class: "hint" }, why) : null));
   }
   if (had) { const b = [...el.querySelectorAll("[data-qz]")].find((x) => x.getAttribute("data-qz") === had); if (b && !b.disabled) b.focus(); }
   qzCheckAll();
@@ -3027,7 +3059,8 @@ function renderWhisper() {
   const on = $("txeng").value === "whisper";
   $("whisper-detail").hidden = !on;
   // the audio detail is a setting of the audio models of the own engine: it does not apply to Whisper
-  for (const id of ["adlabel", "audiodetail", "adhint"]) $(id).hidden = on;
+  for (const id of ["adlabel", "audiodetail", "adhint"]) $(id).hidden = on || $("txeng").value === "cohere";
+  if (typeof Cohere === "object") Cohere.render(WH, DL);
   if (!on || !WH) return;
   const eng = DL["whisper-engine"], sel = $("whmodel"), want = sel.value || SETTINGS.whisper_model || "";
   const label = (m) => fmt(t("wh_m_" + m.id), { size: fmtSize(m.size) }) + (m.installed ? " · " + t("cat_have") : "");
@@ -3309,18 +3342,18 @@ async function loadConfig() {
   $("processor").value = s.processor || "auto"; $("gpuown").value = s.native_gpu_layers || 0; fillGpuDevices(); updateProcBox();
   $("audiodetail").value = s.audio_detail || "auto";
   $("resident").value = String(s.resident_models >= 1 && s.resident_models <= 4 ? s.resident_models : 1);
-  $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window"; $("reasoneffort").value = s.reasoning_effort === "low" || s.reasoning_effort === "high" ? s.reasoning_effort : "medium";
+  $("kvtype").value = s.kv_type === "q8_0" ? s.kv_type : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window"; $("reasoneffort").value = s.reasoning_effort === "low" || s.reasoning_effort === "high" ? s.reasoning_effort : "medium";
   $("speculative").value = s.speculative || "auto"; $("draftmodel").value = s.draft_model || ""; $("fimmode").value = s.fim_mode === "off" ? "off" : "auto"; $("fimpath").value = s.fim_model_path || "";
-  if (window.Speak) window.Speak.paintSettings(s); if (window.Guard) window.Guard.paintSettings(s); $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; $("whvad").checked = !!s.whisper_vad; loadWhisper(); loadCuda();
+  if (window.Speak) window.Speak.paintSettings(s); if (window.Guard) window.Guard.paintSettings(s); $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; $("whvad").checked = !!s.whisper_vad; $("coclean").checked = !!s.cohere_clean; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
-  $("convstate").checked = !!s.conv_state; $("convmax").value = s.conv_state_max_mb || 2048; loadConvState();
+  $("convstate").checked = !!s.conv_state; $("convmax").value = s.conv_state_max_mb || 2048; $("apifdays").value = s.api_file_days || 30; loadConvState();
   renderCatalog(); renderMyModels(); renderSetup(); updateMeter(); loadLora(); scheduleCtxFit(); loFill();
 }
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, conv_state: $("convstate").checked, conv_state_max_mb: +$("convmax").value || 2048, resident_models: +$("resident").value || 1, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", whisper_vad: $("whvad").checked, speak_model: $("spkmodel").value || "", speak_voice: $("spkvoice").value || "", speak_speed: +$("spkspeed").value || 1, guard_model: $("guardmodel") ? $("guardmodel").value || "" : (SETTINGS.guard_model || ""), cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", native_gpu_layers: Math.min(999, Math.max(0, Math.floor(+$("gpuown").value || 0))), llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, conv_state: $("convstate").checked, conv_state_max_mb: +$("convmax").value || 2048, api_file_days: Math.min(9999, Math.max(0, Math.round(+$("apifdays").value) || 0)), resident_models: +$("resident").value || 1, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", whisper_vad: $("whvad").checked, cohere_clean: $("coclean").checked, speak_model: $("spkmodel").value || "", speak_voice: $("spkvoice").value || "", speak_speed: +$("spkspeed").value || 1, guard_model: $("guardmodel") ? $("guardmodel").value || "" : (SETTINGS.guard_model || ""), cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", native_gpu_layers: Math.min(999, Math.max(0, Math.floor(+$("gpuown").value || 0))), llama_opts: loRead() });
 // saved conversation states (A28)
 async function loadConvState() {
   try { const j = await (await api("/conv-state")).json(); $("convinfo").textContent = fmt(t("cs_used"), { n: j.files, size: fmtSize(j.bytes) }); } catch { $("convinfo").textContent = ""; }
@@ -3415,6 +3448,7 @@ let LORA = null;
 const LORA_LLAMA_CODES = ["err_lora_base_arch", "err_lora_target", "err_lora_multimodal"]; // reasons that mean "use the llama.cpp engine"
 const loraCode = (e) => { try { return JSON.parse(e).code || ""; } catch { return ""; } };
 async function loadLora() {
+  if (window.Adapters) window.Adapters.load(); // the choice of the conversation (adapters.js) follows the card, the model and the engine
   try { LORA = await (await api("/lora")).json(); } catch { LORA = null; }
   renderLora();
 }
@@ -3496,7 +3530,7 @@ async function loadChats() { try { CHATS = await (await api("/chats")).json(); }
 function quiet(fn) { const l = $("log"); l.setAttribute("aria-live", "off"); try { fn(); } finally { setTimeout(() => l.setAttribute("aria-live", "polite"), 100); } }
 function renderLog() { quiet(() => { $("log").innerHTML = ""; for (const m of history) addMsg(m.role, m.content, "", m); }); }
 async function openChat(id) {
-  try { const c = await (await api("/chats/" + id)).json(); CUR = id; NEW_CHAT_ID = null; history.length = 0; history.push(...c.messages); renderLog(); renderChats(); tab("chat"); await goToChatModel(c); }
+  try { const c = await (await api("/chats/" + id)).json(); CUR = id; NEW_CHAT_ID = null; history.length = 0; history.push(...c.messages); if (window.Adapters) window.Adapters.set(c.adapter); renderLog(); renderChats(); tab("chat"); await goToChatModel(c); }
   catch (e) { alert(tm(e.message)); }
 }
 function chatMarkdown(c) {
@@ -3553,7 +3587,7 @@ function convBody(body) {
   if (!CUR && !NEW_CHAT_ID) NEW_CHAT_ID = Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => x.toString(16).padStart(2, "0")).join("");
   return { ...body, conv_id: CUR || NEW_CHAT_ID };
 }
-function newChat() { NEW_CHAT_ID = null; CHAT_MODEL = ""; clearMissing(); CUR = null; history.length = 0; clearPending(); renderLog(); renderChats(); }
+function newChat() { if (window.Adapters) window.Adapters.set(""); NEW_CHAT_ID = null; CHAT_MODEL = ""; clearMissing(); CUR = null; history.length = 0; clearPending(); renderLog(); renderChats(); }
 $("newchat").onclick = newChat;
 async function saveChat() {
   if (!history.length) return;
@@ -3564,7 +3598,7 @@ async function saveChat() {
     const title = (u.content || (u.attachments && u.attachments[0] && u.attachments[0].name) || "").slice(0, 60);
     // NUNCA grava o conteúdo dos arquivos (_files fica só na memória): só nome, tamanho e tipo (e a duração do áudio)
     const messages = history.map((m) => (m.attachments && m.attachments.length ? { role: m.role, content: m.content, attachments: m.attachments } : { role: m.role, content: m.content }));
-    await api("/chats/" + CUR, { method: "PUT", body: JSON.stringify({ title, messages, model: CHAT_MODEL }) });
+    await api("/chats/" + CUR, { method: "PUT", body: JSON.stringify({ title, messages, model: CHAT_MODEL, adapter: window.Adapters ? window.Adapters.value() : "" }) });
     await loadChats();
   } catch (e) { console.warn(e); }
 }
@@ -4129,7 +4163,7 @@ $("chat-form").onsubmit = async (ev) => {
     // another model may want another shape or size: prepare the kept image again
     const kept = imgAt >= 0 ? history[imgAt]._files.find((x) => x.img) : null;
     if (kept && VISION && kept.file && kept.img.rule !== JSON.stringify(VISION)) kept.img = await prepareImage(kept.file);
-    const r = await post("/chat", convBody(jsonAnswer.apply(wanted, thinkBody((window.Remember ? window.Remember.body : (b) => b)(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; if (o.images && o.audios) o.media_order = mediaOrder(m._files); if (window.Remember) window.Remember.mark(o, m); return o; }).filter((o) => !isNote(o)) }), text)))), CHAT_CTL.signal);
+    const r = await post("/chat", convBody(jsonAnswer.apply(wanted, thinkBody((window.Adapters ? window.Adapters.body : (b) => b)((window.Remember ? window.Remember.body : (b) => b)(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; if (o.images && o.audios) o.media_order = mediaOrder(m._files); if (window.Remember) window.Remember.mark(o, m); return o; }).filter((o) => !isNote(o)) }), text))))), CHAT_CTL.signal);
     if (window.Remember) window.Remember.took(r.headers, entry);
     // D234: the server left the oldest messages out because the conversation does not fit the context; say so (seen and announced)
     const cut = +(r.headers.get("x-buriti-context-dropped") || 0);
@@ -4324,7 +4358,7 @@ function trMsg(text, bad) { const m = $("tr-msg"); m.hidden = !text; m.textConte
 function trAccuracy() {
   const m = trModel(), box = $("tr-acc"), src = $("tr-accsrc");
   const lines = [];
-  if (m && m.seq2seq) for (const n of TrSeq.notes(m, $("tr-src").value, $("tr-tgt").value)) lines.push(fmt(t(n.key), { lang: n.code ? trOwnName(trByCode(n.code)) : "" }));
+  if (m && m.langs) for (const n of TrSeq.notes(m, $("tr-src").value, $("tr-tgt").value)) lines.push(fmt(t(n.key), { lang: n.code ? trOwnName(trByCode(n.code)) : "" }));
   else if (m && !m.tiers) lines.push(t("tr_acc_notable"));
   if (m && m.tiers) {
     const one = (role, code) => {
@@ -4657,8 +4691,11 @@ function applyLang() {
   if (typeof vidRelang === "function") vidRelang();
   if (typeof audRelang === "function") audRelang();
   if (typeof imgtRelang === "function") imgtRelang();
+  if (typeof diarRelang === "function") diarRelang();
+  if (typeof imgselRelang === "function") imgselRelang();
   if (typeof nmRelang === "function") nmRelang();
   if (typeof asRelang === "function") asRelang();
+  if (typeof apifRelang === "function") apifRelang();
   thinkLimLabels();
   if (typeof remRelang === "function") remRelang();
   if (typeof mcpRelang === "function") mcpRelang();
@@ -5291,6 +5328,8 @@ applyLang(); tab("chat");
 <script src="/imagegen.js"></script>
 <script src="/audiogen.js"></script>
 <script src="/imgtools.js"></script>
+<script src="/diar.js"></script>
+<script src="/imgselect.js"></script>
 <script src="/videogen.js"></script>
 <script src="/videogen-create.js"></script>
 <script src="/named-models.js"></script>
@@ -5307,10 +5346,13 @@ applyLang(); tab("chat");
 <script src="/distill.js"></script>
 <script src="/evals.js"></script>
 <script src="/guard.js"></script>
+<script src="/cohere.js"></script>
 <script src="/autostart.js"></script>
+<script src="/api-files.js"></script>
 <script src="/connect.js"></script>
 <script src="/mcp.js"></script>
 <script src="/json-answer.js"></script>
+<script src="/adapters.js"></script>
 <script src="/fit-speed.js"></script>
 <script src="/advisor.js"></script>
 <script src="/memory.js"></script>

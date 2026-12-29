@@ -163,6 +163,7 @@ impl Tokenizer {
             laguna: false,
             vision_marks: None,
             ds_llm: false,
+            joyai_pre: false,
             gemma4: false,
             json: Some(Box::new(JsonBackend { tok, bytes, strips_first })),
         })

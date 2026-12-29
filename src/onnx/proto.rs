@@ -2,11 +2,13 @@
 //! AttributeProto) the interpreter needs (fork T1a). The file is DATA: every length is checked against the bytes that are left,
 //! every count and size has a limit, nothing panics on a malformed file and nothing from it is executed.
 //!
-//! Refused on purpose: tensors with external data, sparse initializers, element types other than float32, float16, int64, int32,
+//! Refused on purpose: tensors with external data when the model came as bytes (a model read from a folder may use one, a70, `external.rs`),
+//! sparse initializers, element types other than float32, float16, int64, int32,
 //! int8, uint8, bool, int4 and uint4. Sub-graphs (the bodies of Loop and If) are parsed with a depth limit of 8 and a node budget
 //! shared by the whole file.
 
 use super::a41_canora_plant;
+use super::external::{Place, Store};
 use super::tensor::{check_bytes, checked_numel, R};
 use super::types::{IoSpec, Tensor, TensorData};
 
@@ -25,6 +27,8 @@ pub(crate) const MAX_SUBGRAPH_DEPTH: usize = 8;
 /// The number of nodes read so far in the whole file (the main graph and every sub-graph share the limit).
 pub(crate) struct Budget {
     nodes: usize,
+    /// The folder of the model, when it was read from one: tensors with external data are read from there.
+    ext: Option<Store>,
 }
 
 /// The wire reader over a byte slice.
@@ -135,8 +139,29 @@ fn packed_f32(b: &[u8]) -> R<Vec<f32>> {
 
 // ------------------------------------------------------------------------------------------------ tensors
 
-/// Parses a `TensorProto` into its name and the tensor.
+/// Parses a `TensorProto` into its name and the tensor (external data is refused).
+#[cfg(test)]
 pub(crate) fn parse_tensor(b: &[u8]) -> R<(String, Tensor)> {
+    parse_tensor_in(b, None)
+}
+
+/// One `StringStringEntryProto` of `external_data`.
+fn parse_pair(b: &[u8]) -> R<(String, String)> {
+    let mut rd = Rd::new(b);
+    let (mut k, mut v) = (String::new(), String::new());
+    while !rd.done() {
+        let (f, w) = rd.key()?;
+        match (f, w) {
+            (1, 2) => k = utf8(rd.len_delim()?)?,
+            (2, 2) => v = utf8(rd.len_delim()?)?,
+            _ => rd.skip(w)?,
+        }
+    }
+    Ok((k, v))
+}
+
+/// Parses a `TensorProto` into its name and the tensor; `ext` reads the bytes that live in another file.
+fn parse_tensor_in(b: &[u8], ext: Option<&mut Store>) -> R<(String, Tensor)> {
     let mut rd = Rd::new(b);
     let mut dims: Vec<i64> = Vec::new();
     let mut dt: i32 = 0;
@@ -146,6 +171,7 @@ pub(crate) fn parse_tensor(b: &[u8]) -> R<(String, Tensor)> {
     let mut i32s: Vec<i32> = Vec::new();
     let mut i64s: Vec<i64> = Vec::new();
     let mut external = false;
+    let mut place = Place::default();
     while !rd.done() {
         let (f, w) = rd.key()?;
         match (f, w) {
@@ -173,7 +199,8 @@ pub(crate) fn parse_tensor(b: &[u8]) -> R<(String, Tensor)> {
             (8, 2) => name = utf8(rd.len_delim()?)?,
             (9, 2) => raw = Some(rd.len_delim()?),
             (13, 2) => {
-                rd.len_delim()?;
+                let (k, v) = parse_pair(rd.len_delim()?)?;
+                place.set(&k, &v)?;
                 external = true;
             }
             (14, 0) => {
@@ -183,9 +210,6 @@ pub(crate) fn parse_tensor(b: &[u8]) -> R<(String, Tensor)> {
             }
             _ => rd.skip(w)?,
         }
-    }
-    if external {
-        return Err("onnx: tensors with external data are not supported".to_string());
     }
     if dims.len() > MAX_DIMS {
         return Err("onnx: a tensor has too many dimensions".to_string());
@@ -198,26 +222,45 @@ pub(crate) fn parse_tensor(b: &[u8]) -> R<(String, Tensor)> {
         shape.push(usize::try_from(d).map_err(|_| "onnx: a dimension is too large".to_string())?);
     }
     let n = checked_numel(&shape)?;
+    let ext_bytes: Vec<u8>;
+    let raw: Option<&[u8]> = if external {
+        let store = ext.ok_or_else(|| "onnx: tensors with external data are only read when the model is a file in a folder".to_string())?;
+        ext_bytes = store.read(&place, raw_bytes(n, dt)?)?;
+        Some(&ext_bytes)
+    } else {
+        raw
+    };
     let t = build_tensor(shape, n, dt, raw, floats, i32s, i64s)?;
     Ok((name, t))
 }
 
-fn build_tensor(shape: Vec<usize>, n: usize, dt: i32, raw: Option<&[u8]>, floats: Vec<f32>, i32s: Vec<i32>, i64s: Vec<i64>) -> R<Tensor> {
-    let esz: usize = match dt {
+/// Bytes per element of an element type (0 = packed 4-bit).
+fn elem_size(dt: i32) -> R<usize> {
+    Ok(match dt {
         1 | 6 => 4,
         7 | 11 => 8,
         2 | 3 | 9 => 1,
         10 => 2,
         21 | 22 => 0,
         _ => return Err(format!("onnx: unsupported tensor element type {dt}")),
-    };
+    })
+}
+
+/// The bytes `n` elements take as raw data, checked against the limit of a tensor.
+fn raw_bytes(n: usize, dt: i32) -> R<usize> {
+    let esz = elem_size(dt)?;
     if esz > 0 {
         check_bytes(n, esz)?;
+        Ok(n * esz)
     } else {
         check_bytes(n.div_ceil(2), 1)?;
+        Ok(n.div_ceil(2))
     }
+}
+
+fn build_tensor(shape: Vec<usize>, n: usize, dt: i32, raw: Option<&[u8]>, floats: Vec<f32>, i32s: Vec<i32>, i64s: Vec<i64>) -> R<Tensor> {
+    let need = raw_bytes(n, dt)?;
     let data = if let Some(r) = raw {
-        let need = if esz > 0 { n * esz } else { n.div_ceil(2) };
         if r.len() != need {
             return Err(format!("onnx: raw tensor data has {} bytes, expected {need}", r.len()));
         }
@@ -408,7 +451,7 @@ fn parse_attribute(b: &[u8], depth: usize, budget: &mut Budget) -> R<AttrProto> 
             (2, 5) => f = Some(f32::from_bits(rd.fixed32()?)),
             (3, 0) => i = Some(rd.varint()? as i64),
             (4, 2) => s = Some(rd.len_delim()?.to_vec()),
-            (5, 2) => t = Some(parse_tensor(rd.len_delim()?)?.1),
+            (5, 2) => t = Some(parse_tensor_in(rd.len_delim()?, budget.ext.as_mut())?.1),
             (6, 2) => {
                 if depth + 1 > MAX_SUBGRAPH_DEPTH && !a41_canora_plant(29) {
                     return Err(format!("onnx: sub-graphs are nested deeper than {MAX_SUBGRAPH_DEPTH} levels"));
@@ -534,7 +577,7 @@ fn parse_graph(b: &[u8], depth: usize, budget: &mut Budget) -> R<GraphProto> {
                 if g.initializers.len() >= MAX_INITS {
                     return Err("onnx: the graph has too many initializers".to_string());
                 }
-                g.initializers.push(parse_tensor(rd.len_delim()?)?);
+                g.initializers.push(parse_tensor_in(rd.len_delim()?, budget.ext.as_mut())?);
             }
             (11, 2) => {
                 if g.inputs.len() >= MAX_IO {
@@ -570,12 +613,17 @@ fn parse_opset(b: &[u8]) -> R<(String, i64)> {
     Ok((d, v))
 }
 
-/// Parses a whole `.onnx` file.
+/// Parses a whole `.onnx` file given as bytes (external data is refused: there is no folder to read it from).
 pub(crate) fn parse_model(b: &[u8]) -> R<ModelProto> {
+    parse_model_in(b, None)
+}
+
+/// Parses a whole `.onnx` file; `dir` is its folder, where the files with external data are.
+pub(crate) fn parse_model_in(b: &[u8], dir: Option<&std::path::Path>) -> R<ModelProto> {
     let mut rd = Rd::new(b);
     let mut opsets: Vec<(String, i64)> = Vec::new();
     let mut graph: Option<GraphProto> = None;
-    let mut budget = Budget { nodes: 0 };
+    let mut budget = Budget { nodes: 0, ext: dir.map(Store::new) };
     while !rd.done() {
         let (f, w) = rd.key()?;
         match (f, w) {

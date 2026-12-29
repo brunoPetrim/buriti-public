@@ -2,6 +2,8 @@
 //! BatchNormalization (inference only). They work on float32 data (Split and Tile move any type the interpreter stores). A bad input is an
 //! English `Err`, never a panic, and every size is checked.
 
+use rayon::prelude::*;
+
 use super::a43_tts_plant;
 use super::graph::Node;
 use super::ops_basic::{bcast2, need};
@@ -48,7 +50,10 @@ pub(crate) fn erf64(x: f64) -> f64 {
 /// ONNX `Erf` on a float32 tensor.
 pub(crate) fn erf(x: &Tensor) -> R<Tensor> {
     let v = x.f32s().map_err(|_| format!("onnx: Erf needs a float32 input, got {}", x.type_name()))?;
-    Ok(Tensor::of_f32(x.shape.clone(), v.iter().map(|&t| erf64(t as f64) as f32).collect()))
+    // a70: from |x| = 4 on the result rounds to 1 in float32 (erfc(4) = 1.5e-8, half a step below 1 is 3.0e-8), so the series is not needed there
+    let one = |&t: &f32| if t.abs() >= 4.0 && !a43_tts_plant(1) { 1f32.copysign(t) } else { erf64(t as f64) as f32 };
+    let out: Vec<f32> = if v.len() >= 1 << 14 { v.par_iter().map(one).collect() } else { v.iter().map(one).collect() };
+    Ok(Tensor::of_f32(x.shape.clone(), out))
 }
 
 // ------------------------------------------------------------------------------------------------ PRelu

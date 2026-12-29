@@ -33,6 +33,11 @@ pub use neon_ik::iq_row;
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 pub mod neon_q2;
 
+// NEON kernel of the Walsh-Hadamard transform of rotated weights (its own self-test, `kernels::fwht`).
+#[path = "neon_had.rs"]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub mod neon_had;
+
 // NEON kernels of Q1_0 and PTQ1_0 (their own self-tests, same switch: `neon_q1::active`).
 #[path = "neon_q1.rs"]
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]

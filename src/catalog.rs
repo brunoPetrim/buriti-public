@@ -73,6 +73,33 @@ pub struct MmprojFile {
 /// Voxtral: size and SHA-256 from the Hugging Face tree API on 2026-11-30; languages from the model card.
 pub static MMPROJ: Rows<MmprojFile> = Rows(|| data::get().mmproj);
 
+/// What a model got right and wrong in real runs of the fixed small tasks (`agent::trial`, ROADMAP 141). Each pair is [right, counted runs] of a kind.
+/// Only models that were really tried have a row; the others say on their card that nobody tried them with files.
+#[derive(Debug, serde::Serialize)]
+pub struct Tried {
+    #[serde(skip)]
+    pub model_id: &'static str,
+    /// the version of the tasks (`agent::trial::SET`)
+    pub set: u32,
+    /// the day of the runs, `2026-12-28`
+    pub date: &'static str,
+    /// how many times each task ran
+    pub runs: u32,
+    pub files: [u32; 2],
+    pub sums: [u32; 2],
+    pub sheet: [u32; 2],
+    pub missing: [u32; 2],
+    pub calls: [u32; 2],
+    /// the mistake seen again and again, a key of `agent::trial::MISTAKES`; empty when there is none
+    pub mistake: &'static str,
+}
+
+pub static TRIED: Rows<Tried> = Rows(|| data::get().tried);
+
+pub fn tried_for(model_id: &str) -> Option<&'static Tried> {
+    TRIED.iter().find(|t| t.model_id == model_id)
+}
+
 /// Audio models whose card names no list of languages (their `audio_languages` is empty on purpose).
 static AUDIO_WITHOUT_LANGUAGE_LIST: Rows<&'static str> = Rows(|| data::get().audio_without_language_list);
 
@@ -105,7 +132,7 @@ pub fn mmproj_file(e: &CatalogEntry) -> String {
 /// "not supported" error (architecture, quantization, tokenizer, chat template, split file) still falls back to llama.cpp, and anything
 /// else is for the user to report from the Help page. The rule for `native: true` did NOT change. What the engine cannot run at all
 /// (a missing architecture or a split-file reader) is NOT here: it is in docs/ROADMAP.md, "Own-engine coverage of the catalog", block B.
-/// Added then: the encoders bge-m3, bge-reranker-v2-m3 and EmbeddingGemma 300M (D178), GLM-OCR and Granite Docling (D180, D191), the three
+/// Added then: the encoders bge-m3, bge-reranker-v2-m3 and EmbeddingGemma 300M (D178; `native: true` since a70), GLM-OCR and Granite Docling (D180, D191), the three
 /// DeepSeek-R1 distills (Qwen2/Qwen3 architectures; the 0528 YaRN check is pending), Qwen3.8-27B in two quantizations (arch qwen35) and
 /// Qwen3-Coder-Next UD-IQ1_S (arch qwen3next; its 4-file Q4_K_M needs the split reader).
 pub static NATIVE_EXPERIMENTAL: Rows<&'static str> = Rows(|| data::get().native_experimental);
@@ -126,7 +153,7 @@ pub fn own_engine_tries(e: &CatalogEntry) -> bool {
 /// "verified" (`native: true`), "experimental" (listed in `NATIVE_EXPERIMENTAL`) or "no" (llama.cpp only).
 /// TEST ONLY (`cfg!(test)`): since 2026-12-13 every catalog entry is verified or experimental, so the "llama.cpp only" branch of the program (the
 /// fall-back, the swap judged on the engine that will serve it) would have no entry to be tested with. In the test build this entry reads as "no".
-pub const TEST_LLAMA_ONLY: &[&str] = &["ministral-3-3b"];
+pub const TEST_LLAMA_ONLY: &[&str] = &["ministral-3-8b"];
 
 pub fn native_state(e: &CatalogEntry) -> &'static str {
     if e.native {
@@ -201,7 +228,7 @@ mod tests {
         assert!(mmproj_for("smolvlm-500m").unwrap().audio_languages.is_empty());
         assert!(mmproj_for("qwen3vl-2b").unwrap().audio_languages.is_empty());
         // Gemma 4 hears, but its card names no list of languages
-        for id in ["gemma4-e2b", "gemma4-e4b"] {
+        for id in ["gemma4-e2b", "gemma4-e2b-qat", "gemma4-e4b"] {
             let m = mmproj_for(id).unwrap();
             assert!(m.hears_audio() && m.audio_languages.is_empty(), "{id}");
         }
@@ -214,8 +241,8 @@ mod tests {
         let ids = ["glm-ocr", "granite-docling-258m", "translategemma-4b", "embeddinggemma-300m", "bge-m3", "gpt-oss-20b"];
         for id in ids {
             let e = find(id).unwrap_or_else(|| panic!("{id} missing"));
-            // TranslateGemma was validated against llama.cpp on 2026-12-02 (D129): the only one of the six that is native
-            assert_eq!(e.native, id == "translategemma-4b", "{id}: native only after a validation against llama.cpp");
+            // TranslateGemma was validated against llama.cpp on 2026-12-02 (D129), the two embedders in D178 (promoted in a70)
+            assert_eq!(e.native, matches!(id, "translategemma-4b" | "embeddinggemma-300m" | "bge-m3"), "{id}: native only after a validation against llama.cpp");
             assert!(e.url.starts_with("https://huggingface.co/") && e.url.ends_with(e.file), "{id}: url/file");
             assert!(e.size > 0 && !e.non_commercial, "{id}");
         }
@@ -344,10 +371,14 @@ mod tests {
             }
             assert_eq!(own_engine_tries(e), e.native || NATIVE_EXPERIMENTAL.contains(&e.id), "{}", e.id);
         }
-        for id in ["bge-m3", "bge-reranker-v2-m3", "qwen3-reranker-4b", "qwen3-reranker-8b", "qwen-sea-lion-v5-9b", "embeddinggemma-300m", "glm-ocr", "granite-docling-258m", "qwen3.8-27b", "qwen3.8-flash-next", "glm-5.3-iq1s", "glm-5.3-flash", "glm-5.3-flash-iq1s", "qwen4-35b-a3b", "qwen4-35b-a3b-iq2", "qwen4-35b-a3b-iq1s", "qwen3-coder-next-iq1s", "deepseek-r1-0528-qwen3-8b", "devstral-small-2-24b", "deepseek-v2-lite-chat", "laguna-xs-2.1", "laguna-s-2.1", "qwen3-coder-next"] {
+        for id in ["qwen3-reranker-4b", "qwen3-reranker-8b", "qwen-sea-lion-v5-9b", "glm-ocr", "granite-docling-258m", "qwen3.8-27b", "qwen3.8-flash-next", "glm-5.3-iq1s", "glm-5.3-flash", "glm-5.3-flash-iq1s", "qwen4-35b-a3b", "qwen4-35b-a3b-iq2", "qwen4-35b-a3b-iq1s", "qwen3-coder-next-iq1s", "deepseek-r1-0528-qwen3-8b", "devstral-small-2-24b", "deepseek-v2-lite-chat", "laguna-xs-2.1", "laguna-s-2.1", "qwen3-coder-next"] {
             assert_eq!(native_state(find(id).unwrap()), "experimental", "{id}");
         }
-        // the encoder gate: an experimental encoder runs in the own engine, no longer only a verified one or the diagnostic switch
+        // a70 (D531): compared with llama-server b13683 on the real files and approved by the owner on 2026-12-28
+        for id in ["qwen3.5-2b", "qwen3-4b-2507", "ministral-3-3b", "ternary-bonsai-2-2b", "ternary-bonsai-2-9b", "bge-m3", "bge-reranker-v2-m3", "embeddinggemma-300m"] {
+            assert!(native_state(find(id).unwrap()) == "verified" && !find(id).unwrap().desc.contains("EXPERIMENTAL"), "{id}");
+        }
+        // the encoder gate lets them into the own engine without the diagnostic switch
         for id in ["bge-m3", "bge-reranker-v2-m3", "embeddinggemma-300m"] {
             assert!(crate::native::model::encoder::enabled_for(find(id).unwrap().file), "{id}");
         }
@@ -379,3 +410,8 @@ mod clef_tests;
 #[cfg(test)]
 #[path = "catalog_mt_tests.rs"]
 mod mt_tests;
+
+// a70 (ROADMAP 144 to 147): Qwen3 4B 2507, Gemma 4 E2B QAT, Qwen3-VL 4B, Hy-MT3
+#[cfg(test)]
+#[path = "catalog_a70_tests.rs"]
+mod a70_tests;

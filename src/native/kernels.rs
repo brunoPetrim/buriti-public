@@ -50,8 +50,8 @@ impl Act {
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K if ggml => Some(Self::quantize_ggml(x, true)),
             Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 if ggml => Some(Self::quantize_ggml(x, false)),
             // Q1_0, Q2_0, PTQ1_0 (lowbit.rs): the vec_dot_type of ggml is Q8_0, blocks of 32 like the formats above
-            Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 if ggml => Some(Self::quantize_ggml(x, false)),
-            Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 => Some(Self::quantize(x, super::lowbit::act_block(dtype), true)),
+            Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 if ggml => Some(Self::quantize_ggml(x, false)),
+            Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 => Some(Self::quantize(x, super::lowbit::act_block(dtype), true)),
             // NVFP4 (nvfp4.rs): the vec_dot_type of ggml is Q8_0 too, one block of weights (64) covers two activation blocks of 32
             Dtype::NVFP4 if ggml => Some(Self::quantize_ggml(x, false)),
             Dtype::NVFP4 => Some(Self::quantize(x, 32, true)),
@@ -75,7 +75,7 @@ impl Act {
         match dtype {
             Dtype::F32 | Dtype::F16 | Dtype::BF16 => None,
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K => Some(0),
-            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 | Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::NVFP4 => Some(2),
+            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 | Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 | Dtype::NVFP4 => Some(2),
             Dtype::Q4_1 | Dtype::Q5_1 => Some(3),
             Dtype::IQ4NL => Some(2),
             _ => Some(0), // Q2_K, Q3_K e os demais IQ: blocos de 256, como os formatos K
@@ -204,11 +204,22 @@ pub(super) fn act_ggml() -> bool {
 #[derive(Default)]
 pub struct ActCache {
     slots: [Option<Act>; 4],
+    /// the same input after the transform of rotated weights (`hadamard.rs`), with its own quantized forms
+    rot: Option<(Vec<f32>, Box<ActCache>)>,
 }
 
 impl ActCache {
     pub fn clear(&mut self) {
         self.slots = Default::default();
+        if super::hadamard::plant() != 7 {
+            self.rot = None;
+        }
+    }
+
+    /// The transformed input (computed by `make` the first time after a `clear`) and the cache of its quantized forms.
+    pub(super) fn rotated(&mut self, make: impl FnOnce() -> Vec<f32>) -> (&[f32], &mut ActCache) {
+        let (x, inner) = self.rot.get_or_insert_with(|| (make(), Box::default()));
+        (&x[..], &mut **inner)
     }
 
     /// `None` para formatos em float (sem ativação quantizada).
@@ -1096,7 +1107,40 @@ fn q41_blocked_ok() -> bool {
     })
 }
 
-/// Q1_0 / Q2_0 / PTQ1_0 for `N` activations: the AVX2 kernels of lowbit_avx2.rs when the CPU has them (checked at run time,
+/// The Walsh-Hadamard transform of one block of activations (`hadamard.rs`): AVX2, NEON or generic, the same bits.
+pub(super) fn fwht(b: &mut [f32], scale: f32) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2() {
+            // SAFETY: only after `has_avx2()` confirmed AVX2; `hadamard.rs` checked that the block size is a power of two.
+            return unsafe { super::hadamard::fwht_avx2(b, scale) };
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let ok = *OK.get_or_init(|| {
+            let same = neon_ok() && neon::neon_had::self_test(super::hadamard::fwht_generic, false);
+            if neon_ok() && !same {
+                eprintln!("[native] warning: the NEON kernel of the Hadamard transform failed the self-test; using the generic path");
+            }
+            same
+        });
+        if ok && b.len() >= 4 {
+            // SAFETY: NEON is part of ARMv8; the block size is a power of two.
+            return unsafe { neon::neon_had::fwht(b, scale, super::hadamard::plant() == 11) };
+        }
+    }
+    super::hadamard::fwht_generic(b, scale)
+}
+
+/// The NEON kernel (emulated outside ARM) against the generic code, for `hadamard_tests.rs`.
+#[cfg(test)]
+pub(super) fn neon_had_self_test(planted: bool) -> bool {
+    neon::neon_had::self_test(super::hadamard::fwht_generic, planted)
+}
+
+/// Q1_0 / Q2_0 / PTQ1_0 / PQ2_0 for `N` activations: the AVX2 kernels of lowbit_avx2.rs when the CPU has them (checked at run time,
 /// `BURITI_FORCE_GENERIC` turns them off), on ARM64 the NEON kernels of neon_q2.rs and neon_q1.rs, the Rust code of lowbit.rs otherwise. The integer part
 /// is exact and the float operations keep their order, so both give the same bits (a test compares them).
 #[inline(always)]
@@ -1110,7 +1154,7 @@ fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N
     }
     #[cfg(target_arch = "aarch64")]
     {
-        if dtype != Dtype::Q2_0 && neon_ok() {
+        if matches!(dtype, Dtype::Q1_0 | Dtype::PTQ1_0) && neon_ok() {
             if let Some(mode) = neon::neon_q1::active(dtype) {
                 // SAFETY: NEON is part of ARMv8; `active` gives the dotprod mode only on a CPU that has it.
                 return unsafe { neon::neon_q1::dot_mode::<N>(mode, dtype, row, a) };
@@ -1120,6 +1164,12 @@ fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N
             if let Some(mode) = neon::neon_q2::active() {
                 // SAFETY: NEON is part of ARMv8; `active` gives the dotprod mode only on a CPU that has it.
                 return unsafe { neon::neon_q2::dot_mode::<N>(mode, row, a) };
+            }
+        }
+        if dtype == Dtype::PQ2_0 && neon_ok() {
+            if let Some(mode) = neon::neon_q2::active_pq() {
+                // SAFETY: as above.
+                return unsafe { neon::neon_q2::dot_mode_pq::<N>(mode, row, a) };
             }
         }
     }
@@ -1142,7 +1192,7 @@ pub(crate) fn lowbit_dot_generic<const N: usize>(dtype: Dtype, row: &[u8], a: [&
 }
 #[cfg(all(test, target_arch = "aarch64"))]
 pub(crate) fn lowbit_neon_answers(d: Dtype) -> bool {
-    neon_ok() && if d == Dtype::Q2_0 { neon::neon_q2::active() } else { neon::neon_q1::active(d) }.is_some()
+    neon_ok() && if d == Dtype::Q2_0 { neon::neon_q2::active() } else if d == Dtype::PQ2_0 { neon::neon_q2::active_pq() } else { neon::neon_q1::active(d) }.is_some()
 }
 #[cfg(all(test, target_arch = "x86_64"))]
 pub(crate) fn lowbit_avx2_answers() -> bool {

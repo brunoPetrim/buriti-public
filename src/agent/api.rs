@@ -7,6 +7,7 @@
 //! - `POST /api/agent/run/stop`
 //! - `POST /api/agent/run/answer` Allow or Refuse for ONE call: `{call, allow}`
 //! - `GET  /api/agent/log`        the whole log of the last run as text
+//! - `/api/agent/trial`: the fixed small tasks (`trial_api.rs`)
 //!
 //! The list of tools of a run comes from the ticks of its request; nothing is remembered as "always allowed".
 
@@ -31,7 +32,7 @@ use serde_json::{json, Value};
 use super::{files::Folder, model::EngineModel, plant, toolbox, Board, Limits, RunGuard, Toolbox};
 use crate::{errcode::coded, server::Shared};
 
-type ApiErr = (StatusCode, String);
+pub(super) type ApiErr = (StatusCode, String);
 
 /// The last run of this process (kept until the next one, for the log).
 static LAST: Mutex<Option<Arc<Board>>> = Mutex::new(None);
@@ -43,6 +44,7 @@ pub fn routes() -> Router<Shared> {
         .route("/agent/run/stop", post(run_stop))
         .route("/agent/run/answer", post(run_answer))
         .route("/agent/log", get(run_log))
+        .merge(super::trial_api::routes())
 }
 
 fn status_of(e: &str) -> StatusCode {
@@ -52,23 +54,23 @@ fn status_of(e: &str) -> StatusCode {
         _ => StatusCode::BAD_REQUEST,
     }
 }
-fn fail(e: String) -> ApiErr {
+pub(super) fn fail(e: String) -> ApiErr {
     (status_of(&e), e)
 }
 
 /// The agent belongs to the person at this computer: a request that came through the network gate is refused.
-fn owner_only(headers: &HeaderMap) -> Result<(), ApiErr> {
+pub(super) fn owner_only(headers: &HeaderMap) -> Result<(), ApiErr> {
     if crate::lan::from_network(headers) && !plant(16) {
         return Err(fail(coded("err_agent_owner", &[], "The agent can only be used on the computer that runs Buriti.")));
     }
     Ok(())
 }
 
-fn last() -> Option<Arc<Board>> {
+pub(super) fn last() -> Option<Arc<Board>> {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-fn busy() -> String {
+pub(super) fn busy() -> String {
     coded("err_agent_busy", &[], "The agent is already working. Wait for it to finish or stop it.")
 }
 
@@ -124,7 +126,7 @@ struct RunBody {
 }
 
 /// Another job of this computer uses or moves the loaded model.
-fn machine_busy(st: &Shared) -> Result<(), String> {
+pub(super) fn machine_busy(st: &Shared) -> Result<(), String> {
     if crate::recipes::api::any_running() || crate::compare::api::any_running() || crate::distill::api::any_running() || crate::lora_job::is_busy(st.port) {
         return Err(coded("err_agent_machine_busy", &[], "This computer is busy with a recipe, a comparison or a training. Wait for it to finish before you start the agent."));
     }
@@ -191,7 +193,7 @@ async fn run_start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<R
         let n = super::MAX_GOAL_CHARS.to_string();
         return Err(fail(coded("err_agent_goal", &[&n], format!("Write a task of 1 to {n} characters."))));
     }
-    if last().is_some_and(|b| b.alive()) {
+    if last().is_some_and(|b| b.alive()) || super::trial_api::is_running() {
         return Err(fail(busy()));
     }
     machine_busy(&st).map_err(fail)?;

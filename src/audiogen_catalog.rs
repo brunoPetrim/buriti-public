@@ -53,7 +53,7 @@ pub struct AudEntry {
     pub min_ram_mb: u64,
     /// a plain, honest speed estimate (English). An ESTIMATE, not a measurement: nothing of this ran on the real weights when it was written
     pub speed_note: &'static str,
-    /// true while the model has never run on real weights (all of them today)
+    /// true until the model ran on its real files AND a person who speaks the language listened to it (a70: false for the four Portuguese entries)
     pub experimental: bool,
     /// false = listed but not downloadable (the engine cannot run it yet); `unavailable` says why
     pub available: bool,
@@ -143,8 +143,8 @@ pub static CATALOG: &[AudEntry] = &[
         credits: KITTEN_CREDITS,
         maker_request: "",
         min_ram_mb: 400,
-        speed_note: "about half a second or less for ten seconds of speech on a 2-core laptop processor (an estimate from the arithmetic of the model, nothing was run); the smallest and fastest voice, a little less natural than Mini",
-        experimental: true,
+        speed_note: "about as long as the speech itself on a 2-core laptop: 4.4 seconds of speech took 5.3 seconds, loading included (one short phrase, one run); a little less natural than Mini",
+        experimental: false,
         available: true,
         unavailable: "",
         approx_size: 0,
@@ -169,8 +169,8 @@ pub static CATALOG: &[AudEntry] = &[
         credits: KITTEN_CREDITS,
         maker_request: "",
         min_ram_mb: 300,
-        speed_note: "about a quarter of a second for ten seconds of speech on a 2-core laptop processor (an estimate from the arithmetic of the model, nothing was run); the smallest download of all, with the least natural voice of the three",
-        experimental: true,
+        speed_note: "a little faster than the speech itself on a 2-core laptop: 3.8 seconds of speech took 3.1 seconds, loading included (one short phrase, one run); the smallest download of all, with the least natural voice of the three",
+        experimental: false,
         available: true,
         unavailable: "",
         approx_size: 0,
@@ -195,14 +195,14 @@ pub static CATALOG: &[AudEntry] = &[
         credits: KITTEN_CREDITS,
         maker_request: "",
         min_ram_mb: 1200,
-        speed_note: "about five to nine seconds for ten seconds of speech on a 2-core laptop processor, so it can be slower than real time here (an estimate from the arithmetic of the model, nothing was run); the most natural of the three",
-        experimental: true,
+        speed_note: "slow on a 2-core laptop: 2.9 seconds of speech took 15 seconds, loading included (one short phrase, one run); the most natural of the three",
+        experimental: false,
         available: true,
         unavailable: "",
         approx_size: 0,
     },
-    // Listed, not downloadable: its graph needs about 17 operators the interpreter does not have yet (Loop, If, Sequence, InstanceNormalization,
-    // TopK, ScatterND ...), and the int8 file of the maker is clearly worse (UTMOS 3.43 against 4.19), so it will ship from the 163.5 MB fp16 file.
+    // Ships from the 163.5 MB fp16 file (the int8 file of the maker is clearly worse: UTMOS 3.43 against 4.19). Ran on the real files in D505; the
+    // long-sentence defect was fixed in D526.
     AudEntry {
         id: "canora-portuguese",
         name: "Canora Portuguese (Kokoro fine-tune)",
@@ -229,8 +229,8 @@ pub static CATALOG: &[AudEntry] = &[
         ],
         maker_request: "The maker asks that the voice is not used to impersonate a person or to mislead listeners about whether speech is synthetic. This is a request of the model card, not a term of the licence.",
         min_ram_mb: 1200,
-        speed_note: "not measured: it has not run on real weights in Buriti yet (an 82 million parameter model, the same size as Kokoro, so about as slow as the Kitten Mini or slower on a laptop processor)",
-        experimental: true,
+        speed_note: "slow: about 4 to 7 seconds of work for each second of speech on a 2-core laptop (few runs); a faster computer takes less",
+        experimental: false,
         available: true,
         unavailable: "",
         approx_size: 0,

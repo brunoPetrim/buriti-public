@@ -29,6 +29,8 @@ pub struct LlamaServerEngine {
     audio: std::sync::Mutex<Option<AudioCaps>>,
     /// the audio projector is Voxtral's: audio goes through a raw prompt, not the chat route (D102)
     voxtral: std::sync::atomic::AtomicBool,
+    /// the adapters the running llama-server was started with, in the order of the `--lora` arguments, with the scale of the settings (a70)
+    loras: std::sync::Mutex<Vec<(std::path::PathBuf, f32)>>,
     /// what the running llama-server does with images (set when it is started with a vision mmproj, D140)
     vision: std::sync::Mutex<Option<crate::image::VisionCaps>>,
     /// round a25: the next start leaves the projector out (set by the one retry, see `mmproj_retry`)
@@ -59,6 +61,7 @@ impl LlamaServerEngine {
             secret: std::sync::Mutex::new(String::new()),
             audio: std::sync::Mutex::new(None),
             voxtral: std::sync::atomic::AtomicBool::new(false),
+            loras: std::sync::Mutex::new(Vec::new()),
             vision: std::sync::Mutex::new(None),
             skip_mmproj: std::sync::atomic::AtomicBool::new(false),
             retried: std::sync::atomic::AtomicBool::new(false),
@@ -163,7 +166,7 @@ impl Engine for LlamaServerEngine {
         // requests at the same time (D92): same plan as the own engine, before the model takes its share of the RAM
         let slots = self.slots_plan(s, &model).await;
         // LoRA adapters (D127): passed to llama-server; the ones that do not fit this model are left out (the card says why)
-        let (lora_flags, lora_applied) = {
+        let (lora_flags, loras) = {
             let (s2, m2) = (s.clone(), model.clone());
             tokio::task::spawn_blocking(move || lora_args(&s2, &m2)).await.unwrap_or_default()
         };
@@ -203,7 +206,9 @@ impl Engine for LlamaServerEngine {
             super::mmproj_retry::set_note(true);
         }
         crate::parallel::set_live(slots);
-        crate::native::lora::set_live(if lora_applied.is_empty() { None } else { Some(crate::native::lora::Live { engine: "llama", applied: lora_applied }) });
+        let applied: Vec<String> = loras.iter().filter(|(_, scale)| *scale > 0.0).map(|(p, _)| p.display().to_string()).collect();
+        crate::native::lora::set_live(if applied.is_empty() { None } else { Some(crate::native::lora::Live { engine: "llama", applied }) });
+        *self.loras.lock().unwrap_or_else(|e| e.into_inner()) = loras;
         Ok(())
     }
 
@@ -219,6 +224,7 @@ impl Engine for LlamaServerEngine {
         super::mmproj_retry::set_note(false); // a retry sets it again after its own stop
         self.set_audio(None);
         self.set_vision(None);
+        self.loras.lock().unwrap_or_else(|e| e.into_inner()).clear();
         crate::parallel::clear_live("llama");
         if crate::native::lora::live().is_some_and(|l| l.engine == "llama") {
             crate::native::lora::set_live(None);
@@ -327,6 +333,7 @@ impl Engine for LlamaServerEngine {
         if !kwargs.is_empty() {
             payload["chat_template_kwargs"] = serde_json::Value::Object(kwargs);
         }
+        self.add_lora(&mut payload, &req.sampling)?;
         add_logprobs(&mut payload, req.sampling.logprobs, LogprobsRoute::Chat);
         self.post_stream("/v1/chat/completions", payload).await
     }
@@ -364,6 +371,7 @@ impl Engine for LlamaServerEngine {
                     payload["stop"] = json!(req.stop);
                 }
                 req.sampling.add_to(&mut payload);
+                self.add_lora(&mut payload, &req.sampling)?;
                 add_logprobs(&mut payload, req.sampling.logprobs, LogprobsRoute::Infill);
                 let upstream = self.post_stream("/infill", payload).await?;
                 // traduz `data: {"content": "...", "stop": bool}` para o formato `text_completion` da OpenAI
@@ -381,6 +389,7 @@ impl Engine for LlamaServerEngine {
                     payload["stop"] = json!(req.stop);
                 }
                 req.sampling.add_to(&mut payload);
+                self.add_lora(&mut payload, &req.sampling)?;
                 add_logprobs(&mut payload, req.sampling.logprobs, LogprobsRoute::Completions);
                 self.post_stream("/v1/completions", payload).await
             }
@@ -389,6 +398,14 @@ impl Engine for LlamaServerEngine {
 }
 
 impl LlamaServerEngine {
+    /// The `lora` field of a request: the scale of every adapter llama-server holds.
+    fn add_lora(&self, payload: &mut Value, sampling: &super::SamplingOpts) -> Result<(), String> {
+        if let Some(v) = lora_field(&self.loras.lock().unwrap_or_else(|e| e.into_inner()), sampling.adapters.as_deref())? {
+            payload["lora"] = v;
+        }
+        Ok(())
+    }
+
     /// The slot plan for llama-server (D92). `None` if the model's metadata cannot be read (then nothing extra is passed).
     async fn slots_plan(&self, s: &Settings, model: &std::path::Path) -> Option<crate::parallel::Live> {
         let (s, model) = (s.clone(), model.to_path_buf());
@@ -437,6 +454,7 @@ impl LlamaServerEngine {
             payload["stop"] = json!(req.stop);
         }
         req.sampling.add_to(&mut payload);
+        self.add_lora(&mut payload, &req.sampling)?;
         add_logprobs(&mut payload, req.sampling.logprobs, LogprobsRoute::Infill);
         let upstream = self.post_stream("/completion", payload).await?;
         let out = sse_events(upstream)
@@ -716,31 +734,58 @@ fn completion_to_chat(v: &Value) -> Value {
     chunk
 }
 
-/// `--lora <file>` (or `--lora-scaled <file> <scale>` when the scale is not 1) for one adapter (D127).
-fn lora_flags(path: &std::path::Path, scale: f32) -> Vec<std::ffi::OsString> {
-    if (scale - 1.0).abs() < 1e-6 {
-        vec!["--lora".into(), path.as_os_str().to_owned()]
-    } else {
-        vec!["--lora-scaled".into(), path.as_os_str().to_owned(), format!("{scale}").into()]
+/// `--lora <file>` for one adapter (D127). The scale goes in every request instead (`lora_field`, a70): `--lora-scaled` takes ONE value
+/// `FILE:SCALE` cut at the colon (llama.cpp b13683, `common/arg.cpp`), so the two values we used to pass were refused, and a Windows path has a
+/// colon of its own. The value is a comma-separated list there, hence the quotes around a path with a comma.
+fn lora_flags(path: &std::path::Path) -> Vec<std::ffi::OsString> {
+    let mut v = path.as_os_str().to_owned();
+    if v.to_string_lossy().contains(',') {
+        let mut q = std::ffi::OsString::from("\"");
+        q.push(&v);
+        q.push("\"");
+        v = q;
     }
+    vec!["--lora".into(), v]
 }
 
-/// The llama-server arguments for the adapters of the settings, and the paths used. An adapter with scale 0, or one whose
-/// header does not fit the model (not an adapter, another architecture, a tensor the model lacks), is left out.
-fn lora_args(s: &Settings, model: &std::path::Path) -> (Vec<std::ffi::OsString>, Vec<String>) {
+/// `lora` of a llama-server request (b13683, `parse_lora_request`): the scale of every adapter it holds, by the order of the `--lora`
+/// arguments. All of them are always named: an EMPTY list there means "as started", so "none" has to be said with zeros. `None` = it holds none.
+fn lora_field(held: &[(std::path::PathBuf, f32)], picks: Option<&[super::AdapterPick]>) -> Result<Option<Value>, String> {
+    if let Some(p) = picks.and_then(|ps| ps.iter().find(|p| p.scale > 0.0 && !held.iter().any(|(h, _)| *h == p.path))) {
+        let why = crate::errcode::coded("err_adapter_not_loaded", &[&p.name], format!("llama.cpp was not started with the adapter \"{}\". Add it in Models, LoRA adapters (a .gguf file made for this model).", p.name));
+        return Err(format!("{} {why}", super::BAD_REQUEST));
+    }
+    if held.is_empty() {
+        return Ok(None);
+    }
+    let scale = |(path, own): &(std::path::PathBuf, f32)| match picks {
+        None => *own,
+        Some(ps) => ps.iter().find(|p| p.path == *path).map_or(0.0, |p| p.scale),
+    };
+    let list: Vec<Value> = held.iter().enumerate().map(|(i, h)| json!({ "id": i, "scale": scale(h) })).filter(|e| e["scale"] != json!(0.0) || !crate::native::lora::plant70(12)).collect();
+    Ok(Some(json!(list)))
+}
+
+/// The llama-server arguments for the adapters of the settings, and the files with their scales, in that order. One that is off (scale 0)
+/// is loaded too: a request can ask for it. One whose header does not fit the model (not an adapter, another architecture, a tensor
+/// the model lacks) is left out, and so is a file listed twice.
+fn lora_args(s: &Settings, model: &std::path::Path) -> (Vec<std::ffi::OsString>, Vec<(std::path::PathBuf, f32)>) {
     use crate::native::lora;
     let base = lora::open_base(model).ok();
-    let (mut args, mut used) = (Vec::new(), Vec::new());
-    for e in s.lora.iter().filter(|e| e.scale > 0.0) {
+    let (mut args, mut used): (Vec<_>, Vec<(std::path::PathBuf, f32)>) = (Vec::new(), Vec::new());
+    for e in &s.lora {
         let p = std::path::Path::new(&e.path);
+        if used.iter().any(|(u, _)| u == p) {
+            continue;
+        }
         let checked = match &base {
             Some(b) => lora::inspect_against(p, b, false),
             None => lora::inspect(p),
         };
         match checked {
             Ok(_) => {
-                args.extend(lora_flags(p, e.scale));
-                used.push(e.path.clone());
+                args.extend(lora_flags(p));
+                used.push((p.to_path_buf(), e.scale));
             }
             Err(why) => eprintln!("[llama] adapter {} not used: {}", e.path, crate::errcode::english(&why)),
         }
@@ -924,8 +969,8 @@ mod tests {
         assert_eq!(with(Some(0), LogprobsRoute::Infill), json!({ "n_probs": 1 }));
     }
 
-    /// D127: what is passed to llama-server (never started here): `--lora` for scale 1, `--lora-scaled` otherwise, nothing for
-    /// scale 0, for a file that does not fit the model or for one that is not an adapter.
+    /// D127: what is passed to llama-server (never started here): `--lora` for every adapter that fits, also one that is off; nothing for a
+    /// file that does not fit the model or for one that is not an adapter. The scales go in the requests.
     #[test]
     fn lora_adapters_become_llama_server_flags() {
         use crate::native::model::lora_tests::*;
@@ -937,14 +982,25 @@ mod tests {
         write_adapter(&make_adapter(4, 8.0, 3, 0.3, &[F16], false), "qwen2", &other);
         std::fs::write(&junk, b"nope").unwrap();
         let p = |x: &std::path::Path| x.display().to_string();
-        assert_eq!(os(&lora_flags(&good, 1.0)), ["--lora".to_string(), p(&good)]);
-        assert_eq!(os(&lora_flags(&good, 0.5)), ["--lora-scaled".to_string(), p(&good), "0.5".to_string()]);
-        assert_eq!(os(&lora_flags(&good, 1.75)), ["--lora-scaled".to_string(), p(&good), "1.75".to_string()]);
+        let off = f.path("off.gguf");
+        write_adapter(&make_adapter(4, 8.0, 4, 0.3, &[F16], false), "llama", &off);
+        assert_eq!(os(&lora_flags(&good)), ["--lora".to_string(), p(&good)]);
+        assert_eq!(os(&lora_flags(std::path::Path::new("a,b.gguf"))), ["--lora", "\"a,b.gguf\""], "llama-server cuts the value at the commas");
         let entry = |x: &std::path::Path, scale: f32| crate::config::LoraEntry { path: p(x), scale };
-        let s = Settings { lora: vec![entry(&good, 0.5), entry(&other, 1.0), entry(&junk, 1.0), entry(&f.path("gone.gguf"), 1.0), entry(&good, 0.0)], ..Settings::default() };
+        let s = Settings { lora: vec![entry(&good, 0.5), entry(&other, 1.0), entry(&junk, 1.0), entry(&f.path("gone.gguf"), 1.0), entry(&off, 0.0), entry(&good, 0.0)], ..Settings::default() };
         let (args, used) = lora_args(&s, &base);
-        assert_eq!(os(&args), ["--lora-scaled".to_string(), p(&good), "0.5".to_string()], "only the adapter that fits is passed; scale 0 is left out");
-        assert_eq!(used, vec![p(&good)]);
+        assert_eq!(os(&args), ["--lora".to_string(), p(&good), "--lora".to_string(), p(&off)], "only what fits is passed, once each");
+        assert_eq!(used, vec![(good.clone(), 0.5), (off.clone(), 0.0)]);
+        // a70: every request says the scale of each one
+        let pick = |x: &std::path::Path, scale: f32| super::super::AdapterPick { path: x.to_path_buf(), name: "n".into(), scale };
+        let field = |picks: Option<&[super::super::AdapterPick]>| lora_field(&used, picks).unwrap().unwrap();
+        assert_eq!(field(None), json!([{ "id": 0, "scale": 0.5 }, { "id": 1, "scale": 0.0 }]), "the settings");
+        assert_eq!(field(Some(&[])), json!([{ "id": 0, "scale": 0.0 }, { "id": 1, "scale": 0.0 }]), "none: an empty list would mean the settings");
+        assert_eq!(field(Some(&[pick(&off, 1.5)])), json!([{ "id": 0, "scale": 0.0 }, { "id": 1, "scale": 1.5 }]));
+        assert_eq!(lora_field(&[], None).unwrap(), None);
+        assert_eq!(lora_field(&[], Some(&[pick(&off, 0.0)])).unwrap(), None);
+        let e = lora_field(&used, Some(&[pick(&other, 1.0)])).unwrap_err();
+        assert!(e.starts_with(super::super::BAD_REQUEST) && e.contains("err_adapter_not_loaded"), "{e}");
         // no adapters: no flags at all (the command line is what it was before D127)
         let (args, used) = lora_args(&Settings::default(), &base);
         assert!(args.is_empty() && used.is_empty());

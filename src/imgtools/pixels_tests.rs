@@ -102,6 +102,7 @@ fn a56_imgtools_alpha_follows_the_mask_across_the_picture() {
 fn a56_imgtools_compose_rgba_exact_bytes() {
     let im = img(2, 1, |x, _| if x == 0 { [1, 2, 3] } else { [4, 5, 6] });
     assert_eq!(compose_rgba(&im, &[10, 20]).unwrap(), vec![1, 2, 3, 10, 4, 5, 6, 20]);
+    assert_eq!(compose_rgba(&im, &[0, 20]).unwrap(), vec![0, 0, 0, 0, 4, 5, 6, 20], "a removed pixel keeps no colour");
     assert!(compose_rgba(&im, &[10]).is_err());
 }
 

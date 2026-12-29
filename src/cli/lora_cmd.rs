@@ -14,9 +14,9 @@ use super::{
     registry::Instance,
 };
 
-pub const USAGE: &str = "buriti lora train|list|export|use|delete|toolcheck ...";
+pub const USAGE: &str = "buriti lora train|list|export|use|join|delete|toolcheck ...";
 const TOOLCHECK_USAGE: &str = "buriti lora toolcheck --model <file.gguf> --data <file.jsonl> [--adapter <adapter.gguf>] [--family <id>] [--n 50] [--max-tokens 160] [--seed 1]";
-const TRAIN_USAGE: &str = "buriti lora train --model <id|path> --data <file|folder|chats> [--kind jsonl|csv|text] [--mode fast|balanced|quality] [--name <name>] [--epochs <n>] [--rank <n>] [--ctx <n>] [--lr <x>] [--seed <n>] [--yes] | buriti lora train --resume <checkpoint>";
+const TRAIN_USAGE: &str = "buriti lora train --model <id|path> --data <file|folder|chats> [--kind jsonl|csv|text] [--mode fast|balanced|quality] [--name <name>] [--epochs <n>] [--early-stop <n>] [--rank <n>] [--ctx <n>] [--lr <x>] [--seed <n>] [--yes] | buriti lora train --resume <checkpoint>";
 
 /// The kind of data a file holds, from its extension.
 pub fn kind_of_extension(path: &str) -> Option<&'static str> {
@@ -102,6 +102,9 @@ pub fn progress_line(s: &Value) -> String {
     if let Some(l) = f("loss_valid") {
         line.push_str(&format!("  valid {l:.3}"));
     }
+    if let Some(e) = s["best_epoch"].as_u64().filter(|e| *e > 0) {
+        line.push_str(&format!(" (best: epoch {e})"));
+    }
     if let Some(t) = f("tokens_per_s").filter(|t| *t > 0.0) {
         line.push_str(&format!("  {t:.1} tok/s"));
     }
@@ -109,6 +112,20 @@ pub fn progress_line(s: &Value) -> String {
         line.push_str(&format!("  about {} left", fmt_secs(e)));
     }
     line
+}
+
+/// Which epoch of a finished training is in the adapter file (a status answer or the record of an adapter). `None`: the record does not say.
+pub fn kept_line(s: &Value) -> Option<String> {
+    let (kept, run) = (s["kept_epoch"].as_u64()?, s["epochs_run"].as_u64()?);
+    let mut line = match kept {
+        0 => "Kept the last state (no examples were set aside to choose by).".to_string(),
+        k if k == run => format!("Kept epoch {k} of {run}, the last one: it had the lowest validation loss."),
+        k => format!("Kept epoch {k} of {run}: it had the lowest validation loss, the later ones were worse."),
+    };
+    if s["stopped_early"].as_bool() == Some(true) {
+        line.push_str(" The training stopped early because it was not getting better.");
+    }
+    Some(line)
 }
 
 async fn read_data(path: &str, kind: Option<&str>) -> Result<(String, String, String), CliError> {
@@ -140,7 +157,7 @@ async fn read_data(path: &str, kind: Option<&str>) -> Result<(String, String, St
     Ok((kind, name, String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-async fn resolve_model(c: &Client, wanted: &str) -> Result<String, CliError> {
+pub(super) async fn resolve_model(c: &Client, wanted: &str) -> Result<String, CliError> {
     let list = c.get("/api/models").await?;
     let names = model_names(&list);
     // a full path is accepted when it names an installed file
@@ -157,6 +174,7 @@ pub async fn lora(ctx: &mut Ctx, a: Args) -> CliResult {
         "list" => list(ctx, a).await,
         "export" => export(ctx, a).await,
         "use" => use_cmd(ctx, a).await,
+        "join" => super::lora_join_cmd::join(ctx, a).await,
         "delete" => delete(ctx, a).await,
         "toolcheck" => toolcheck(ctx, a).await,
         other => Err(CliError::usage(format!("unknown action \"{other}\". Usage: {USAGE}"))),
@@ -167,7 +185,7 @@ async fn train(ctx: &mut Ctx, a: Args) -> CliResult {
     a.max(1, TRAIN_USAGE)?;
     // a checkpoint carries its own model, data and settings: an option given with it would be silently ignored
     if a.get("resume").is_some() && !crate::lora_data::plant(46) {
-        if let Some(f) = ["model", "data", "kind", "mode", "name", "epochs", "rank", "ctx", "lr", "seed"].into_iter().find(|f| a.get(f).is_some()) {
+        if let Some(f) = ["model", "data", "kind", "mode", "name", "epochs", "early-stop", "rank", "ctx", "lr", "seed"].into_iter().find(|f| a.get(f).is_some()) {
             return Err(CliError::usage(format!("--{f} cannot be used with --resume (the checkpoint keeps its own settings). Usage: {TRAIN_USAGE}")));
         }
     }
@@ -186,7 +204,7 @@ async fn train(ctx: &mut Ctx, a: Args) -> CliResult {
     let model = resolve_model(&c, model_in).await?;
     let (kind, fname, text) = read_data(data_in, a.get("kind")).await?;
     let mut adv = json!({});
-    for (flag, key) in [("rank", "rank"), ("epochs", "epochs"), ("ctx", "ctx"), ("seed", "seed")] {
+    for (flag, key) in [("rank", "rank"), ("epochs", "epochs"), ("early-stop", "early_stop"), ("ctx", "ctx"), ("seed", "seed")] {
         if let Some(n) = a.num::<u64>(flag)? {
             adv[key] = json!(n);
         }
@@ -196,7 +214,9 @@ async fn train(ctx: &mut Ctx, a: Args) -> CliResult {
     }
     let name = a.get("name").map(str::to_string).unwrap_or_else(|| std::path::Path::new(&fname).file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| "adapter".into()));
     let mut body = json!({ "kind": kind, "name": fname });
-    if kind != "chats" {
+    if kind == "chats" {
+        body["all"] = json!(true); // `--data chats` is a request for every saved chat
+    } else {
         body["text"] = json!(text);
     }
     let prev = c.post("/api/lora/data/preview", &body).await?;
@@ -251,7 +271,7 @@ async fn follow(ctx: &mut Ctx, c: &Client) -> CliResult {
         let step = s["step"].as_u64().unwrap_or(0);
         if step != last_step || phase != last_phase {
             if ctx.json {
-                ctx.say_json(&json!({ "status": "training", "state": state, "phase": phase, "step": step, "steps": s["steps"], "loss_train": s["loss_train"], "loss_valid": s["loss_valid"], "eta_s": s["eta_s"] }));
+                ctx.say_json(&json!({ "status": "training", "state": state, "phase": phase, "step": step, "steps": s["steps"], "loss_train": s["loss_train"], "loss_valid": s["loss_valid"], "best_epoch": s["best_epoch"], "eta_s": s["eta_s"] }));
             } else if state == "running" && phase == "training" {
                 ctx.note(&progress_line(&s));
             } else if state == "running" && !phase.is_empty() && phase != last_phase {
@@ -264,8 +284,11 @@ async fn follow(ctx: &mut Ctx, c: &Client) -> CliResult {
             "done" => {
                 let id = s["adapter_id"].as_str().unwrap_or("").to_string();
                 if ctx.json {
-                    ctx.say_json(&json!({ "status": "done", "adapter_id": id, "loss_train": s["loss_train"], "loss_valid": s["loss_valid"] }));
+                    ctx.say_json(&json!({ "status": "done", "adapter_id": id, "loss_train": s["loss_train"], "loss_valid": s["loss_valid"], "kept_epoch": s["kept_epoch"], "best_loss": s["best_loss"], "epochs_run": s["epochs_run"], "stopped_early": s["stopped_early"] }));
                 } else {
+                    if let Some(k) = kept_line(&s) {
+                        ctx.say(&k);
+                    }
                     ctx.say(&format!("Done. Adapter {id} ({}). Use it with `buriti lora use {id}`.", s["name"].as_str().unwrap_or("")));
                 }
                 return Ok(());
@@ -369,10 +392,15 @@ async fn list(ctx: &mut Ctx, a: Args) -> CliResult {
                 x["id"].as_str().unwrap_or("").to_string(),
                 x["name"].as_str().unwrap_or("").to_string(),
                 x["base_name"].as_str().unwrap_or("").to_string(),
+                match (x["kept_epoch"].as_u64(), x["epochs_run"].as_u64()) {
+                    (Some(0), Some(r)) => format!("last of {r}"),
+                    (Some(k), Some(r)) => format!("{k} of {r}"),
+                    _ => String::new(),
+                },
                 human(x["size_bytes"].as_u64().unwrap_or(0)),
             ])
             .collect();
-        ctx.say(&table(&["", "ID", "NAME", "BASE MODEL", "SIZE"], &rows));
+        ctx.say(&table(&["", "ID", "NAME", "BASE MODEL", "EPOCH KEPT", "SIZE"], &rows));
     }
     let cs = cks.as_array().cloned().unwrap_or_default();
     if !cs.is_empty() {

@@ -155,6 +155,7 @@ fn chat(id: &str, msgs: &[(&str, &str)]) -> Chat {
         messages: msgs.iter().map(|(r, c)| Message { role: r.to_string(), content: c.to_string(), attachments: vec![] }).collect(),
         model: String::new(),
         custom_title: false,
+        adapter: String::new(),
     }
 }
 

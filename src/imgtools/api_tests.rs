@@ -33,9 +33,8 @@ fn code(e: &(axum::http::StatusCode, String)) -> String {
 #[test]
 fn a56_imgtools_catalog_rows_are_complete() {
     let all = catalog::all();
-    assert_eq!(all.len(), 2);
-    assert_eq!(all[0].kind, Kind::RemoveBg);
-    assert_eq!(all[1].kind, Kind::Upscale);
+    let kinds: Vec<(&str, Kind)> = all.iter().map(|e| (e.id, e.kind)).collect();
+    assert_eq!(kinds, [("u2netp", Kind::RemoveBg), ("realesr-general-x4v3", Kind::Upscale), ("ben3", Kind::RemoveBg), ("sam21-hiera-tiny", Kind::Select)]);
     for e in &all {
         assert!(!e.id.is_empty() && e.id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'), "{}", e.id);
         assert!(e.file.ends_with(".onnx") && e.size > 0, "{}", e.id);
@@ -47,7 +46,8 @@ fn a56_imgtools_catalog_rows_are_complete() {
         assert!(e.sha256.is_empty() || hex, "{}: the hash is neither empty nor a lowercase SHA-256", e.id);
         assert_eq!(e.available(), hex, "{}", e.id);
     }
-    assert_ne!(all[0].id, all[1].id);
+    // the small model stays the first choice for the background
+    assert_eq!(catalog::for_kind(Kind::RemoveBg).id, "u2netp");
     assert_eq!(catalog::find("u2netp").unwrap().kind, Kind::RemoveBg);
     assert_eq!(catalog::for_kind(Kind::Upscale).id, "realesr-general-x4v3");
 }

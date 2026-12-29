@@ -10,6 +10,7 @@
 //! `warn_quant_*` code. Pure Rust, no platform-specific API: it compiles on Windows, Linux, macOS and ARM.
 
 pub mod imatrix;
+pub mod join; // A70-TRAIN: a base and its adapters in one file
 pub(crate) mod header;
 pub(crate) mod kernels;
 mod iq1;
@@ -783,7 +784,7 @@ fn norm_path(p: &Path) -> String {
     }
 }
 
-fn part_path(out: &Path) -> PathBuf {
+pub(crate) fn part_path(out: &Path) -> PathBuf {
     let mut s = out.as_os_str().to_os_string();
     s.push(".part");
     PathBuf::from(s)

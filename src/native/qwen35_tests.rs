@@ -12,6 +12,14 @@ pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 thread_local! {
     /// A40 (Clef): while true on this thread, `write_gguf_tpl` names the architecture `clef` (per thread, so the other tests never see it).
     static AS_CLEF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A70 (rotated weights, `qwen35_had_tests.rs`): more metadata and packed tensors in the file `write_gguf_tpl` writes on this thread.
+    static HOOK: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+}
+
+struct Hook {
+    meta: Box<dyn Fn(&mut W)>,
+    /// ggml type and bytes of a tensor that is not written as F32
+    pack: Box<dyn Fn(&T) -> Option<(u32, Vec<u8>)>>,
 }
 
 fn lcg(s: &mut u64) -> f32 {
@@ -174,6 +182,12 @@ impl W {
         self.u32(4);
         self.u32(v);
     }
+    fn kv_bool(&mut self, k: &str, v: bool) {
+        self.1 += 1;
+        self.str(k);
+        self.u32(7);
+        self.0.push(v as u8);
+    }
     fn kv_f32(&mut self, k: &str, v: f32) {
         self.1 += 1;
         self.str(k);
@@ -258,6 +272,14 @@ fn write_gguf_tpl(sp: Spec, w: &[T], path: &std::path::Path, sections: &[i32], t
     body.kv_i32s("tokenizer.ggml.token_type", &types);
     body.kv_u32("tokenizer.ggml.eos_token_id", (tokens.len() - 3) as u32);
     body.kv_str("tokenizer.chat_template", tpl);
+    let blobs: Vec<(u32, Vec<u8>)> = HOOK.with(|h| {
+        let h = h.borrow();
+        if let Some(h) = h.as_ref() {
+            (h.meta)(&mut body);
+        }
+        let plain = |t: &T| (0, t.data.iter().flat_map(|v| v.to_le_bytes()).collect()); // 0 = F32
+        w.iter().map(|t| h.as_ref().and_then(|h| (h.pack)(t)).unwrap_or_else(|| plain(t))).collect()
+    });
     let mut h = W(Vec::new(), 0);
     h.0.extend(b"GGUF");
     h.u32(3);
@@ -265,23 +287,21 @@ fn write_gguf_tpl(sp: Spec, w: &[T], path: &std::path::Path, sections: &[i32], t
     h.u64(body.1);
     h.0.extend(&body.0);
     let mut off = 0u64;
-    for t in w {
+    for (t, (ty, bytes)) in w.iter().zip(&blobs) {
         h.str(&t.name);
         h.u32(t.dims.len() as u32);
         for d in &t.dims {
             h.u64(*d as u64);
         }
-        h.u32(0); // F32
+        h.u32(*ty);
         h.u64(off);
-        off += (t.data.len() as u64 * 4).div_ceil(32) * 32;
+        off += (bytes.len() as u64).div_ceil(32) * 32;
     }
     while h.0.len() % 32 != 0 {
         h.0.push(0);
     }
-    for t in w {
-        for v in &t.data {
-            h.0.extend(v.to_le_bytes());
-        }
+    for (_, bytes) in &blobs {
+        h.0.extend(bytes);
         while h.0.len() % 32 != 0 {
             h.0.push(0);
         }
@@ -2448,3 +2468,6 @@ mod qwen35_a44_reuse_tests;
 
 #[path = "qwen35_mtp_tests.rs"]
 mod qwen35_mtp_tests;
+
+#[path = "qwen35_had_tests.rs"]
+mod qwen35_had_tests;

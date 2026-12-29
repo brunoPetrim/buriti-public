@@ -118,7 +118,7 @@ fn image_part(b: &Value, where_: &str) -> Result<Part, String> {
             let data = text_of(src.get("data").unwrap_or(&Value::Null), "source.data")?;
             Ok(Part::Image(format!("data:{mime};base64,{data}")))
         }
-        Some(other) => Err(format!("{where_}: image sources of type `{other}` are not supported (this server never fetches URLs or files); send `base64`.")),
+        Some(other) => Err(format!("{where_}: image sources of type `{other}` are not supported (this server never fetches URLs); send `base64`, or `file` with the id of a file sent to /v1/files.")),
         None => Err(format!("{where_}: `source.type` is missing.")),
     }
 }
@@ -126,7 +126,7 @@ fn image_part(b: &Value, where_: &str) -> Result<Part, String> {
 /// Refuses what Buriti cannot do in a block, by name.
 fn refuse_block(kind: &str, where_: &str) -> String {
     match kind {
-        "document" => format!("{where_}: `document` blocks (PDF and text documents) are not supported; send the text itself."),
+        "document" => format!("{where_}: `document` blocks (PDF and text documents) are only accepted with a `file` source (a file sent to /v1/files); send the text itself otherwise."),
         "search_result" | "web_search_tool_result" | "web_fetch_tool_result" | "code_execution_tool_result" | "server_tool_use" | "mcp_tool_use" | "mcp_tool_result" | "container_upload" => {
             format!("{where_}: `{kind}` blocks are not supported (there are no server tools here).")
         }
@@ -326,6 +326,8 @@ pub fn convert(body: &Value, raw: &str, count: bool) -> Result<Converted, String
             "metadata" | "cache_control" | "context_management" => true,
             // Buriti extension (not in the Anthropic API; a client sends it through its `extra_body`): how long the model stays loaded
             "keep_alive" => true,
+            // a70: the LoRA adapters of this request (`lora_pick.rs`)
+            "lora" | "adapter" => true,
             "service_tier" => v == "auto" || v == "standard_only",
             "output_config" => v.as_object().is_some_and(|o| o.iter().all(|(k, v)| v.is_null() || k == "effort")),
             _ => false,
@@ -440,6 +442,7 @@ pub fn convert(body: &Value, raw: &str, count: bool) -> Result<Converted, String
         crate::idle::parse_keep_alive(body)?;
         chat["keep_alive"] = body["keep_alive"].clone();
     }
+    crate::lora_pick::carry(body, &mut chat);
     chat["model"] = json!(model.clone().unwrap_or_default());
     let raw = J::Obj(vec![("tools".into(), J::Arr(tools_raw))]).render(tools::Style::Compact);
     Ok(Converted { chat, raw, stream, thinking, stops, model, has_images })
@@ -1052,6 +1055,9 @@ pub async fn messages_handler(State(st): State<Shared>, headers: HeaderMap, raw:
             return bad(e);
         }
     }
+    if let Err(e) = crate::v1_files::resolve(&st, &headers, &mut body, crate::v1_files::Door::Anthropic).await {
+        return e.answer(true);
+    }
     let mut conv = match convert(&body, &text, false) {
         Ok(c) => c,
         Err(e) => return bad(e),
@@ -1132,11 +1138,14 @@ pub async fn messages_handler(State(st): State<Shared>, headers: HeaderMap, raw:
 }
 
 /// `POST /v1/messages/count_tokens`: the prompt tokens of the same request, with the loaded model's chat template and tokenizer.
-pub async fn count_tokens_handler(State(st): State<Shared>, raw: Bytes) -> Response {
-    let (body, text) = match parse(&raw) {
+pub async fn count_tokens_handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    let (mut body, text) = match parse(&raw) {
         Ok(p) => p,
         Err(r) => return r,
     };
+    if let Err(e) = crate::v1_files::resolve(&st, &headers, &mut body, crate::v1_files::Door::Anthropic).await {
+        return e.answer(true);
+    }
     let mut conv = match convert(&body, &text, true) {
         Ok(c) => c,
         Err(e) => return bad(e),

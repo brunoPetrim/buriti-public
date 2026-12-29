@@ -1,4 +1,4 @@
-//! AVX2 kernels of `Q1_0`, `Q2_0` and `PTQ1_0` (block layouts and the meaning of every code: `lowbit.rs`), bit-identical to `dot_k` there.
+//! AVX2 kernels of `Q1_0`, `Q2_0`, `PQ2_0` and `PTQ1_0` (block layouts and the meaning of every code: `lowbit.rs`), bit-identical to `dot_k` there.
 //!
 //! All three formats store a weight as a small code `c` with value `(c - 1) * d` (`Q1_0`: 0 or 2, `Q2_0`: 0..3, `PTQ1_0`: 0..2), so
 //! `sum(w * x) = sum(c * x) - sum(x)`. The first sum is one `maddubs` per 32 weights, the second comes from `Act::bsums`. The work goes in
@@ -9,7 +9,7 @@
 use std::arch::x86_64::*;
 
 use super::super::kernels::Act;
-use super::{dims, KQ1, KQ2, PTQ_D, PTQ_QS, Q1_D, Q1_QS, Q2_D, Q2_QS};
+use super::{dims, KPQ2, KQ1, KQ2, PTQ_D, PTQ_QS, Q1_D, Q1_QS, Q2_D, Q2_QS};
 
 /// Test-only planted defect (`BURITI_PLANT_A57_LBAVX=<n>`, ids 1 to 9); always 0 outside tests.
 #[inline(always)]
@@ -182,6 +182,11 @@ pub(super) unsafe fn dot<const N: usize, const K: u8>(row: &[u8], a: [&Act; N]) 
             let (c, d) = if K == KQ1 {
                 let q = b.add(Q1_QS);
                 ([codes_q1(q, pl), codes_q1(q.add(4), pl), codes_q1(q.add(8), pl), codes_q1(q.add(12), pl)], scale_at(b.add(Q1_D)))
+            } else if K == KPQ2 {
+                let q = b.add(Q2_QS);
+                // planted 13: the third group read twice
+                let last = if crate::native::hadamard::plant() == 13 { 16 } else { 24 };
+                ([codes_q2(q, pl), codes_q2(q.add(8), pl), codes_q2(q.add(16), pl), codes_q2(q.add(last), pl)], scale_at(b.add(Q2_D)))
             } else {
                 (codes_ptq(b, pl), scale_at(b.add(PTQ_D)))
             };

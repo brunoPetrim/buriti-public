@@ -10,6 +10,7 @@ pub(crate) mod threadtune; // autotuned thread count behind BURITI_AUTOTUNE_THRE
 mod armperf; // ARM64 performance candidates behind default-off switches (a37, docs/CI.md perf-arm)
 pub(crate) mod f16;
 pub(crate) mod kvq8;
+pub(crate) mod kvq4; // the 4-bit KV cache, experimental (a70)
 pub(crate) mod ggml_tables; // the IQ tables are also read by the tests of the IQ quantizers (src/quantize/tests_iq.rs)
 pub(crate) mod gguf;
 mod gguf_split;
@@ -25,6 +26,7 @@ mod kernels;
 mod mxfp4;
 mod nvfp4; // NVFP4 weights (ggml 40): UE4M3 sub-block scales + E2M1 nibbles, and the per-expert outer scale (round a47)
 mod lowbit;
+mod hadamard; // the activation transform of rotated weights, Ternary Bonsai 2 (a70)
 pub(crate) mod lora;
 pub(crate) mod lora_p0;
 mod quant_ik;
@@ -43,6 +45,7 @@ pub(crate) mod repack_iq; // the IQ formats in 8-row interleaved blocks, adaptiv
 mod loadmem;
 mod prefix_share;
 mod slots;
+mod lora_pool; // the adapters that a request chooses (a70)
 mod warm;
 mod chat_stash; // the KV of the conversation left behind, in memory (P25)
 pub(crate) mod expert_load; // DS-6: tokens per expert per layer of the last answer, off by default (A55)
@@ -62,6 +65,7 @@ mod warm_tests;
 mod tool_real_tests;
 mod batch;
 mod draft;
+mod forced_draft; // the text a grammar forces, proposed as a draft (A70)
 pub(crate) mod think_limit; // the thinking of a reasoning model, cut short on request (A64)
 #[cfg(test)]
 mod draft_tests;
@@ -84,6 +88,8 @@ mod repack_exp;
 mod reuse_tests;
 #[cfg(test)]
 mod lora_reuse_tests;
+#[cfg(test)]
+mod lora_request_tests;
 #[cfg(test)]
 pub(crate) mod a44_reuse_tests;
 #[cfg(test)]
@@ -114,6 +120,7 @@ mod gptoss;
 pub(crate) mod clef; // (A40) Cloudflare Clef decision models: the joint schema head and the backbone driver (Qwen3.5 engine, arch `clef`)
 pub(crate) mod muse; // Muse Glimmer chat format and output splitter (ROADMAP item 128, experimental)
 pub(crate) mod whisper;
+pub(crate) mod cohere_asr; // Cohere Transcribe 2 Nano, speech to text beside Whisper, experimental (a70, ROADMAP item 149)
 pub(crate) mod mla;
 #[path = "deepseek2/pretok.rs"]
 mod ds2_pretok;
@@ -170,6 +177,8 @@ struct Loaded {
     draft: Option<Arc<draft::DraftModel>>,
     /// which model file this is, for the saved conversation states (`convstate.rs`); `None` = no states are kept
     identity: Option<String>,
+    /// adapters read because a request asked for them (a70)
+    adapters: lora_pool::Pool,
     /// MUST stay the LAST field: fields drop in declaration order, so the heap is trimmed after everything above is freed, also when the
     /// last `Arc<Loaded>` is held by a request or the warm-up thread and the model dies after `stop()` (A34-MEM-1)
     _trim: TrimOnDrop,
@@ -518,7 +527,7 @@ fn load_fim(job: &FimJob) -> Result<Loaded, String> {
     let ctx = job.ctx.min(model.cfg.n_ctx_train).max(256);
     let session = Arc::new(Mutex::new(model.new_session(ctx)));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(job.threads.max(1)).build().map_err(|e| format!("pool de threads: {e}"))?;
-    Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, _trim: Default::default() })
+    Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, adapters: Default::default(), _trim: Default::default() })
 }
 
 /// Decide o modo do FIM pela memória medida (função pura `fim::fim_plan`) e prepara o slot. Roda depois que o modelo do chat está
@@ -567,8 +576,9 @@ fn setup_fim(slot: &Arc<FimSlot>, epoch: &Arc<AtomicU64>, my_epoch: u64, chat: &
 
 impl NativeEngine {
     /// One chat answer, or a transcription when `asr` carries its (optional) language.
-    fn answer(&self, mut req: ChatRequest, asr: Option<Option<String>>) -> Result<ByteStream, String> {
+    async fn answer(&self, mut req: ChatRequest, asr: Option<Option<String>>) -> Result<ByteStream, String> {
         let loaded = self.ready()?;
+        let adapters = lora_pool::choose(&loaded, req.sampling.adapters.take()).await?;
         // A21: gpt-oss only: the request's effort, else the setting (read now, so a change in Settings counts at once); other models are untouched
         if loaded.model.tok.harmony_ids().is_some() {
             req.sampling.reasoning_effort = crate::reasoning_effort::effective(req.sampling.reasoning_effort.as_deref(), &self.paths.load_settings().reasoning_effort);
@@ -578,7 +588,9 @@ impl NativeEngine {
         let conv = crate::convstate::ticket_here().zip(loaded.identity.clone()).map(|(t, id)| Arc::new(crate::convstate::Active::new(t, id)));
         tokio::task::spawn_blocking(move || {
             // one generator per slot (each slot keeps its KV cache between the turns of a conversation); one slot = one at a time
-            loaded.with_slot(&slots::chat_key(&req.messages), &tx, |sess, pool| {
+            let gpu = loaded.gpu.as_ref().filter(|_| !matches!(adapters, Some(Some(_)))); // adapters run on the CPU
+            loaded.with_slot(&slots::with_set(slots::chat_key(&req.messages), lora_pool::slot_set(&adapters)), &tx, |sess, pool| {
+                sess.set_adapters(adapters);
                 pool.install(|| {
                     let _draft = draft::enter(loaded.draft.clone()); // the draft model of this engine for the requests run on this thread
                     let _conv = crate::convstate::enter(conv);
@@ -595,13 +607,13 @@ impl NativeEngine {
                         },
                     };
                     if req.audios.is_empty() {
-                        generate(&loaded.model, loaded.vision.as_ref(), loaded.gpu.as_ref(), sess, &req, &tx, constraint)
+                        generate(&loaded.model, loaded.vision.as_ref(), gpu, sess, &req, &tx, constraint)
                     } else if let (false, Some(a), Some(vision::Tower::G4(v, _))) = (req.images.is_empty(), loaded.g4audio.as_ref(), loaded.vision.as_ref()) {
-                        gemma4_mix::generate(&loaded.model, &gemma4_mix::Towers { v, a }, loaded.gpu.as_ref(), sess, &req, &tx, constraint)
+                        gemma4_mix::generate(&loaded.model, &gemma4_mix::Towers { v, a }, gpu, sess, &req, &tx, constraint)
                     } else if let Some(g4a) = loaded.g4audio.as_ref() {
-                        audio::g4::generate(&loaded.model, g4a, loaded.gpu.as_ref(), sess, &req, asr.as_ref(), &tx, constraint)
+                        audio::g4::generate(&loaded.model, g4a, gpu, sess, &req, asr.as_ref(), &tx, constraint)
                     } else {
-                        generate_audio(&loaded.model, loaded.audio.as_ref().map(|(m, _, p)| (m, *p)), loaded.gpu.as_ref(), sess, &req, asr.as_ref(), &tx, constraint)
+                        generate_audio(&loaded.model, loaded.audio.as_ref().map(|(m, _, p)| (m, *p)), gpu, sess, &req, asr.as_ref(), &tx, constraint)
                     }
                 })
             });
@@ -614,7 +626,7 @@ impl NativeEngine {
 #[async_trait]
 impl Engine for NativeEngine {
     fn name(&self) -> &'static str {
-        "Buriti (own engine, experimental)"
+        "Buriti (own engine)"
     }
 
     fn supports_constraint(&self) -> bool {
@@ -716,11 +728,13 @@ impl Engine for NativeEngine {
                 let audio = if gpu.is_some() { None } else { load_audio(&path, &model).map(|(m, languages)| (m, languages, pooling)) };
                 let g4audio = if gpu.is_some() { None } else { audio::g4::load(&path, &model.tok, model.cfg.n_embd) };
                 // KV cache type (Settings `kv_type`): the main model's sessions only (the FIM, embedding and rerank models keep f16)
-                let kv_q8_on = model.set_kv_type(&kv_type);
-                if kv_q8_on {
-                    eprintln!("[native] KV cache: 8-bit blocks (q8_0)");
-                } else if kvq8::is_q8(&kv_type) {
-                    eprintln!("[native] KV cache: this model cannot use q8_0; keeping f16");
+                let kv_blocks_on = model.set_kv_type(&kv_type);
+                let (kv_wanted, kv_kind) = (kvq4::KvKind::parse(&kv_type).name(), model.kv_kind());
+                if kv_blocks_on {
+                    let (bits, rot) = if kv_wanted == "q8_0" { ("8", "") } else { ("4", if kv_kind == (kvq4::KvKind::Q4 { rot: true }) { ", rotated" } else { ", not rotated" }) };
+                    eprintln!("[native] KV cache: {bits}-bit blocks ({kv_wanted}{rot})");
+                } else if kv_wanted != "f16" {
+                    eprintln!("[native] KV cache: this model cannot use {kv_wanted}; keeping f16");
                 }
                 let mut session = model.new_session(ctx);
                 if let Some(from) = split {
@@ -762,7 +776,7 @@ impl Engine for NativeEngine {
                     ram_total_mb,
                     ram_available_mb,
                     model_bytes: crate::hfmodel::folder::bytes_of(&path),
-                    kv_bytes_per_token: kvq8::plan_bytes((model.cfg.n_layer * model.cfg.n_kv * model.cfg.head_dim * 4) as u64, kv_q8_on),
+                    kv_bytes_per_token: kv_kind.plan_bytes((model.cfg.n_layer * model.cfg.n_kv * model.cfg.head_dim * 4) as u64),
                     ctx: ctx as u32,
                     cpu_threads: threads,
                     gpu: if gpu.is_some() { crate::parallel::Gpu::Own } else { crate::parallel::Gpu::None },
@@ -773,7 +787,7 @@ impl Engine for NativeEngine {
                 eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
                 slot_plan = Some(crate::parallel::Live { engine: "native", setting: parallel.clone(), ctx: want_ctx as u32, model: file_label(&path), plan });
                 let identity = crate::convstate::model_identity(&path);
-                Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft, identity, _trim: Default::default() })
+                Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft, identity, adapters: Default::default(), _trim: Default::default() })
             })();
             if epoch.load(Ordering::SeqCst) == my_epoch {
                 if res.is_ok() {
@@ -832,16 +846,19 @@ impl Engine for NativeEngine {
 
     async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String> {
         if let Some(s) = crate::pipeline_run::active() {
+            if req.sampling.adapters.as_ref().is_some_and(|a| a.iter().any(|p| p.scale > 0.0)) {
+                return Err(format!("{} {}", engine::BAD_REQUEST, crate::errcode::coded("err_adapter_machines", &[], "A model divided between computers does not use adapters.")));
+            }
             return split_chat::answer(s, req); // the model is split between computers (a23)
         }
         expert_load::begin_answer(); // DS-6: a new answer starts the expert counts again (one atomic load when the counter is off)
-        self.answer(req, None)
+        self.answer(req, None).await
     }
 
     /// With the model's own transcription prompt: asked in a chat, Voxtral tends to answer what it hears.
     async fn transcribe(&self, job: crate::engine::TranscribeJob) -> Result<ByteStream, String> {
         let language = job.language.clone();
-        self.answer(job.into_chat(), Some(language))
+        self.answer(job.into_chat(), Some(language)).await
     }
 
     /// Embeddings com o modelo já carregado (D77). Sessão própria (não toca no KV cache do chat); roda no pool do motor.
@@ -905,20 +922,24 @@ impl Engine for NativeEngine {
         }
     }
 
-    async fn complete(&self, req: CompletionRequest) -> Result<ByteStream, String> {
+    async fn complete(&self, mut req: CompletionRequest) -> Result<ByteStream, String> {
         let main = self.ready()?;
         // pedido FIM (com `suffix`): vai para o modelo dedicado, com sessão e KV cache próprios, se ele estiver pronto (D78)
-        let loaded = self.route(&main, req.suffix.is_some());
+        // (a request that names adapters means the main model: they were made for it)
+        let loaded = self.route(&main, req.suffix.is_some() && req.sampling.adapters.is_none());
         if req.suffix.is_some() && !loaded.model.tok.has_fim() {
             return Err(format!("{} this model has no fill-in-the-middle (FIM) tokens; use a code model such as Qwen2.5-Coder, or send the request without `suffix`.", engine::BAD_REQUEST));
         }
+        let adapters = lora_pool::choose(&loaded, req.sampling.adapters.take()).await?;
         let (tx, rx) = mpsc::channel::<Bytes>(64);
         tokio::task::spawn_blocking(move || {
-            let key = slots::text_key(&req.prompt, req.suffix.is_some());
+            let key = slots::with_set(slots::text_key(&req.prompt, req.suffix.is_some()), lora_pool::slot_set(&adapters));
+            let gpu = loaded.gpu.as_ref().filter(|_| !matches!(adapters, Some(Some(_)))); // adapters run on the CPU
             loaded.with_slot(&key, &tx, |sess, pool| {
+                sess.set_adapters(adapters);
                 pool.install(|| {
                     let _draft = draft::enter(loaded.draft.clone());
-                    complete(&loaded.model, loaded.gpu.as_ref(), sess, &req, &tx)
+                    complete(&loaded.model, gpu, sess, &req, &tx)
                 })
             });
             let _ = tx.blocking_send(Bytes::from_static(b"data: [DONE]\n\n"));
@@ -1678,34 +1699,39 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
 
     // reaproveita o KV cache do prefixo comum com o pedido anterior (D76): só os tokens depois dele são processados
     let image_limit = media.as_ref().map(|m| (m.key(), m.slots().first().copied().unwrap_or(0)));
-    // D127: a cache computed under another set of adapters (or none) is wrong for this model: start from nothing
+    // the adapters of this request (a70): every cache below is compared with this key
+    let lora_key = model.lora_key_of(sess);
+    // the conversation left behind (P25, memory only): keep it before this prompt overwrites it, take it back if it fits better.
+    // Before the check of the adapters, so that a request with another set does not throw it away
+    if gpu.is_none() && media.is_none() {
+        let n = chat_stash::switch(sess, &prompt, lora_key);
+        if n > 0 {
+            eprintln!("[native] previous conversation: {n} tokens taken back from memory");
+        }
+    }
+    // D127: a cache computed under another set of adapters (or none) is wrong for this one: start from nothing
     #[cfg(test)]
     let plant_skip = PLANT_SKIP_LORA_KEY.with(|c| c.get()); // bug planted by the tests: reuse the cache of another adapter set
     #[cfg(not(test))]
     let plant_skip = false;
-    if sess.lora_key != model.lora_key() && !plant_skip {
+    if sess.lora_key != lora_key && !plant_skip {
         sess.tokens.clear();
         sess.img_key = 0;
-        sess.lora_key = model.lora_key();
-    }
-    // the conversation left behind (P25, memory only): keep it before this prompt overwrites it, take it back if it fits better
-    if gpu.is_none() && media.is_none() {
-        let n = chat_stash::switch(sess, &prompt, model.lora_key());
-        if n > 0 {
-            eprintln!("[native] previous conversation: {n} tokens taken back from memory");
-        }
+        sess.lora_key = lora_key;
     }
     // saved conversation state (A28): text on the CPU only; it fills the cache before the reuse below looks at it
     let conv = crate::convstate::current().filter(|_| gpu.is_none() && media.is_none());
     if let Some(c) = &conv {
         let t = Instant::now();
-        let n = crate::convstate::restore(c, sess, &prompt, model.lora_key(), &model.prefix_arch());
+        let key = if lora::plant70(6) { model.lora_key() } else { lora_key };
+        let n = crate::convstate::restore(c, sess, &prompt, key, &model.prefix_arch());
         if n > 0 {
             eprintln!("[native] saved conversation state: {n} tokens restored in {:.1}s", t.elapsed().as_secs_f32());
         }
     }
     // ROADMAP 115: the start that this prompt has in common with a request of another slot is taken from it, not computed again
-    let share = if gpu.is_none() && media.is_none() { prefix_share::Turn::begin(sess, &prompt, model.lora_key(), &|| tx.is_closed()) } else { None };
+    let share_key = if lora::plant70(5) { model.lora_key() } else { lora_key };
+    let share = if gpu.is_none() && media.is_none() { prefix_share::Turn::begin(sess, &prompt, share_key, &|| tx.is_closed()) } else { None };
     let common = reusable_prefix(sess, &prompt, gpu.is_some(), image_limit);
     // A68: a Qwen3.5 file with its own multi-token-prediction block (CPU, text only)
     let q35_head = spec::enabled() && gpu.is_none() && media.is_none() && model.spec_supported() && model.q35_head_on();
@@ -1864,6 +1890,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let mut gov = spec::Governor::default().budgeted(spec::clock_on());
     // the multi-token-prediction block of the file, when it has one
     let mut hgov = spec::Governor::for_head().budgeted(spec::clock_on());
+    // the text the grammar of this request forces (ROADMAP 133), a draft like the others; Gemma 4 keeps to its assistant
+    let forced = if spec_on && !mtp_on { constraint.as_ref().and_then(|c| forced_draft::Source::new(&model.tok, c)) } else { None };
+    let mut fgov = spec::Governor::for_forced().budgeted(spec::clock_on());
     let batch_cap = model.spec_batch_cap(sess);
     // the draft model of this request (draft.rs), when the engine has one: its proposal is preferred, the lookup is the fallback
     let drafter = if spec_on { draft::current() } else { None };
@@ -1998,6 +2027,17 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             finish = "stop";
             break;
         }
+        // the grammar is complete and nothing can follow: only an end token could be sampled, so the pass that would say so is not made (any
+        // processor). Not for gpt-oss, where WHICH end token comes says what the message was. At a limit the answer ends with "length", as always
+        let more = (generated < max_new && sess.tokens.len() + 1 < ctx) || crate::grammar::forced_text::plant(6);
+        if more && hids.is_none() && forced_draft::enabled() && constraint.as_ref().is_some_and(|c| c.finished()) {
+            if let Some(p) = pend.as_mut().filter(|p| p.matches(next)) {
+                sess.tokens.push(next); // its KV was written by the draft
+                p.a += 1;
+            }
+            finish = "stop";
+            break;
+        }
         let pos = sess.tokens.len();
         // speculative decoding: the sampled token is the next token of a draft that was verified in a batch (its KV is already
         // written): take it without a forward pass; the logits of the next row come from the stored hidden state
@@ -2016,6 +2056,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                 spec::Src::Model => &mut dgov,
                 spec::Src::Lookup => &mut gov,
                 spec::Src::Head => &mut hgov,
+                spec::Src::Forced => &mut fgov,
             };
             let back = end_draft(model, sess, p, q35_head);
             g.outcome(p.draft.len(), p.a);
@@ -2029,19 +2070,26 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             let gov_wants = !(drafter.is_some() && dgov.calibrating()) && gov.want_draft();
             let try_lookup = gov_wants && !mtp_on;
             let try_mtp = (dsm_on || q35_head) && !(drafter.is_some() && dgov.calibrating()) && hgov.want_draft();
+            let try_forced = forced.is_some() && fgov.want_draft();
             let room = ctx.saturating_sub(pos + 1).min(max_new.saturating_sub(generated)).min(batch_cap - 1);
             #[cfg(test)]
             let scripted = spec::test_script_on();
             #[cfg(not(test))]
             let scripted = false;
-            if room > 0 && (try_model || try_lookup || try_mtp || scripted) {
+            if room > 0 && (try_forced || try_model || try_lookup || try_mtp || scripted) {
                 let mut seq: Vec<u32> = Vec::with_capacity(pos + 1);
                 seq.extend_from_slice(&sess.tokens);
                 seq.push(next);
                 let mut src = spec::Src::Model;
                 let mut draft = Vec::new();
                 let t_draft = Instant::now();
-                if let (true, Some(d)) = (try_model, drafter.as_ref()) {
+                if let (true, Some(f), Some(c)) = (try_forced, forced.as_ref(), constraint.as_ref()) {
+                    draft = f.draft(&model.tok, c, fgov.max_draft().min(room));
+                    if !draft.is_empty() {
+                        src = spec::Src::Forced;
+                    }
+                }
+                if let (true, true, Some(d)) = (draft.is_empty(), try_model, drafter.as_ref()) {
                     draft = d.propose_with(model, sess, &seq, dgov.max_draft().min(room));
                     if draft.is_empty() {
                         dgov.draft_pass(t_draft.elapsed().as_secs_f64(), 0);
@@ -2050,6 +2098,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                 if draft.is_empty() && try_lookup {
                     src = spec::Src::Lookup;
                     draft = spec::lookup(&seq, gov.min_ngram(), gov.max_draft().min(room));
+                    if let (Some(_), Some(c)) = (forced.as_ref(), constraint.as_ref()) {
+                        c.keep_valid(&mut draft, |id| model.tok.token_bytes(id));
+                    }
                 }
                 if draft.is_empty() && try_mtp {
                     src = spec::Src::Head;
@@ -2095,7 +2146,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         bt.decode(model, sess, next, pos); // = model.forward(sess, next, pos, true), possibly shared with other requests
         if spec_on {
             let t = t_plain.elapsed().as_secs_f64();
-            for g in [&mut gov, &mut hgov, &mut dgov] {
+            for g in [&mut gov, &mut hgov, &mut dgov, &mut fgov] {
                 g.plain_pass(t);
             }
             if q35_head {
@@ -2110,6 +2161,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             spec::Src::Model => &mut dgov,
             spec::Src::Lookup => &mut gov,
             spec::Src::Head => &mut hgov,
+            spec::Src::Forced => &mut fgov,
         };
         g.outcome(p.draft.len(), p.a); // the request ended inside a draft: positions past `sess.tokens` are simply not valid
     }
@@ -2152,7 +2204,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         let _ = tx.blocking_send(sse_final(kind, finish, prompt.len(), generated, common, lp));
     }
     if let Some(c) = &conv {
-        if let Some(s) = crate::convstate::snapshot(c, sess, model.lora_key(), &model.prefix_arch()) {
+        if let Some(s) = crate::convstate::snapshot(c, sess, lora_key, &model.prefix_arch()) {
             crate::convstate::save_later(c, s);
         }
     }
@@ -2161,18 +2213,23 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         common,
         generated as f32 / gen.max(0.001)
     );
-    let rep = spec::report(&gov, &hgov, &dgov, mtp_on, spec_on, gen, generated);
+    let rep = spec::with_forced(spec::report(&gov, &hgov, &dgov, mtp_on, spec_on, gen, generated), &fgov);
     spec::publish(rep);
     #[cfg(test)]
     spec::record(&gov, &hgov, gen, generated);
     #[cfg(test)]
     spec::record_draft(&dgov);
+    #[cfg(test)]
+    forced_draft::record(&fgov, gen, generated);
     if dgov.drafts > 0 {
         let why = if dgov.too_slow { "; stopped: drafting was slower than plain decoding" } else { "" };
         eprintln!("[native] draft model: {} drafts, {} tokens proposed, {} accepted ({:.0}%){why}", dgov.drafts, dgov.proposed, dgov.accepted, 100.0 * dgov.accepted as f32 / dgov.proposed.max(1) as f32);
     }
     if gov.drafts > 0 {
         eprintln!("[native] speculative: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", gov.drafts, gov.proposed, gov.accepted, 100.0 * gov.accepted as f32 / gov.proposed.max(1) as f32);
+    }
+    if fgov.drafts > 0 {
+        eprintln!("[native] text forced by the grammar: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", fgov.drafts, fgov.proposed, fgov.accepted, 100.0 * fgov.accepted as f32 / fgov.proposed.max(1) as f32);
     }
     if hgov.drafts > 0 {
         eprintln!("[native] multi-token prediction: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", hgov.drafts, hgov.proposed, hgov.accepted, 100.0 * hgov.accepted as f32 / hgov.proposed.max(1) as f32);
@@ -2365,7 +2422,7 @@ mod sampling_tests {
 
     #[test]
     fn request_options_override_defaults() {
-        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9), logprobs: None, enable_thinking: None, truncate_history_thinking: None, reasoning_effort: None, think_limit: None, answer_now: None };
+        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9), logprobs: None, enable_thinking: None, truncate_history_thinking: None, reasoning_effort: None, think_limit: None, answer_now: None, adapters: None };
         let s = base().with(&o);
         assert_eq!((s.top_p, s.top_k, s.min_p, s.repeat_penalty, s.seed), (0.5, 7, 0.1, 1.3, Some(9)));
         assert_eq!((s.frequency_penalty, s.presence_penalty), (0.2, 0.1));

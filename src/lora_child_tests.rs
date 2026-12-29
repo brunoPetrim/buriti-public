@@ -29,7 +29,11 @@ const ALIVE: &str = "BURITI_TEST_LORA_ALIVE";
 // ---------------------------------------------------------------------------------------------------------------------
 
 fn upd(step: u64, checkpoint: bool) -> Update {
-    Update { phase: "training", step, steps: 10, epoch: 1, epochs: 2, loss_train: Some(3.0 - step as f64 * 0.1), loss_valid: if checkpoint { Some(3.1) } else { None }, tokens_per_s: 50.0, eta_s: Some(10 - step), checkpoint, valid_fresh: checkpoint }
+    Update { phase: "training", step, steps: 10, epoch: 1, epochs: 2, loss_train: Some(3.0 - step as f64 * 0.1), loss_valid: if checkpoint { Some(3.1) } else { None }, tokens_per_s: 50.0, eta_s: Some(10 - step), checkpoint, valid_fresh: checkpoint, best_epoch: checkpoint as u64, best_loss: if checkpoint { Some(3.1) } else { None } }
+}
+
+fn kept() -> crate::lora_job::Kept {
+    crate::lora_job::Kept { epoch: 2, epochs_run: 5, loss_last: Some(3.4), stopped_early: true }
 }
 
 /// Selected by the parent through the test filter. Without the environment variable (an ordinary run of the suite) it does nothing.
@@ -60,7 +64,7 @@ fn stand_in() {
             std::thread::sleep(Duration::from_secs(4));
             let _ = std::fs::create_dir_all(&spec.out_dir);
             emit(&encode_update(&upd(1, false)));
-            emit(&encode_end(&End::Done { steps: 1, loss_train: Some(2.7), loss_valid: Some(3.1), examples: spec.train.len() }));
+            emit(&encode_end(&End::Done { steps: 1, loss_train: Some(2.7), loss_valid: Some(3.1), examples: spec.train.len(), kept: kept() }));
             std::process::exit(0);
         }
         "mute" => {
@@ -74,7 +78,7 @@ fn stand_in() {
             emit(&encode_update(&upd(1, false)));
             emit(&encode_update(&upd(2, false)));
             emit(&encode_update(&upd(3, true)));
-            emit(&encode_end(&End::Done { steps: 3, loss_train: Some(2.7), loss_valid: Some(3.1), examples: spec.train.len() }));
+            emit(&encode_end(&End::Done { steps: 3, loss_train: Some(2.7), loss_valid: Some(3.1), examples: spec.train.len(), kept: kept() }));
             std::process::exit(0);
         }
         "crash" => {
@@ -114,7 +118,7 @@ fn stand_in() {
                 std::thread::sleep(Duration::from_millis(30));
             }
             // nobody asked it to stop: ends as if done (so a parent that never sent the cancel is seen)
-            emit(&encode_end(&End::Done { steps: 100, loss_train: None, loss_valid: None, examples: 0 }));
+            emit(&encode_end(&End::Done { steps: 100, loss_train: None, loss_valid: None, examples: 0, kept: kept() }));
             std::process::exit(0);
         }
         "garbage" => {
@@ -124,7 +128,7 @@ fn stand_in() {
             println!("{{\"v\":1,\"t\":\"zzz\"}}");
             println!("not json at all");
             emit(&encode_update(&upd(1, true)));
-            emit(&encode_end(&End::Done { steps: 1, loss_train: None, loss_valid: None, examples: 1 }));
+            emit(&encode_end(&End::Done { steps: 1, loss_train: None, loss_valid: None, examples: 1, kept: kept() }));
             std::process::exit(0);
         }
         "error" => {
@@ -185,7 +189,7 @@ fn the_protocol_round_trips_every_message() {
     nan.tokens_per_s = f64::INFINITY;
     let Event::Update(d) = decode_event(&encode_update(&nan)).unwrap() else { panic!() };
     assert!(d.loss_train.is_none() && d.tokens_per_s == 0.0);
-    for e in [End::Done { steps: 9, loss_train: Some(1.5), loss_valid: None, examples: 40 }, End::Interrupted { step: 4 }, End::Error("boom".into())] {
+    for e in [End::Done { steps: 9, loss_train: Some(1.5), loss_valid: None, examples: 40, kept: kept() }, End::Interrupted { step: 4 }, End::Error("boom".into())] {
         let Event::End(d) = decode_event(&encode_end(&e)).unwrap() else { panic!("not an end") };
         assert_eq!(format!("{e:?}"), format!("{d:?}"));
     }
@@ -272,7 +276,7 @@ fn a_clean_run_reports_its_progress_and_the_end() {
     let mut seen: Vec<Update> = Vec::new();
     let r = trainer("finish", 30_000, 30_000, &[]).run(&spec_in(&dir), &AtomicBool::new(false), &mut |u: &Update| seen.push(u.clone()));
     match r {
-        Ok(RunEnd::Done { steps, loss_train, examples, .. }) => assert_eq!((steps, loss_train, examples), (3, Some(2.7), 5)),
+        Ok(RunEnd::Done { steps, loss_train, examples, kept: k, .. }) => assert_eq!((steps, loss_train, examples, k), (3, Some(2.7), 5, kept())),
         other => panic!("expected done, got {other:?}"),
     }
     assert_eq!(seen.iter().map(|u| u.step).collect::<Vec<_>>(), vec![1, 2, 3], "every progress line reaches the job, in order");
@@ -489,6 +493,16 @@ fn stand_in_one_shot(mode: &str) -> ! {
             inspect_to_json(&i)
         }
         Some("compare") => json!({ "base": format!("base of {}", job["prompt"].as_str().unwrap_or("")), "adapted": job["adapter"] }),
+        Some("join") => {
+            for done in [10u64, 40] {
+                emit(&encode_update(&Update { phase: "joining", step: done, steps: 40, ..Update::default() }));
+            }
+            // what arrived goes back in the answer
+            json!({
+                "input_bytes": 1, "output_bytes": 2, "changed": job["spec"]["adapters"].as_array().map_or(0, Vec::len), "copied": 3,
+                "kept": job["spec"]["adapters"][0]["scale"], "noise": 0.5, "elapsed_ms": 4, "warnings": [job["spec"]["target"], job["spec"]["output"]],
+            })
+        }
         other => {
             emit(&encode_end(&End::Error(format!("unknown op {other:?}"))));
             std::process::exit(0);
@@ -516,6 +530,39 @@ fn compare_runs_in_the_child() {
         .compare(Path::new("base.gguf"), Path::new("adapter.gguf"), "hi there", &AtomicBool::new(false))
         .expect("the child answers");
     assert_eq!((a.as_str(), b.as_str()), ("base of hi there", "adapter.gguf"));
+}
+
+fn join_spec() -> crate::quantize::join::Spec {
+    use crate::quantize::join::{Piece, Spec, Target};
+    let piece = |p: &str, scale| Piece { path: p.into(), scale, label: p.into() };
+    Spec {
+        base: "base.gguf".into(),
+        adapters: vec![piece("a.gguf", 0.25), piece("b.gguf", 1.0)],
+        output: "out.gguf".into(),
+        target: Target::Q8,
+        imatrix: None,
+        imatrix_name: String::new(),
+        base_sha256: String::new(),
+        threads: 1,
+        slab_elems: 0,
+    }
+}
+
+#[test]
+fn a70_join_runs_in_the_child_and_its_progress_arrives() {
+    let mut seen = Vec::new();
+    let r = trainer("oneshot", 30_000, 30_000, &[]).join(&join_spec(), &AtomicBool::new(false), &mut |d, t| seen.push((d, t))).expect("the child answers");
+    assert_eq!((r.changed, r.copied, r.kept, r.noise), (2, 3, 0.25, 0.5));
+    assert_eq!(r.warnings, ["Q8_0", "out.gguf"]);
+    assert_eq!(seen.last(), Some(&(40, 40)), "{seen:?}");
+}
+
+/// `BURITI_PLANT_A70_JOIN=11`: a dead child counts as a finished join.
+#[test]
+fn a70_join_a_crash_of_the_child_is_an_error() {
+    let e = trainer("crash", 30_000, 30_000, &[]).join(&join_spec(), &AtomicBool::new(false), &mut |_, _| {}).expect_err("a crash is not a joined file");
+    assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_lora_join_crashed"), "{e}");
+    assert!(!crate::errcode::english(&e).contains("training"), "not a training: {e}");
 }
 
 #[test]

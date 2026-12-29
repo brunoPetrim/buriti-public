@@ -23,7 +23,7 @@ use std::{
 
 use serde_json::{json, Value};
 
-pub use crate::native::lora_p0::lora_p1::lora_train::product::{Inspect, Params, RunEnd, RunSpec, Update};
+pub use crate::native::lora_p0::lora_p1::lora_train::product::{Inspect, Kept, Params, RunEnd, RunSpec, Update};
 use crate::{
     lora_data::{self, Example, Warning},
     native::lora_p0::lora_p1::lora_train::product as engine,
@@ -45,6 +45,10 @@ pub trait Trainer: Send + Sync {
     fn run(&self, spec: &RunSpec, cancel: &AtomicBool, on: &mut dyn FnMut(&Update)) -> Result<RunEnd, String>;
     fn export_peft(&self, adapter: &Path, base: &Path) -> Result<Vec<u8>, String>;
     fn compare(&self, base: &Path, adapter: &Path, prompt: &str, cancel: &AtomicBool) -> Result<(String, String), String>;
+    /// Writes a base and its adapters as one new file (`quantize::join`); `on(done, total)` counts bytes.
+    fn join(&self, spec: &crate::quantize::join::Spec, cancel: &AtomicBool, on: &mut dyn FnMut(u64, u64)) -> Result<crate::quantize::join::Report, String> {
+        crate::quantize::join::run(spec, cancel, on)
+    }
 }
 
 /// The real trainer: dense qwen2, qwen3 and llama GGUF files, on the CPU.
@@ -163,6 +167,8 @@ pub struct Advanced {
     pub epochs: Option<usize>,
     pub ctx: Option<usize>,
     pub seed: Option<u64>,
+    /// stop after this many epochs without a lower validation loss (0 = never); [`engine::EARLY_STOP`] when not given
+    pub early_stop: Option<usize>,
     /// the experimental GPU path of the trainer (the checkbox of the screen; default off): the training child gets `BURITI_LORA_GPU=1`
     pub gpu: bool,
 }
@@ -174,7 +180,7 @@ impl Advanced {
     pub fn from_json(v: &Value) -> Advanced {
         let u = |k: &str| v.get(k).and_then(Value::as_u64);
         let f = |k: &str| v.get(k).and_then(Value::as_f64);
-        Advanced { rank: u("rank").map(|x| x as usize), alpha: f("alpha").map(|x| x as f32), lr: f("lr").map(|x| x as f32), epochs: u("epochs").map(|x| x as usize), ctx: u("ctx").map(|x| x as usize), seed: u("seed"), gpu: v.get("gpu").and_then(Value::as_bool).unwrap_or(false) }
+        Advanced { rank: u("rank").map(|x| x as usize), alpha: f("alpha").map(|x| x as f32), lr: f("lr").map(|x| x as f32), epochs: u("epochs").map(|x| x as usize), ctx: u("ctx").map(|x| x as usize), seed: u("seed"), early_stop: u("early_stop").map(|x| x as usize), gpu: v.get("gpu").and_then(Value::as_bool).unwrap_or(false) }
     }
 }
 
@@ -190,7 +196,7 @@ pub fn params_for(mode: &str, adv: &Advanced) -> Result<Params, JobErr> {
         other => return Err(jerr(400, "err_lora_mode", vec![other.to_string()], format!("Unknown mode: {other}. Use fast, balanced or quality."))),
     };
     let rank = adv.rank.unwrap_or(rank);
-    let p = Params { rank, alpha: adv.alpha.unwrap_or(2.0 * rank as f32), lr: adv.lr.unwrap_or(2e-4), epochs: adv.epochs.unwrap_or(epochs), ctx: adv.ctx.unwrap_or(ctx), batch: 4, seed: adv.seed.unwrap_or(1) };
+    let p = Params { rank, alpha: adv.alpha.unwrap_or(2.0 * rank as f32), lr: adv.lr.unwrap_or(2e-4), epochs: adv.epochs.unwrap_or(epochs), ctx: adv.ctx.unwrap_or(ctx), batch: 4, seed: adv.seed.unwrap_or(1), early_stop: adv.early_stop.unwrap_or(engine::EARLY_STOP) };
     let bad = |what: &str, range: &str| jerr(400, "err_lora_param", vec![what.to_string(), range.to_string()], format!("{what} must be {range}."));
     if !(1..=64).contains(&p.rank) {
         return Err(bad("rank", "from 1 to 64"));
@@ -207,11 +213,14 @@ pub fn params_for(mode: &str, adv: &Advanced) -> Result<Params, JobErr> {
     if !(64..=4096).contains(&p.ctx) {
         return Err(bad("ctx", "from 64 to 4096"));
     }
+    if p.early_stop > engine::EARLY_STOP_MAX {
+        return Err(bad("early_stop", "from 0 to 20"));
+    }
     Ok(p)
 }
 
 pub fn params_json(p: &Params) -> Value {
-    json!({ "rank": p.rank, "alpha": p.alpha, "lr": p.lr, "epochs": p.epochs, "ctx": p.ctx, "batch": p.batch, "seed": p.seed })
+    json!({ "rank": p.rank, "alpha": p.alpha, "lr": p.lr, "epochs": p.epochs, "ctx": p.ctx, "batch": p.batch, "seed": p.seed, "early_stop": p.early_stop })
 }
 
 pub(crate) fn params_from_json(v: &Value) -> Option<Params> {
@@ -223,6 +232,7 @@ pub(crate) fn params_from_json(v: &Value) -> Option<Params> {
         ctx: v.get("ctx")?.as_u64()? as usize,
         batch: v.get("batch")?.as_u64()? as usize,
         seed: v.get("seed")?.as_u64()?,
+        early_stop: v.get("early_stop")?.as_u64()? as usize,
     })
 }
 
@@ -390,6 +400,11 @@ struct Inner {
     epochs: u64,
     loss_train: Option<f64>,
     loss_valid: Option<f64>,
+    /// the epoch with the lowest validation loss so far (0 = none) and that loss: the one that is exported at the end
+    best_epoch: u64,
+    best_loss: Option<f64>,
+    /// what the finished run exported
+    kept: Option<Kept>,
     curve: Vec<CurvePoint>,
     tokens_per_s: f64,
     eta_s: Option<u64>,
@@ -531,6 +546,16 @@ impl Job {
         if let Some(l) = u.loss_valid {
             g.loss_valid = Some(l);
         }
+        if u.best_epoch > 0 {
+            g.best_epoch = u.best_epoch;
+            g.best_loss = u.best_loss;
+        }
+        if u.valid_fresh && u.loss_train.is_none() {
+            // the validation a pause had left undone: it belongs to the last step already on the curve
+            if let Some(last) = g.curve.last_mut().filter(|p| p.step == u.step) {
+                last.valid = u.loss_valid;
+            }
+        }
         if let Some(l) = u.loss_train {
             g.loss_train = Some(l);
             let valid = if u.valid_fresh { u.loss_valid } else { None };
@@ -601,6 +626,16 @@ impl Job {
         if let Some(l) = g.loss_valid {
             v["loss_valid"] = json!(l);
         }
+        if g.best_epoch > 0 && !lora_data::a70_plant(7) {
+            v["best_epoch"] = json!(g.best_epoch);
+            v["best_loss"] = json!(g.best_loss);
+        }
+        if let Some(k) = g.kept.as_ref().filter(|_| !lora_data::a70_plant(7)) {
+            // 0 = the last state (no validation examples to choose by)
+            v["kept_epoch"] = json!(k.epoch);
+            v["epochs_run"] = json!(k.epochs_run);
+            v["stopped_early"] = json!(k.stopped_early);
+        }
         if let Some(e) = &g.error {
             v["error"] = json!(e);
         }
@@ -664,6 +699,9 @@ fn new_job(port: u16, home: &Path, id: String, adapter_id: String, l: Launch) ->
         epochs,
         loss_train: None,
         loss_valid: None,
+        best_epoch: 0,
+        best_loss: None,
+        kept: None,
         curve: Vec::new(),
         tokens_per_s: 0.0,
         eta_s: None,
@@ -876,7 +914,7 @@ fn run_thread(job: Arc<Job>, trainer: Arc<dyn Trainer>) {
             job.finish("failed", Some(coded_fail(&e)));
         }
         Ok(Ok(RunEnd::Interrupted { step })) => end_interrupted(&job, step),
-        Ok(Ok(RunEnd::Done { steps, loss_train, loss_valid, examples })) => {
+        Ok(Ok(RunEnd::Done { steps, loss_train, loss_valid, examples, kept })) => {
             let sha = job.lock().base_sha.clone();
             let meta = {
                 let g = job.lock();
@@ -884,9 +922,12 @@ fn run_thread(job: Arc<Job>, trainer: Arc<dyn Trainer>) {
                     "id": job.adapter_id, "name": g.name, "base_sha256": if plant(27) { Value::Null } else { json!(sha) },
                     "base_name": g.model, "created": crate::history::now(), "settings": params_json(&g.params),
                     "examples": examples, "steps": steps, "loss_train": loss_train, "loss_valid": loss_valid,
+                    // `loss_valid` is the one of the epoch in the file; 0 = the last state (no validation examples to choose by)
+                    "kept_epoch": kept.epoch, "epochs_run": kept.epochs_run, "loss_valid_last": kept.loss_last, "stopped_early": kept.stopped_early,
                     "trained_with": "buriti-lora-p1",
                 })
             };
+            job.lock().kept = Some(kept);
             let dir = job.adapter_path();
             match write_json(&dir.join("meta.json"), &meta) {
                 Ok(()) => {

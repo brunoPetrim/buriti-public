@@ -1,6 +1,7 @@
 //! Routes of the image tools. Merged by ONE line in `server.rs` (`.merge(crate::imgtools::api::routes())`).
 //!
-//! * `GET  /api/imgtools/models`        the two models (installed, installing, available, licence, credits, limits, memory)
+//! * `POST /api/imgtools/select/...`    select an object with points: see `select_api.rs`
+//! * `GET  /api/imgtools/models`        the models (installed, installing, available, licence, credits, limits, memory)
 //! * `POST /api/imgtools/download`      `{ "id" }` starts the folder download (job `imgtools:<id>`, kind `imgtools`)
 //! * `POST /api/imgtools/delete`        `{ "id" }` removes `models/imgtools/<id>` (refused while a tool runs with it or it downloads)
 //! * `POST /api/imgtools/removebg`      `{ path | data, name?, out_dir?, mask? }` starts a job (ONE job at a time, 409 `err_imgt_busy`)
@@ -41,13 +42,14 @@ use crate::{
 };
 
 use super::{
+    ben3,
     catalog::{self, Kind, ToolEntry},
     decode,
     net::{NetLoader, OnnxLoader},
-    outfile, pngout, removebg, upscale, MAX_FILE_BYTES, REMOVEBG_MAX_PIXELS, UPSCALE_MAX_PIXELS,
+    outfile, pngout, removebg, select_api, upscale, MAX_FILE_BYTES, REMOVEBG_MAX_PIXELS, UPSCALE_MAX_PIXELS,
 };
 
-type ApiErr = (StatusCode, String);
+pub(super) type ApiErr = (StatusCode, String);
 
 /// The body of a request with a base64 picture: the largest file in base64 plus room for the other fields.
 const BODY_MAX: usize = MAX_FILE_BYTES.div_ceil(3) * 4 + 8 * 1024;
@@ -69,6 +71,11 @@ pub fn routes() -> Router<Shared> {
         .route("/imgtools/jobs", get(jobs_route))
         .route("/imgtools/stop", post(stop_route))
         .route("/imgtools/file/{id}/{which}", get(file_route))
+        // select an object with points (a70, `select_api.rs`)
+        .route("/imgtools/select/open", post(select_api::open_route).layer(DefaultBodyLimit::max(BODY_MAX)))
+        .route("/imgtools/select/points", post(select_api::points_route))
+        .route("/imgtools/select/save", post(select_api::save_route))
+        .route("/imgtools/select/close", post(select_api::close_route))
 }
 
 /// The job id of the downloads list for a catalog id (kind `imgtools`).
@@ -76,7 +83,7 @@ pub fn job_id(id: &str) -> String {
     format!("imgtools:{id}")
 }
 
-fn err(status: StatusCode, code: &str, args: Vec<String>, en: impl AsRef<str>) -> ApiErr {
+pub(super) fn err(status: StatusCode, code: &str, args: Vec<String>, en: impl AsRef<str>) -> ApiErr {
     (status, coded_owned(code, args, en))
 }
 
@@ -106,7 +113,7 @@ fn loader_for(port: u16) -> Arc<dyn NetLoader> {
 }
 
 /// The memory available now, in bytes (`None` = unknown).
-fn free_ram_bytes(port: u16) -> Option<u64> {
+pub(super) fn free_ram_bytes(port: u16) -> Option<u64> {
     #[cfg(test)]
     if let Some((_, b)) = RAM_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|(p, _)| *p == port) {
         return Some(*b);
@@ -127,6 +134,8 @@ pub(crate) fn budget_of(free: Option<u64>) -> u64 {
 
 pub struct Work {
     pub kind: Kind,
+    /// the catalog id of the model (two models remove a background)
+    pub model: &'static str,
     pub bytes: Arc<Vec<u8>>,
     pub stem: String,
     pub out_dir: PathBuf,
@@ -146,7 +155,7 @@ pub struct Outcome {
     pub h: usize,
 }
 
-fn model_err(e: String) -> String {
+pub(super) fn model_err(e: String) -> String {
     if code_of(&e).is_some() {
         e
     } else {
@@ -154,11 +163,11 @@ fn model_err(e: String) -> String {
     }
 }
 
-fn write_err(e: String) -> String {
+pub(super) fn write_err(e: String) -> String {
     coded_owned("err_imgt_write", vec![e.clone()], format!("Could not save the result: {e}"))
 }
 
-fn too_large(w: usize, h: usize, max_px: usize) -> String {
+pub(super) fn too_large(w: usize, h: usize, max_px: usize) -> String {
     coded_owned(
         "err_imgt_too_large",
         vec![w.to_string(), h.to_string(), format!("{:.1}", max_px as f64 / 1e6)],
@@ -166,7 +175,7 @@ fn too_large(w: usize, h: usize, max_px: usize) -> String {
     )
 }
 
-fn memory_err(need: u64, have: u64) -> String {
+pub(super) fn memory_err(need: u64, have: u64) -> String {
     coded_owned(
         "err_imgt_memory",
         vec![human(need), human(have)],
@@ -186,13 +195,17 @@ pub fn execute(w: &Work, loader: &dyn NetLoader, cancel: &AtomicBool, progress: 
                 return Err(too_large(pw, ph, REMOVEBG_MAX_PIXELS));
             }
             let px = (pw * ph) as u64;
-            let need = U2_MODEL_BYTES + px * 3 + px * 4 + px * 2; // picture + alpha + png buffer (an estimate)
+            let big = w.model == ben3::ID;
+            let model_bytes = if big { ben3::MODEL_BYTES } else { U2_MODEL_BYTES };
+            let need = model_bytes + px * 3 + px * 4 + px * 2; // picture + alpha + png buffer (an estimate)
             if need > w.budget {
                 return Err(memory_err(need, w.budget));
             }
             progress(1, steps);
             let net = loader.load(&w.model_file).map_err(model_err)?;
-            let r = removebg::remove_background(&img, &*net, cancel).map_err(model_err)?;
+            let cut = if big { ben3::remove_background(&img, &*net, cancel) } else { removebg::remove_background(&img, &*net, cancel) };
+            let r = cut.map_err(model_err)?;
+            drop(net); // the weights are not needed while the file is written
             progress(2, steps);
             let rgba = pngout::encode_rgba(&r.rgba, pw, ph).map_err(write_err)?;
             let result = outfile::write_unique(&w.out_dir, &w.stem, "_nobg", "png", &rgba).map_err(write_err)?;
@@ -217,6 +230,8 @@ pub fn execute(w: &Work, loader: &dyn NetLoader, cancel: &AtomicBool, progress: 
             let result = outfile::write_unique(&w.out_dir, &w.stem, &format!("_x{}", w.scale), "png", &png).map_err(write_err)?;
             Ok(Outcome { result, mask: None, w: big.w, h: big.h })
         }
+        // selecting an object is not one job with a file at the end: `select_api.rs`
+        Kind::Select => Err(model_err("this model works with points".to_string())),
     }
 }
 
@@ -241,8 +256,8 @@ struct Inner {
 }
 
 pub struct Job {
-    id: String,
-    cancel: AtomicBool,
+    pub(super) id: String,
+    pub(super) cancel: AtomicBool,
     inner: Mutex<Inner>,
 }
 
@@ -256,7 +271,7 @@ fn jobs_of(port: u16) -> Vec<Arc<Job>> {
 }
 
 impl Job {
-    fn new(kind: Kind, model: &str, name: &str, scale: usize, source: Arc<Vec<u8>>) -> Arc<Job> {
+    pub(super) fn new(kind: Kind, model: &str, name: &str, scale: usize, source: Arc<Vec<u8>>) -> Arc<Job> {
         Arc::new(Job {
             id: crate::history::HistoryStore::new_id(),
             cancel: AtomicBool::new(false),
@@ -276,7 +291,7 @@ impl Job {
         self.lock().model.clone()
     }
 
-    fn progress(&self, done: usize, total: usize) {
+    pub(super) fn progress(&self, done: usize, total: usize) {
         let mut g = self.lock();
         g.done = done.min(u32::MAX as usize) as u32;
         g.total = total.max(1).min(u32::MAX as usize) as u32;
@@ -290,18 +305,23 @@ impl Job {
         }
     }
 
-    fn finish(&self, r: Result<Outcome, String>) {
+    pub(super) fn finish(&self, r: Result<Outcome, String>) {
+        self.finish_with(r.map(|o| (Some(o.result), o.mask, o.w, o.h)));
+    }
+
+    /// The end of a job: the result file (none when a picture was only opened), the mask file, the width and the height.
+    pub(super) fn finish_with(&self, r: Result<(Option<PathBuf>, Option<PathBuf>, usize, usize), String>) {
         let stopped = self.cancel.load(Ordering::SeqCst);
         let mut g = self.lock();
         g.ended = Some(Instant::now());
         match r {
-            Ok(o) => {
+            Ok((result, mask, w, h)) => {
                 g.state = "done";
                 g.done = g.total;
-                g.out_path = Some(o.result);
-                g.mask_path = o.mask;
-                g.w = o.w;
-                g.h = o.h;
+                g.out_path = result;
+                g.mask_path = mask;
+                g.w = w;
+                g.h = h;
             }
             Err(e) => {
                 g.state = if stopped || code_of(&e).as_deref() == Some("err_cancelled") { "stopped" } else { "failed" };
@@ -344,7 +364,7 @@ pub(crate) fn register_for_tests(port: u16, job: Arc<Job>) -> Result<(), ()> {
 }
 
 /// Registers a job unless one is running on this port.
-fn register(port: u16, job: Arc<Job>) -> Result<(), ()> {
+pub(super) fn register(port: u16, job: Arc<Job>) -> Result<(), ()> {
     let mut m = jobs().lock().unwrap_or_else(|e| e.into_inner());
     let list = m.entry(port).or_default();
     if list.iter().any(|j| j.is_active()) {
@@ -370,7 +390,7 @@ pub struct ToolBody {
     pub model: Option<String>,
 }
 
-fn err_input() -> ApiErr {
+pub(super) fn err_input() -> ApiErr {
     err(StatusCode::BAD_REQUEST, "err_imgt_input", vec![], "Choose one picture file (PNG or JPEG) or send its data.")
 }
 
@@ -472,7 +492,7 @@ async fn start(st: Shared, kind: Kind, b: ToolBody) -> Result<Json<Value>, ApiEr
     let bytes = Arc::new(bytes);
     let job = Job::new(kind, e.id, &stem, scale, bytes.clone());
     register(st.port, job.clone()).map_err(|_| err(StatusCode::CONFLICT, "err_imgt_busy", vec![], "A picture tool is already running. Wait until it ends or stop it."))?;
-    let work = Work { kind, bytes, stem, out_dir, model_file: catalog::file_path(&st.paths.models, e), scale, tile, keep_mask, budget: budget_of(free_ram_bytes(st.port)) };
+    let work = Work { kind, model: e.id, bytes, stem, out_dir, model_file: catalog::file_path(&st.paths.models, e), scale, tile, keep_mask, budget: budget_of(free_ram_bytes(st.port)) };
     let loader = loader_for(st.port);
     let j = job.clone();
     tokio::task::spawn_blocking(move || {
@@ -494,7 +514,7 @@ async fn upscale_route(State(st): State<Shared>, Json(b): Json<ToolBody>) -> Res
 
 fn entry_json(e: &ToolEntry, st: &Shared, running: &[String], active_model: Option<&str>, free: Option<u64>) -> Value {
     json!({
-        "id": e.id, "name": e.name, "kind": e.kind.as_str(), "size": e.size, "ram_mb": e.min_ram_mb, "license": e.license,
+        "id": e.id, "name": e.name, "kind": e.kind.as_str(), "size": e.total_size(), "ram_mb": e.min_ram_mb, "license": e.license,
         "license_url": e.license_url, "license_note": e.license_note, "limits": e.limits, "credits": e.credits,
         "speed_note": e.speed_note, "experimental": e.experimental, "native": true, "available": e.available(),
         "installed": catalog::is_installed(&st.paths.models, e), "installing": running.contains(&job_id(e.id)),
@@ -520,11 +540,13 @@ struct IdBody {
 
 /// The files of a download. `base`: the fake server of the tests (`BURITI_HF_BASE`), which replaces the Hugging Face origin.
 pub fn specs_of(e: &ToolEntry, base: Option<&str>) -> Vec<PartSpec> {
-    let url = match (base, e.url.strip_prefix(crate::hf::PUBLIC_BASE)) {
+    let url_of = |url: &str| match (base, url.strip_prefix(crate::hf::PUBLIC_BASE)) {
         (Some(b), Some(rest)) => format!("{}{rest}", b.trim_end_matches('/')),
-        _ => e.url.to_string(),
+        _ => url.to_string(),
     };
-    vec![PartSpec { url, name: e.file.to_string(), size: e.size, sha256: e.sha256.to_string() }]
+    let mut v = vec![PartSpec { url: url_of(e.url), name: e.file.to_string(), size: e.size, sha256: e.sha256.to_string() }];
+    v.extend(e.extra.iter().map(|x| PartSpec { url: url_of(x.url), name: x.file.to_string(), size: x.size, sha256: x.sha256.to_string() }));
+    v
 }
 
 fn plan_error() -> ApiErr {
@@ -555,6 +577,9 @@ async fn delete_route(State(st): State<Shared>, Json(b): Json<IdBody>) -> Result
     }
     if st.downloads.list().iter().any(|p| p.id == job_id(e.id) && p.state == "running") {
         return Err((StatusCode::CONFLICT, coded("err_in_progress", &[], "Already in progress.")));
+    }
+    if e.kind == Kind::Select {
+        select_api::forget(st.port); // the open picture holds a graph of this model
     }
     let root = st.paths.models.join("imgtools");
     let mut existed = false;

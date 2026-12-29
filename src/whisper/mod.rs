@@ -26,6 +26,7 @@
 //! already has it installed. `server` is the old behaviour. The
 //! built-in engine is cut out in `native.rs`; its loop and rules are in `native::whisper`.
 
+pub mod cohere;
 pub mod models;
 pub mod native;
 
@@ -403,7 +404,7 @@ impl Drop for Busy<'_> {
 
 /// Is an error one the user fixes in Settings (not installed, no model) rather than a failure of the server?
 pub fn is_setup_error(e: &str) -> bool {
-    matches!(crate::errcode::code_of(e).as_deref(), Some("err_whisper_unsupported" | "err_whisper_not_installed" | "err_whisper_no_model" | "err_whisper_model_missing" | "err_whisper_native_load"))
+    matches!(crate::errcode::code_of(e).as_deref(), Some("err_whisper_unsupported" | "err_whisper_not_installed" | "err_whisper_no_model" | "err_whisper_model_missing" | "err_whisper_native_load" | "err_cohere_missing" | "err_cohere_load" | "err_cohere_align"))
 }
 
 impl Whisper {
@@ -467,6 +468,9 @@ impl Whisper {
 
     /// Chooses the engine (`whisper_engine`, see the module comment) and runs the job on it.
     async fn transcribe_job(self: &Arc<Self>, s: &Settings, job: Job) -> Result<Transcript, String> {
+        if s.transcribe_engine == cohere::ENGINE {
+            return self.transcribe_cohere(s, job).await;
+        }
         let mode = native::clean_mode(&s.whisper_engine);
         if mode == "server" {
             return self.transcribe_server(s, job).await;
@@ -477,7 +481,7 @@ impl Whisper {
         if native::choose_engine(&mode, true, server_ready) == native::Pick::Server {
             return self.transcribe_server(s, job).await;
         }
-        match self.native_backend(model, &path).await {
+        match self.native_backend(model.id, &path).await {
             Ok(backend) => self.transcribe_native(backend, job, s.threads).await,
             Err(e) if native::choose_engine(&mode, false, server_ready) == native::Pick::Server => {
                 eprintln!("[whisper] built-in engine unavailable ({}); using the installed whisper-server{}", crate::errcode::english(&e), if job.vad { " (it does not skip the silent parts)" } else { "" });
@@ -494,18 +498,18 @@ impl Whisper {
 
     /// The model in the built-in engine: the loaded one if it is this model, else the file is opened (on a blocking thread: it
     /// reads a few hundred MB) and kept until `stop` or the idle watcher releases it.
-    async fn native_backend(self: &Arc<Self>, model: &models::WhisperModel, path: &std::path::Path) -> Result<Arc<dyn native::SpeechBackend>, String> {
+    async fn native_backend(self: &Arc<Self>, id: &str, path: &std::path::Path) -> Result<Arc<dyn native::SpeechBackend>, String> {
         if let Some(slot) = self.native.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            if slot.model_id == model.id {
+            if slot.model_id == id {
                 return Ok(slot.backend.clone());
             }
         }
         let loader = self.loader.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let p = path.to_path_buf();
         let started = Instant::now();
-        let backend = tokio::task::spawn_blocking(move || loader(&p)).await.map_err(|_| native::failed_error("the model loader stopped unexpectedly"))?.map_err(|e| native::load_error(&e))?;
-        eprintln!("[whisper] built-in engine ready (model {}, {} s to load)", model.id, started.elapsed().as_secs());
-        *self.native.lock().unwrap_or_else(|e| e.into_inner()) = Some(NativeSlot { model_id: model.id.to_string(), backend: backend.clone() });
+        let backend = tokio::task::spawn_blocking(move || loader(&p)).await.map_err(|_| native::failed_error("the model loader stopped unexpectedly"))?.map_err(|e| if id == cohere::ID { cohere::load_error(&e) } else { native::load_error(&e) })?;
+        eprintln!("[whisper] built-in engine ready (model {id}, {} s to load)", started.elapsed().as_secs());
+        *self.native.lock().unwrap_or_else(|e| e.into_inner()) = Some(NativeSlot { model_id: id.to_string(), backend: backend.clone() });
         self.start_watcher();
         Ok(backend)
     }

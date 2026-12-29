@@ -257,7 +257,7 @@ impl State {
             let w = if plant(13) { &m.out_norm } else { hd.norm.as_ref().unwrap_or(&m.out_norm) };
             rmsnorm(&mut h, &last, w, m.cfg.eps);
             let mut logits = vec![0.0f32; nv];
-            m.matvec(hd.out.as_ref().unwrap_or(&m.output), &h, &mut logits, &mut ActCache::default());
+            m.mm35(hd.out.as_ref().unwrap_or(&m.output), &h, 1, &mut logits, &mut ActCache::default());
             let next = logits.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i as u32);
             if step == 0 {
                 first = logits;
@@ -288,6 +288,10 @@ impl Model {
         let mut cat = vec![0.0f32; n * 2 * ne];
         for (i, row) in cat.chunks_mut(2 * ne).enumerate() {
             dequant_row(et.dtype, et.row(mm, toks[i] as usize), &mut e);
+            // the table of the trunk may hold rotated rows (`hadamard.rs`); a table of the head itself never does (llama.cpp `graph_mtp`)
+            if let Some(h) = self.q35.as_ref().and_then(|q| q.had.as_ref()).filter(|_| hd.embd.is_none()) {
+                h.embed(&mut e);
+            }
             let (a, b) = row.split_at_mut(ne);
             let (de, dh) = if plant(6) { (b, a) } else { (a, b) };
             rmsnorm(de, &e, &hd.enorm, eps);

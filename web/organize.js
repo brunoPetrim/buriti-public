@@ -285,7 +285,7 @@ async function orgKeepCopy() {
   const orig = (CHATS.find((c) => c.id === CUR) || {}).title || "";
   const id = (await (await post("/chats")).json()).id;
   const messages = history.map((m) => (m.attachments && m.attachments.length ? { role: m.role, content: m.content, attachments: m.attachments } : { role: m.role, content: m.content }));
-  await api("/chats/" + id, { method: "PUT", body: JSON.stringify({ title: fmt(t("org_copy_title"), { title: orig }).slice(0, 80), messages, model: CHAT_MODEL }) });
+  await api("/chats/" + id, { method: "PUT", body: JSON.stringify({ title: fmt(t("org_copy_title"), { title: orig }).slice(0, 80), messages, model: CHAT_MODEL, adapter: window.Adapters ? window.Adapters.value() : "" }) });
   if (ORG_FOLDER || ORG_PRESET) await api("/organize/chats/" + id, { method: "PUT", body: JSON.stringify({ folder: ORG_FOLDER, preset: ORG_PRESET }) });
 }
 // Put the conversation back to just before the user message `idx`, with `text` (and its files, when still in memory) in the box, and send.

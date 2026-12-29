@@ -660,7 +660,7 @@ mod gpu {
         let t_need = ex.iter().map(|e| e.plan.t_run).max().unwrap_or(1);
         let lay = Layout::new(&dims, m.layers.len(), plan::round_t(t_need));
         let store = ctx.new_store(&lay.sizes, lay.n_persist).unwrap();
-        let mut be = GpuBackend { ctx, store };
+        let mut be = GpuBackend::new(ctx, store, false);
         upload_static(&mut be, &lay, &m).unwrap();
         let got = match batch_flow(&mut be, &lay, &m, &refs, &cfg.head, cx, &cancel).unwrap() {
             Outcome::Done(o) => o,
@@ -674,6 +674,9 @@ mod gpu {
 
     /// A short run on a real model file (`BURITI_TEST_MODEL`, a dense Qwen2/Qwen3/Llama GGUF of at most a few hundred MB for a first try, such as the Qwen 2.5 0.5B Q4_0):
     /// one batch of two examples of 48 and 64 tokens (token ids made up from the vocabulary; the answer is the last half), GPU against CPU: gradient distance and times.
+    /// Then the same batch by each path of `BURITI_TEST_LORA_MODES` (default `old,new`; also `kernels` and `steps`, the halves of the new path, see `clock.rs`) with
+    /// the time breakdown: a first call (upload and kernels), a second one without timers on the card (the number to compare) and a third one with a
+    /// timer on every step (the shares; the old path has one timer per layer).
     /// Hard rules of this machine: the file at most 5 GB, no other heavy job, the GPU lock, `night/safe-run.ps1`.
     #[test]
     #[ignore]
@@ -709,22 +712,41 @@ mod gpu {
         let t0 = Instant::now();
         let want = batch_grad(cx, &m, &refs, &cfg, &cancel).unwrap();
         let t_cpu = t0.elapsed().as_secs_f64();
+        println!("CPU batch: {t_cpu:.2} s, loss {}", want.loss);
         set_requested(true);
-        let t1 = Instant::now();
-        let first = try_batch_grad(cx, &m, &refs, &cfg, &cancel);
-        let t_first = t1.elapsed().as_secs_f64();
-        let got = match first {
-            Outcome::Done(o) => o,
-            _ => panic!("the GPU path was not used: {}", last_reason()),
-        };
-        let t2 = Instant::now();
-        let again = try_batch_grad(cx, &m, &refs, &cfg, &cancel);
-        let t_again = t2.elapsed().as_secs_f64();
-        assert!(matches!(again, Outcome::Done(_)));
-        let e = rel_norm(&got.grad, &want.grad);
-        println!("real model: CPU {t_cpu:.1} s, GPU first call (includes the upload) {t_first:.1} s, GPU second call {t_again:.1} s; loss GPU {} CPU {}; gradient relative difference {e}", got.loss, want.loss);
-        release();
+        let modes = std::env::var("BURITI_TEST_LORA_MODES").unwrap_or_else(|_| "old,new".to_string());
+        let mut worst = 0f64;
+        for name in modes.split(',').map(str::trim) {
+            let env = match name {
+                "old" => Some("1"),
+                "new" => None,
+                other => Some(other),
+            };
+            let mode = clock::parse_mode(env);
+            assert!(name == "new" || mode != clock::NEW, "unknown path '{name}'");
+            clock::force_mode(Some(mode));
+            for (call, level) in [("first call (upload, kernels)", 0u8), ("second call", 0), ("timed call", 2)] {
+                clock::set_level(level);
+                let t = Instant::now();
+                let got = match try_batch_grad(cx, &m, &refs, &cfg, &cancel) {
+                    Outcome::Done(o) => o,
+                    _ => panic!("{name}: the GPU path was not used: {}", last_reason()),
+                };
+                let secs = t.elapsed().as_secs_f64();
+                let e = rel_norm(&got.grad, &want.grad);
+                worst = worst.max(e);
+                println!("[{name}] {call}: {secs:.2} s ({:.2} times the CPU's speed); loss {}; gradient relative difference {e:.2e}", t_cpu / secs, got.loss);
+                for l in clock::last().lines() {
+                    println!("[{name}]   {l}");
+                }
+            }
+            // the weights of the next path need the video memory of this one
+            release();
+            crate::gpu::device::flush_shared();
+        }
+        clock::set_level(255);
+        clock::force_mode(None);
         set_requested(false);
-        assert!(e < 5e-3, "the GPU gradient differs from the CPU trainer by {e}");
+        assert!(worst < 5e-3, "the GPU gradient differs from the CPU trainer by {worst}");
     }
 }

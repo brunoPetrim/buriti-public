@@ -84,7 +84,7 @@ pub struct Report {
     pub answers: Vec<eyes::Answer>,
 }
 
-pub const SECTIONS: [(&str, &str); 18] = [("machine", "1. Machine"), ("models", "2. Models"), ("mlx", "2b. MLX folders"), ("api", "3. Local API"), ("clip", "3b. Photo search model (CLIP)"), ("image", "3c. Image generation"), ("embed", "3d. Embedding models (vector hash)"), ("video", "3e. Video generation"), ("translate", "3f. Translation models"), ("speech", "3g. Speech: spoken audio and transcription"), ("memory", "3h. Memory after unloading, and load time"), ("train", "3k. Teaching a small model (Customize)"), ("files", "3i. Permissions of a new data folder"), ("net", "3j. Secure connections"), ("gpu", "4. GPU"), ("llama", "5. Comparison with llama.cpp"), ("speed", "5b. Fastest settings of this computer"), ("bigger", "5c. Bigger models")];
+pub const SECTIONS: [(&str, &str); 19] = [("machine", "1. Machine"), ("models", "2. Models"), ("mlx", "2b. MLX folders"), ("api", "3. Local API"), ("clip", "3b. Photo search model (CLIP)"), ("image", "3c. Image generation"), ("embed", "3d. Embedding models (vector hash)"), ("video", "3e. Video generation"), ("translate", "3f. Translation models"), ("speech", "3g. Speech: spoken audio and transcription"), ("memory", "3h. Memory after unloading, and load time"), ("train", "3k. Teaching a small model (Customize)"), ("tasks", "3l. Small tasks with files (agent)"), ("files", "3i. Permissions of a new data folder"), ("net", "3j. Secure connections"), ("gpu", "4. GPU"), ("llama", "5. Comparison with llama.cpp"), ("speed", "5b. Fastest settings of this computer"), ("bigger", "5c. Bigger models")];
 
 impl Report {
     pub fn new() -> Self {

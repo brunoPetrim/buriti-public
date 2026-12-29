@@ -16,7 +16,7 @@
   const ISSUE_WHAT = "Report of the Help us test battery. The full text is on the clipboard (paste it here) or attach the .txt file.";
 
   let PLAN = null, PLAN_ERR = "";
-  let SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, speed: true, checks: true, bigger: new Set(), add: new Set(), del: null, images: new Set(), videos: new Set() };
+  let SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, speed: true, tasks: false, checks: true, bigger: new Set(), add: new Set(), del: null, images: new Set(), videos: new Set() };
   let EVERY = false;        // the button "everything" was used in this window
   let ANS = {};             // the answers of "things only you can see": id -> {value, comment}, as the server has them
   let EYES_SIG = "";
@@ -40,7 +40,7 @@
     if (!PLAN) return 0;
     const e = PLAN.est_minutes || {};
     const n = modelCount();
-    return (e.base || 0) + (e.per_model || 0) * n + (SEL.clip ? 2 : 0) + 30 * SEL.images.size + videoMinutes() + (SEL.llama ? e.llama || 0 : 0) + (SEL.gpu ? e.gpu || 0 : 0) + speedMinutes() + (checksOn() ? PLAN.checks.est_minutes || 0 : 0) + bigPicked().concat(addPicked()).reduce((s, x) => s + (x.est_minutes || 0), 0);
+    return (e.base || 0) + (e.per_model || 0) * n + (SEL.clip ? 2 : 0) + 30 * SEL.images.size + videoMinutes() + (SEL.llama ? e.llama || 0 : 0) + (SEL.gpu ? e.gpu || 0 : 0) + speedMinutes() + (tasksOn() ? PLAN.tasks.est_minutes || 0 : 0) + (checksOn() ? PLAN.checks.est_minutes || 0 : 0) + bigPicked().concat(addPicked()).reduce((s, x) => s + (x.est_minutes || 0), 0);
   };
   const downloadMB = () => {
     if (!PLAN) return 0;
@@ -74,6 +74,9 @@
   // the step "fastest settings": on unless the user unticks it, and only when there is a small GGUF model for it (installed, or chosen above)
   const speedCan = () => !!(PLAN && PLAN.speed && (PLAN.speed.available || SEL.models.size + SEL.download.size > 0));
   const speedOn = () => speedCan() && SEL.speed;
+  // the small tasks with files run on a GGUF model of this battery: off unless the person ticks them
+  const tasksCan = () => !!(PLAN && PLAN.tasks && SEL.models.size + SEL.download.size > 0);
+  const tasksOn = () => tasksCan() && SEL.tasks;
   // one run to learn the time, then the rounds (the plain configuration twice in each), never above the step's own limit
   const speedMinutes = () => {
     if (!speedOn()) return 0;
@@ -136,7 +139,7 @@
     catch (e) { if (isSession(e)) return; PLAN = null; PLAN_ERR = errText(e); P.runMsg.textContent = T("hm_plan_failed", { err: PLAN_ERR }); P.runMsg.hidden = false; announce(P.runMsg.textContent); return; }
     if (PLAN.running) { await refreshStatus(); showPanel(true); return; }
     // defaults: the (up to) 3 smallest installed models that are not too big; nothing is downloaded unless the user ticks it
-    SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, speed: true, checks: true, bigger: new Set(), add: new Set(), del: null, images: new Set(), videos: new Set() };
+    SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, speed: true, tasks: false, checks: true, bigger: new Set(), add: new Set(), del: null, images: new Set(), videos: new Set() };
     EVERY = false;
     for (const m of (mlxPlan().installed || []).filter((x) => x.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0)).slice(0, 2)) SEL.mlx.add(modelId(m));
     const inst =((PLAN.models && PLAN.models.installed) || []).filter((m) => m.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0));
@@ -176,7 +179,7 @@
     SEL.images = new Set(fits(PLAN.images).map(modelId));
     SEL.videos = new Set((PLAN.videos || []).filter((x) => (x.est_minutes || 0) <= 60).map(modelId));
     SEL.clip = !!PLAN.clip && PLAN.clip.fits !== "nofit";
-    SEL.gpu = !!PLAN.gpu_available; SEL.llama = true; SEL.speed = true; SEL.checks = true;
+    SEL.gpu = !!PLAN.gpu_available; SEL.llama = true; SEL.speed = true; SEL.tasks = true; SEL.checks = true;
     EVERY = true;
     paintModal();
     const b = $("hm-every"); if (b) b.focus();
@@ -305,6 +308,11 @@
       P.speedHint = h("span", { class: "hint", id: "hm-speed-h" });
       fsOpt.append(check("hm-speed", t("hm_speed"), speedOn(), (on) => { SEL.speed = on; refreshModal(); }, { describedby: "hm-speed-h", hint: P.speedHint, ref: (cb) => { P.speedCb = cb; } }));
     }
+    P.tasksCb = null;
+    if (PLAN.tasks) {
+      P.tasksHint = h("span", { class: "hint", id: "hm-tasks-h" });
+      fsOpt.append(check("hm-tasks", t("hm_tasks"), tasksOn(), (on) => { SEL.tasks = on; refreshModal(); }, { describedby: "hm-tasks-h", hint: P.tasksHint, ref: (cb) => { P.tasksCb = cb; } }));
+    }
     if (PLAN.checks) fsOpt.append(check("hm-checks", t("hm_checks"), checksOn(), (on) => { SEL.checks = on; refreshModal(); }, { describedby: "hm-checks-h", hint: h("span", { class: "hint", id: "hm-checks-h" }, " " + t("hm_checks_hint")) }));
     body.append(fsOpt);
 
@@ -363,6 +371,10 @@
       P.speedCb.disabled = !speedCan(); P.speedCb.checked = speedOn();
       setText(P.speedHint, " " + (speedCan() ? t("hm_speed_hint") : t("hm_need_gguf")));
     }
+    if (P.tasksCb) {
+      P.tasksCb.disabled = !tasksCan(); P.tasksCb.checked = tasksOn();
+      setText(P.tasksHint, " " + (tasksCan() ? T("hm_tasks_hint", { min: PLAN.tasks.est_minutes || 0 }) : t("hm_need_gguf")));
+    }
     if (P.delCb) P.delCb.checked = delOn();
     const n = modelCount();
     const steps = n || !(extraCount() || speedOn()) ? [t("hm_s_machine"), T("hm_s_models", { n: n - mlxCount() }), t("hm_s_api")] : [t("hm_s_machine")];
@@ -373,6 +385,7 @@
     if (SEL.images.size) steps.push(T("hm_s_img", { n: SEL.images.size }));
     if (SEL.videos.size) steps.push(T("hm_s_vid", { n: SEL.videos.size }));
     if (checksOn()) steps.push(t("hm_s_checks"));
+    if (tasksOn()) steps.push(t("hm_s_tasks"));
     if (SEL.gpu) steps.push(t("hm_s_gpu"));
     if (SEL.llama) steps.push(t("hm_s_llama"));
     if (speedOn()) steps.push(t("hm_s_speed"));
@@ -407,6 +420,7 @@
     if (SEL.mlx.size) body.mlx = [...SEL.mlx];                       // only sent when chosen (macOS)
     if (SEL.mlx_download.size) body.mlx_download = [...SEL.mlx_download];
     if (speedOn()) body.speed = true;
+    if (tasksOn()) body.tasks = true;
     if (checksOn()) body.checks = true;
     if (SEL.bigger.size) body.bigger = [...SEL.bigger];
     if (SEL.add.size) body.add = [...SEL.add];

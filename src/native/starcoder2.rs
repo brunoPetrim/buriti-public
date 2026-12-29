@@ -236,6 +236,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         nh: None,
         nc: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
+        kv_q4: std::sync::atomic::AtomicBool::new(false),
     })
 }
 
@@ -271,6 +272,8 @@ impl Model {
             if s.q8 {
                 quantize_row(&s.kk, &mut s.kq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
                 quantize_row(&s.vv, &mut s.vq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+            } else if s.q4 {
+                kvq4::store(&mut s.kk, &mut s.vv, &mut s.k4[li], &mut s.v4[li], pos, hd, s.rot);
             } else {
                 store_f16(&s.kk, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
                 store_f16(&s.vv, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
@@ -278,7 +281,7 @@ impl Model {
             let t_att = std::time::Instant::now();
             for g in 0..n_kv {
                 let (a, b) = (g * group * hd, (g + 1) * group * hd);
-                let kvv = if s.q8 { KvView::Q8 { k: &s.kq[li], v: &s.vq[li] } } else { KvView::F16 { k: &s.k[li], v: &s.v[li] } };
+                let kvv = if s.q8 { KvView::Q8 { k: &s.kq[li], v: &s.vq[li] } } else if s.q4 { KvView::Q4 { k: &s.k4[li], v: &s.v4[li], rot: s.rot } } else { KvView::F16 { k: &s.k[li], v: &s.v[li] } };
                 kvv.attend(&s.q[a..b], 0, pos, g, group, hd, kv_dim, scale, 0.0, &mut s.scores, &mut s.att[a..b]);
             }
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -369,6 +372,8 @@ impl Model {
                 if s.q8 {
                     quantize_row(ki, &mut s.kq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
                     quantize_row(vi, &mut s.vq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                } else if s.q4 {
+                    kvq4::store(ki, vi, &mut s.k4[li], &mut s.v4[li], pos, hd, s.rot);
                 } else {
                     store_f16(ki, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
                     store_f16(vi, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
@@ -828,6 +833,37 @@ mod tests {
         }
         let _ = std::fs::remove_file(&path);
         r
+    }
+
+    /// The same on the 4-bit cache (head size 64, rotated and not): StarCoder2 has its own attention code.
+    #[test]
+    fn a70_kvq4_starcoder2_batch_equals_sequential() {
+        use crate::native::kvq4::KvKind;
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let sp = Spec { n_layer: 2, n_embd: 64, n_head: 1, n_kv: 1, hd: 64, n_ff: 96, tied: true };
+        let w = make_weights(sp, 21);
+        let path = tmp_path("kvq4");
+        write_gguf(sp, &w, &path, Some("starcoder"), None);
+        {
+            let m = Model::load_with(&path, false).unwrap();
+            assert!(m.supports_kv_q8() && m.cfg.head_dim == 64);
+            let tk = toks(21, 3);
+            let mut f = m.new_session(64);
+            m.forward_batch(&mut f, &tk, 0, true);
+            for kind in [KvKind::Q4 { rot: false }, KvKind::Q4 { rot: true }] {
+                let mut a = m.new_session_kind(64, kind);
+                for (i, &t) in tk.iter().enumerate() {
+                    m.forward(&mut a, t, i, i == tk.len() - 1);
+                }
+                let mut b = m.new_session_kind(64, kind);
+                m.forward_batch(&mut b, &tk[..8], 0, false);
+                m.forward_batch(&mut b, &tk[8..], 8, true);
+                assert!(a.kv_kind() == kind && a.kv_q4() == b.kv_q4(), "{kind:?}: blocks differ");
+                assert!(a.logits.iter().zip(&b.logits).all(|(x, y)| x.to_bits() == y.to_bits()), "{kind:?}: logits differ");
+                assert!(a.logits.iter().zip(&f.logits).any(|(x, y)| x != y), "{kind:?}: the cache is not in use");
+            }
+        }
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

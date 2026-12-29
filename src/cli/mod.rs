@@ -25,6 +25,7 @@ pub mod ctx;
 pub mod hfsearch;
 pub mod lineedit;
 pub mod lora_cmd;
+mod lora_join_cmd;
 pub mod linewidth;
 pub mod models;
 pub mod prompt;

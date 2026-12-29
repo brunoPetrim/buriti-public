@@ -22,14 +22,12 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex,
-    },
+    sync::{Arc, Mutex},
 };
 
 use rayon::prelude::*;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use super::{
     gguf::{Dtype, Gguf, TensorInfo, Value},
@@ -80,7 +78,14 @@ pub struct Mat {
 
 impl Mat {
     /// `out[i] += scale * B (A xs[i])` for `n` activations (`xs`: n x in, `out`: n x out).
+    #[cfg(test)]
     pub fn apply(&self, xs: &[f32], n: usize, out: &mut [f32]) {
+        self.apply_gain(1.0, xs, n, out)
+    }
+
+    /// `out[i] += (gain * scale) * B (A xs[i])`: one loaded adapter serves every scale (a70).
+    pub fn apply_gain(&self, gain: f32, xs: &[f32], n: usize, out: &mut [f32]) {
+        let scale = gain * self.scale;
         let (r, din, dout) = (self.rank, self.in_dim, self.out_dim);
         assert!(xs.len() == n * din && out.len() == n * dout, "LoRA: wrong activation or output size");
         // test only: a bug planted on purpose (the batch path sums A x in another order) that the strict tests must catch
@@ -96,7 +101,7 @@ impl Mat {
                 t.extend((0..r).map(|j| dot_f32(&self.a[j * din..(j + 1) * din], x)));
             }
             for (row, v) in o.iter_mut().enumerate() {
-                *v += self.scale * dot_f32(&self.b[row * r..(row + 1) * r], t);
+                *v += scale * dot_f32(&self.b[row * r..(row + 1) * r], t);
             }
         };
         if n == 1 {
@@ -105,13 +110,13 @@ impl Mat {
             t.extend((0..r).map(|j| dot_f32(&self.a[j * din..(j + 1) * din], xs)));
             if dout * r < 1 << 16 {
                 for (row, v) in out.iter_mut().enumerate() {
-                    *v += self.scale * dot_f32(&self.b[row * r..(row + 1) * r], &t);
+                    *v += scale * dot_f32(&self.b[row * r..(row + 1) * r], &t);
                 }
             } else {
                 out.par_chunks_mut(256).enumerate().for_each(|(ci, ch)| {
                     for (k, v) in ch.iter_mut().enumerate() {
                         let row = ci * 256 + k;
-                        *v += self.scale * dot_f32(&self.b[row * r..(row + 1) * r], &t);
+                        *v += scale * dot_f32(&self.b[row * r..(row + 1) * r], &t);
                     }
                 });
             }
@@ -154,14 +159,24 @@ pub struct Info {
 }
 
 /// One loaded adapter file.
-#[allow(dead_code)] // `path` and `user_scale` are kept for diagnostics and the tests
+#[allow(dead_code)] // `user_scale` is kept for diagnostics and the tests
 pub struct Adapter {
     pub path: PathBuf,
+    /// size and modification time of the file when it was read (`stamp`)
+    pub stamp: Option<Stamp>,
     pub user_scale: f32,
     pub info: Info,
     layers: Vec<[Option<Mat>; 7]>,
     /// mixture-of-experts parts (PEFT adapters only): one entry per layer, empty for a GGUF adapter
     moe: Vec<MoeLayer>,
+}
+
+/// Size and modification time of a file: enough to see that an adapter was trained again.
+pub type Stamp = (u64, std::time::SystemTime);
+
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.len(), m.modified().ok()?))
 }
 
 /// The adapted parts of one MoE layer: the router and, per expert, gate, up and down (index 0, 1, 2).
@@ -182,28 +197,159 @@ impl Adapter {
     pub fn expert(&self, layer: usize, e: usize, which: usize) -> Option<&Mat> {
         self.moe.get(layer)?.experts.get(e)?[which].as_ref()
     }
+
+    /// SHA-256 of everything that changes the result: which matrices, their shapes, scales and values. The path is not part of it.
+    fn digest(&self) -> [u8; 32] {
+        let mut mats: Vec<([usize; 3], &Mat)> = Vec::new();
+        for (li, l) in self.layers.iter().enumerate() {
+            mats.extend(l.iter().enumerate().filter_map(|(k, m)| Some(([li, 0, k], m.as_ref()?))));
+        }
+        for (li, l) in self.moe.iter().enumerate() {
+            mats.extend(l.router.as_ref().map(|m| ([li, 1, 0], m)));
+            for (e, x) in l.experts.iter().enumerate() {
+                mats.extend(x.iter().enumerate().filter_map(|(w, m)| Some(([li, 2 + w, e], m.as_ref()?))));
+            }
+        }
+        let parts: Vec<[u8; 32]> = mats
+            .par_iter()
+            .map(|(at, m)| {
+                let mut h = Sha256::new();
+                for v in at.iter().chain([&m.rank, &m.in_dim, &m.out_dim]) {
+                    h.update((*v as u64).to_le_bytes());
+                }
+                h.update(m.scale.to_bits().to_le_bytes());
+                let mut buf = Vec::with_capacity(16384);
+                if !plant70(1) {
+                    for part in m.a.chunks(4096).chain(m.b.chunks(4096)) {
+                        buf.clear();
+                        buf.extend(part.iter().flat_map(|v| v.to_bits().to_le_bytes()));
+                        h.update(&buf);
+                    }
+                }
+                h.finalize().into()
+            })
+            .collect();
+        let mut h = Sha256::new();
+        parts.iter().for_each(|p| h.update(p));
+        h.finalize().into()
+    }
+
+    /// Every matrix of the adapter with the tensor of the base FILE it changes and the first row it changes there (`quantize::join`). The
+    /// engine keeps the parts of a fused matrix apart (Phi-3: q, k, v; gate, up) and numbers the experts; the file has them in one tensor.
+    pub fn parts(&self, base: &Gguf) -> Result<Vec<Part<'_>>, String> {
+        let rows = |name: &str| base.tensors.get(name).and_then(|t| t.dims.get(1)).copied();
+        let missing = |name: &str| coded("err_lora_missing_tensor", &[name], format!("The model has no tensor {name}, which the adapter changes."));
+        let shape = |name: &str| coded("err_lora_shape", &[name], format!("The adapter tensor {name} has an inconsistent shape for this model."));
+        let mut out = Vec::new();
+        for (l, kinds) in self.layers.iter().enumerate() {
+            for (kind, mat) in kinds.iter().enumerate() {
+                let Some(mat) = mat else { continue };
+                let plain = format!("blk.{l}.{}.weight", ALL_KINDS[kind]);
+                let fused_qkv = format!("blk.{l}.attn_qkv.weight");
+                let fused_up = format!("blk.{l}.ffn_up.weight");
+                let (tensor, first_row) = if kind <= V && !base.tensors.contains_key(&plain) && base.tensors.contains_key(&fused_qkv) {
+                    let (qd, kvd) = qkv_split(base, &base_arch(base)).ok_or_else(|| shape(&fused_qkv))?;
+                    let (k, v) = if crate::quantize::join::a70_join_plant(2) { (V, K) } else { (K, V) };
+                    let first = if kind == k { qd } else if kind == v { qd + kvd } else { 0 };
+                    if mat.out_dim != if kind == Q { qd } else { kvd } {
+                        return Err(shape(&fused_qkv));
+                    }
+                    (fused_qkv, first)
+                } else if (kind == GATE || kind == UP && rows(&fused_up) != Some(mat.out_dim)) && !base.tensors.contains_key(&format!("blk.{l}.ffn_gate.weight")) {
+                    // `[gate; up]`: the gate is the first half of the rows (a model with no gate at all has a plain `ffn_up`)
+                    let all = rows(&fused_up).ok_or_else(|| missing(&fused_up))?;
+                    if all != 2 * mat.out_dim {
+                        return Err(shape(&fused_up));
+                    }
+                    (fused_up, if kind == GATE { 0 } else { mat.out_dim })
+                } else {
+                    (plain, 0)
+                };
+                out.push(Part { tensor, first_row, mat });
+            }
+        }
+        for (l, m) in self.moe.iter().enumerate() {
+            if let Some(mat) = &m.router {
+                out.push(Part { tensor: format!("blk.{l}.ffn_gate_inp.weight"), first_row: 0, mat });
+            }
+            for (e, three) in m.experts.iter().enumerate() {
+                for (name, mat) in ["gate", "up", "down"].iter().zip(three) {
+                    if let Some(mat) = mat {
+                        out.push(Part { tensor: format!("blk.{l}.ffn_{name}_exps.weight"), first_row: e * mat.out_dim, mat });
+                    }
+                }
+            }
+        }
+        match out.iter().find(|p| !base.tensors.contains_key(&p.tensor)) {
+            Some(p) => Err(missing(&p.tensor)),
+            None => Ok(out),
+        }
+    }
 }
 
-/// The adapters of a model, applied in order. `key` identifies the set (0 = none): a session whose cache was filled under
-/// another key cannot reuse it.
+/// One matrix of an adapter in the terms of the base file: the rows of `tensor` from `first_row` on get `scale * B A` (see `Adapter::parts`).
+pub struct Part<'a> {
+    pub tensor: String,
+    pub first_row: usize,
+    pub mat: &'a Mat,
+}
+
+/// The adapters applied together, in order, each with its own scale. `key` identifies the set (0 = none): a session whose cache was
+/// filled under another key cannot reuse it. The key comes from the CONTENT of the adapters and the scales (a70), because it also goes
+/// into the files that outlive the program (`prefix_cache.rs`, `crate::convstate`): a counter gave the first adapter of every run the
+/// same number.
 pub struct LoraSet {
-    pub adapters: Vec<Adapter>,
+    parts: Vec<Member>,
     pub key: u64,
 }
 
-static NEXT_KEY: AtomicU64 = AtomicU64::new(1);
+struct Member {
+    adapter: Arc<Adapter>,
+    gain: f32,
+    digest: [u8; 32],
+}
+
+/// An adapter in memory, loaded at scale 1, with its content hash: what a set is made of.
+#[derive(Clone)]
+pub struct Shared {
+    pub adapter: Arc<Adapter>,
+    digest: [u8; 32],
+}
+
+impl Shared {
+    /// `a` must have been loaded with the user scale 1.
+    pub fn new(a: Adapter) -> Shared {
+        let digest = a.digest();
+        Shared { adapter: Arc::new(a), digest }
+    }
+}
 
 impl LoraSet {
-    pub fn new(adapters: Vec<Adapter>) -> LoraSet {
-        LoraSet { adapters, key: NEXT_KEY.fetch_add(1, Ordering::Relaxed) }
+    pub fn new(adapters: Vec<(Shared, f32)>) -> LoraSet {
+        let parts: Vec<Member> = adapters.into_iter().map(|(s, gain)| Member { adapter: s.adapter, gain, digest: s.digest }).collect();
+        let mut h = Sha256::new();
+        for p in &parts {
+            h.update(p.digest);
+            if !plant70(2) {
+                h.update(p.gain.to_bits().to_le_bytes());
+            }
+        }
+        let d: [u8; 32] = h.finalize().into();
+        let key = u64::from_le_bytes(d[..8].try_into().expect("8 bytes")).max(1);
+        LoraSet { parts, key }
+    }
+
+    /// The adapter of `path`, when this set has it (the pool shares it instead of loading it twice).
+    pub fn find(&self, path: &Path) -> Option<Shared> {
+        self.parts.iter().find(|p| p.adapter.path == path).map(|p| Shared { adapter: p.adapter.clone(), digest: p.digest })
     }
 
     /// Adds the branches of every adapter that touches `(layer, kind)` to `out`.
     #[inline]
     pub fn apply(&self, layer: usize, kind: Kind, xs: &[f32], n: usize, out: &mut [f32]) {
-        for a in &self.adapters {
-            if let Some(m) = a.mat(layer, kind) {
-                m.apply(xs, n, out);
+        for p in &self.parts {
+            if let Some(m) = p.adapter.mat(layer, kind) {
+                m.apply_gain(p.gain, xs, n, out);
             }
         }
     }
@@ -211,9 +357,9 @@ impl LoraSet {
     /// Adds the branch of expert `e` (`which`: 0 gate, 1 up, 2 down) of every adapter that adapts it.
     #[inline]
     pub fn apply_expert(&self, layer: usize, e: usize, which: usize, xs: &[f32], n: usize, out: &mut [f32]) {
-        for a in &self.adapters {
-            if let Some(m) = a.expert(layer, e, which) {
-                m.apply(xs, n, out);
+        for p in &self.parts {
+            if let Some(m) = p.adapter.expert(layer, e, which) {
+                m.apply_gain(p.gain, xs, n, out);
             }
         }
     }
@@ -221,15 +367,34 @@ impl LoraSet {
     /// Adds the branch of the router of `layer` (the scores of the experts) of every adapter that adapts it.
     #[inline]
     pub fn apply_router(&self, layer: usize, xs: &[f32], n: usize, out: &mut [f32]) {
-        for a in &self.adapters {
-            if let Some(m) = a.router(layer) {
-                m.apply(xs, n, out);
+        for p in &self.parts {
+            if let Some(m) = p.adapter.router(layer) {
+                m.apply_gain(p.gain, xs, n, out);
             }
         }
     }
 
     pub fn memory_bytes(&self) -> u64 {
-        self.adapters.iter().map(|a| a.info.memory_bytes).sum()
+        self.parts.iter().map(|p| p.adapter.info.memory_bytes).sum()
+    }
+}
+
+/// Planted bugs of the adapters chosen by the request: `BURITI_PLANT_A70_ADAPTERS=<n>`. 1 the key ignores the values of the adapter;
+/// 2 the key ignores the scale; 3 the choice of a request stays for the next one; 4 the slot is chosen without looking at the adapters;
+/// 5 the start shared between requests and 6 the saved conversation use the key of the settings; 7 the warm-up goes on over rows of
+/// another set; 8 a row of a shared pass gets the adapters of the first row; 9 an unknown name is ignored; 10 a path is accepted as a
+/// name; 11 a changed file is not read again; 12 llama-server is not told about the adapters that are off; 13 the copy of the other
+/// conversation is taken back under the wrong set.
+pub(crate) fn plant70(n: u32) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        *P.get_or_init(|| std::env::var("BURITI_PLANT_A70_ADAPTERS").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) == n
+    }
+    #[cfg(not(test))]
+    {
+        let _ = n;
+        false
     }
 }
 
@@ -467,8 +632,9 @@ fn read_values(g: &Gguf, t: &TensorInfo, ty: Dtype) -> Result<Vec<f32>, String> 
 /// Loads an adapter for the own engine and checks it against `base` (the model's GGUF). `user_scale` is the user's scale.
 /// The file is unmapped when this returns.
 pub fn load(path: &Path, base: &Gguf, user_scale: f32) -> Result<Adapter, String> {
+    let stamp = stamp(path); // before the read: a file that changes meanwhile is read again
     if peft::is_peft(path) {
-        return peft::load(path, base, user_scale);
+        return peft::load(path, base, user_scale).map(|a| Adapter { stamp, ..a });
     }
     let h = read_header(path)?;
     let n_layer = check_base(&h, base, true)?;
@@ -506,7 +672,7 @@ pub fn load(path: &Path, base: &Gguf, user_scale: f32) -> Result<Adapter, String
             layers[layer][slot] = Some(Mat { rank: r, in_dim: p.in_dim, out_dim: n, a: a.clone(), b: b[r0 * r..(r0 + n) * r].to_vec(), scale });
         }
     }
-    Ok(Adapter { path: path.to_path_buf(), user_scale, info, layers, moe: Vec::new() })
+    Ok(Adapter { path: path.to_path_buf(), stamp, user_scale, info, layers, moe: Vec::new() })
 }
 
 /// Rows of the fused `attn_qkv` of a base model: (q rows, k or v rows), from its own metadata.

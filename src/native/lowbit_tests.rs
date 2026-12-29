@@ -13,7 +13,7 @@ use crate::native::kernels::{dot_row_q, dot_row_q_impl, dot_row_q_x4, dot_row_q_
 use crate::native::model::Model;
 use crate::native::quant::{dequant_block, dequant_row, dot_row, f16_to_f32};
 
-const FORMATS: [Dtype; 3] = [Dtype::Q1_0, Dtype::Q2_0, Dtype::PTQ1_0];
+const FORMATS: [Dtype; 4] = [Dtype::Q1_0, Dtype::Q2_0, Dtype::PTQ1_0, Dtype::PQ2_0];
 
 /// Where the f16 scale sits in a block (the layout assumption of `lowbit.rs`; the hand blocks below pin it).
 fn d_off(dt: Dtype) -> usize {
@@ -83,6 +83,10 @@ fn spec_block(dt: Dtype, blk: &[u8]) -> Vec<f64> {
             let d = h(0);
             (0..64).map(|j| (((blk[2 + j / 4] >> (2 * (j % 4))) & 3) as i32 - 1) as f64 * d).collect()
         }
+        Dtype::PQ2_0 => {
+            let d = h(0);
+            (0..128).map(|j| (((blk[2 + j / 4] >> (2 * (j % 4))) & 3) as i32 - 1) as f64 * d).collect()
+        }
         Dtype::Q1_0 => {
             let d = h(0);
             (0..128).map(|j| if (blk[2 + j / 8] >> (j % 8)) & 1 == 1 { d } else { -d }).collect()
@@ -109,14 +113,15 @@ fn dequant_one(dt: Dtype, blk: &[u8]) -> Vec<f32> {
 
 // ---- encoders following the quantizers of ggml (round-trip tests and the synthetic models; the engine has no quantizer for these) ----
 
-fn enc_q2(vals: &[f32]) -> Vec<u8> {
-    assert_eq!(vals.len() % 64, 0);
+/// `be` = 64 (Q2_0) or 128 (PQ2_0)
+fn enc_q2(vals: &[f32], be: usize) -> Vec<u8> {
+    assert_eq!(vals.len() % be, 0);
     let mut out = Vec::new();
-    for blk in vals.chunks(64) {
+    for blk in vals.chunks(be) {
         let amax = blk.iter().fold(0f32, |m, v| m.max(v.abs()));
         let id = if amax > 0.0 { 1.0 / amax } else { 0.0 };
         out.extend(f16le(amax));
-        let mut qs = [0u8; 16];
+        let mut qs = vec![0u8; be / 4];
         for (j, v) in blk.iter().enumerate() {
             let q = ((v * id).round() as i32 + 1).clamp(0, 3) as u8;
             qs[j / 4] |= q << ((j % 4) * 2);
@@ -185,7 +190,8 @@ fn enc_ptq(vals: &[f32]) -> Vec<u8> {
 fn encode(dt: Dtype, vals: &[f32]) -> Vec<u8> {
     match dt {
         Dtype::Q1_0 => enc_q1(vals),
-        Dtype::Q2_0 => enc_q2(vals),
+        Dtype::Q2_0 => enc_q2(vals, 64),
+        Dtype::PQ2_0 => enc_q2(vals, 128),
         _ => enc_ptq(vals),
     }
 }
@@ -195,8 +201,8 @@ fn encode(dt: Dtype, vals: &[f32]) -> Vec<u8> {
 // =====================================================================================================================
 
 #[test]
-fn the_types_are_ggml_41_42_and_143_with_the_right_blocks() {
-    for (dt, id, name, block) in [(Dtype::Q1_0, 41u32, "Q1_0", (128usize, 18usize)), (Dtype::Q2_0, 42, "Q2_0", (64, 18)), (Dtype::PTQ1_0, 143, "PTQ1_0", (128, 28))] {
+fn the_types_are_ggml_41_42_142_and_143_with_the_right_blocks() {
+    for (dt, id, name, block) in [(Dtype::Q1_0, 41u32, "Q1_0", (128usize, 18usize)), (Dtype::Q2_0, 42, "Q2_0", (64, 18)), (Dtype::PTQ1_0, 143, "PTQ1_0", (128, 28)), (Dtype::PQ2_0, 142, "PQ2_0", (128, 34))] {
         assert_eq!(dt.ggml_id(), id);
         assert_eq!(dt.block(), block, "{name}");
         assert_eq!(Dtype::NAMES[dt as usize], name);
@@ -236,6 +242,21 @@ fn a_hand_computed_q2_0_block() {
     want[4..8].copy_from_slice(&[1.0, 0.5, 0.0, -0.5]);
     want[60..64].copy_from_slice(&[1.0, 1.0, 1.0, 1.0]);
     assert_eq!(out, want);
+}
+
+#[test]
+fn a70_a_hand_computed_pq2_0_block() {
+    // the block of Q2_0 with 32 bytes of codes: d = 0.5 (f16 0x3800) in the first two bytes, codes 0, 1, 2, 3 mean -d, 0, +d, +2d
+    let mut blk = vec![0x55u8; 34];
+    blk[0..2].copy_from_slice(&0x3800u16.to_le_bytes());
+    blk[2] = 0b11_10_01_00; // elements 0..4
+    blk[18] = 0b00_01_10_11; // elements 64..68: codes 3, 2, 1, 0
+    blk[33] = 0xFF; // elements 124..128
+    let mut want = vec![0f32; 128];
+    want[0..4].copy_from_slice(&[-0.5, 0.0, 0.5, 1.0]);
+    want[64..68].copy_from_slice(&[1.0, 0.5, 0.0, -0.5]);
+    want[124..128].copy_from_slice(&[1.0, 1.0, 1.0, 1.0]);
+    assert_eq!(dequant_one(Dtype::PQ2_0, &blk), want);
 }
 
 #[test]
@@ -289,7 +310,7 @@ fn hand_computed_dot_products() {
         let act = Act::new(dt, &x[..be]).unwrap();
         // all weights -d (a zero block, d = 1 for Q1_0 / PTQ1_0) or 0 (Q2_0 code 1 everywhere)
         let (mut blk, want_w): (Vec<u8>, f64) = match dt {
-            Dtype::Q2_0 => (vec![0x55u8; 18], 0.0),
+            Dtype::Q2_0 | Dtype::PQ2_0 => (vec![0x55u8; dt.block().1], 0.0),
             _ => (vec![0u8; dt.block().1], -1.0),
         };
         blk[d_off(dt)..d_off(dt) + 2].copy_from_slice(&f16le(1.0));
@@ -305,14 +326,15 @@ fn hand_computed_dot_products() {
 #[test]
 fn every_byte_of_a_block_feeds_exactly_its_own_elements() {
     // Q2_0: flipping byte b of qs changes elements 4b..4b+4 (every code c becomes 3 - c, never equal); Q1_0: elements 8b..8b+8
-    for (dt, per_byte) in [(Dtype::Q2_0, 4usize), (Dtype::Q1_0, 8)] {
+    for (dt, per_byte) in [(Dtype::Q2_0, 4usize), (Dtype::PQ2_0, 4), (Dtype::Q1_0, 8)] {
+        let n = dt.block().1 - 2;
         let mut base = vec![0u8; dt.block().1];
         base[0..2].copy_from_slice(&f16le(1.0));
-        for b in 0..16 {
+        for b in 0..n {
             base[2 + b] = (b as u8).wrapping_mul(37).wrapping_add(11);
         }
         let before = dequant_one(dt, &base);
-        for b in 0..16 {
+        for b in 0..n {
             let mut m = base.clone();
             m[2 + b] ^= 0xFF;
             let after = dequant_one(dt, &m);
@@ -417,7 +439,7 @@ fn the_encoders_round_trip_through_the_decoders() {
     }
     // a block of exact ternary values comes back exactly (PTQ1_0 and Q2_0): d = 0.25 is an f16
     let tern: Vec<f32> = (0..128).map(|i| [-0.25f32, 0.0, 0.25][(i * 7 + i / 5) % 3]).collect();
-    for dt in [Dtype::PTQ1_0, Dtype::Q2_0] {
+    for dt in [Dtype::PTQ1_0, Dtype::Q2_0, Dtype::PQ2_0] {
         let mut out = vec![0f32; 128];
         dequant_row(dt, &encode(dt, &tern), &mut out);
         assert_eq!(out, tern, "{dt:?}: ternary data is exact");
@@ -562,7 +584,7 @@ fn a57_lbavx_equals_the_rust_code_bit_for_bit() {
     // on ARM64 the same comparison runs the NEON kernels through the dispatch, on the real instructions
     #[cfg(target_arch = "aarch64")]
     {
-        for (d, plant) in [(Dtype::Q2_0, "BURITI_PLANT_A46_Q2"), (Dtype::Q1_0, "BURITI_PLANT_A46_Q1"), (Dtype::PTQ1_0, "BURITI_PLANT_A46_PTQ")] {
+        for (d, plant) in [(Dtype::Q2_0, "BURITI_PLANT_A46_Q2"), (Dtype::Q1_0, "BURITI_PLANT_A46_Q1"), (Dtype::PTQ1_0, "BURITI_PLANT_A46_PTQ"), (Dtype::PQ2_0, "BURITI_PLANT_A70_BONSAI")] {
             if ["BURITI_FORCE_GENERIC", "BURITI_NO_LOWBIT_NEON", plant].iter().all(|k| std::env::var_os(k).is_none()) {
                 assert!(crate::native::kernels::lowbit_neon_answers(d), "the dispatch must use the NEON kernel of {d:?}");
             }

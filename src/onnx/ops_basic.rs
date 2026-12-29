@@ -511,9 +511,11 @@ pub(crate) fn softmax(node: &Node, x: &Tensor) -> R<Tensor> {
     let dim = x.shape[ax];
     let inner: usize = x.shape[ax + 1..].iter().product();
     let mut out = vec![0f32; v.len()];
-    for o in 0..outer {
+    let block = dim * inner;
+    // one outer block: `v` and `out` start at the block
+    let one = |v: &[f32], out: &mut [f32]| {
         for i in 0..inner {
-            let base = o * dim * inner + i;
+            let base = i;
             let mut mx = f32::NEG_INFINITY;
             for k in 0..dim {
                 mx = mx.max(v[base + k * inner]);
@@ -526,6 +528,16 @@ pub(crate) fn softmax(node: &Node, x: &Tensor) -> R<Tensor> {
             }
             for k in 0..dim {
                 out[base + k * inner] /= sum;
+            }
+        }
+    };
+    if block > 0 {
+        // a70: the blocks are independent, so the threads do not change a bit
+        if outer > 1 && v.len() >= 1 << 16 {
+            out.par_chunks_mut(block).zip(v.par_chunks(block)).for_each(|(o, x)| one(x, o));
+        } else {
+            for (o, x) in out.chunks_mut(block).zip(v.chunks(block)) {
+                one(x, o);
             }
         }
     }
@@ -1233,6 +1245,15 @@ fn mm_kernel(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) 
     if m == 0 || n == 0 {
         return;
     }
+    // a70: the same bits, faster on large matrices
+    if super::mm_fast::worth_it(m, k, n) {
+        return super::mm_fast::mm_blocked(a, b, c, m, k, n);
+    }
+    mm_plain(a, b, c, m, k, n)
+}
+
+/// The plain loop: the reference of the blocked one.
+pub(crate) fn mm_plain(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
     let row = |i: usize, crow: &mut [f32]| {
         let arow = &a[i * k..(i + 1) * k];
         for (p, &av) in arow.iter().enumerate() {

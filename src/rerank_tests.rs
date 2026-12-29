@@ -239,7 +239,7 @@ fn the_catalog_marks_rerankers_as_not_chat_and_not_embedders() {
         assert!(e.rerank && e.embedding && !e.thinking && !e.coding && !e.translation && e.license == "Apache 2.0" && !e.non_commercial, "{id}");
         assert_eq!(e.sha256.len(), 64);
     }
-    assert!(find("qwen3-reranker-0.6b").unwrap().native && !find("bge-reranker-v2-m3").unwrap().native);
+    assert!(find("qwen3-reranker-0.6b").unwrap().native && find("bge-reranker-v2-m3").unwrap().native);
     assert!(!find("qwen3-reranker-4b").unwrap().native && crate::catalog::native_state(find("qwen3-reranker-4b").unwrap()) == "experimental");
     assert!(!find("qwen3-reranker-8b").unwrap().native && crate::catalog::native_state(find("qwen3-reranker-8b").unwrap()) == "experimental");
     assert!(CATALOG.iter().filter(|e| e.rerank).count() == 4);

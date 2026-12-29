@@ -36,6 +36,11 @@ pub fn clean_mode(raw: &str) -> String {
 /// is gone; the model looks at it between windows and inside the decoder.
 pub trait SpeechBackend: Send + Sync {
     fn transcribe(&self, samples: &[f32], opt: &DecodeOptions, cancel: &dyn Fn() -> bool) -> Result<NativeTranscript, String>;
+
+    /// `transcribe` with what only Cohere Transcribe takes (`cohere.rs`); another model has no such choice.
+    fn transcribe_styled(&self, samples: &[f32], opt: &DecodeOptions, _style: super::cohere::Style, cancel: &dyn Fn() -> bool) -> Result<NativeTranscript, String> {
+        self.transcribe(samples, opt, cancel)
+    }
 }
 
 impl SpeechBackend for NativeWhisper {
@@ -44,11 +49,17 @@ impl SpeechBackend for NativeWhisper {
     }
 }
 
-/// Opens the model file of a Whisper model; the real one reads the ggml `.bin`, the tests give a fake.
+/// Opens the model file of a Whisper model, or the folder of Cohere Transcribe; the real one reads the ggml `.bin` or the safetensors, the
+/// tests give a fake.
 pub type Loader = Arc<dyn Fn(&Path) -> Result<Arc<dyn SpeechBackend>, String> + Send + Sync>;
 
 pub fn real_loader() -> Loader {
-    Arc::new(|p: &Path| NativeWhisper::load(p).map(|w| Arc::new(w) as Arc<dyn SpeechBackend>))
+    Arc::new(|p: &Path| {
+        if p.is_dir() {
+            return crate::native::cohere_asr::CohereAsr::load(p).map(|m| Arc::new(m) as Arc<dyn SpeechBackend>);
+        }
+        NativeWhisper::load(p).map(|w| Arc::new(w) as Arc<dyn SpeechBackend>)
+    })
 }
 
 /// Which engine answers one request.

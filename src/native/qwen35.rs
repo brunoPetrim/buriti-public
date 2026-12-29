@@ -214,6 +214,8 @@ pub(super) struct Q35 {
     chunk: usize,
     /// A68: the multi-token-prediction block of the file, used only to propose tokens (`qwen35_mtp.rs`)
     pub(super) mtp: Option<Box<mtp::Head>>,
+    /// A70 (Ternary Bonsai 2): the weights of the file are rotated and their inputs need the matching transform (`hadamard.rs`); only on the trunk, `mm35` reads it there
+    had: Option<crate::native::hadamard::Had>,
 }
 
 /// What a layer pass reads and writes besides the residual stream: the KV rows of the layers of one `Q35` and its recurrent state. The trunk
@@ -991,6 +993,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
     }
     let (key_dim, value_dim) = (s * h_k, s * h_v);
     let conv_dim = 2 * key_dim + value_dim;
+    let had = crate::native::hadamard::Had::load(&g, h_v, h_k)?;
 
     let tok = Tokenizer::from_gguf(&g)?;
     let n_vocab = tok.vocab_size();
@@ -1146,8 +1149,9 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
     }
 
     let inv_freq: Vec<f32> = (0..n_rot / 2).map(|i| theta.powf(-(2.0 * i as f32) / n_rot as f32)).collect();
-    let geometry = |layers: Vec<Q35Layer>| Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone(), interleave, ff_scratch: n_ff_sh, lfm: false, n_embd, n_swa: 0, inv_freq_swa: Vec::new(), chunk: super::gemma4::RING_CHUNK, mtp: None };
+    let geometry = |layers: Vec<Q35Layer>| Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone(), interleave, ff_scratch: n_ff_sh, lfm: false, n_embd, n_swa: 0, inv_freq_swa: Vec::new(), chunk: super::gemma4::RING_CHUNK, mtp: None, had: None };
     let mut q35 = geometry(layers);
+    q35.had = had;
     q35.mtp = head.map(|h| Box::new(h.finish(&geometry)));
     Ok(Model {
         cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert, n_expert_used, moe_norm: is_moe, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
@@ -1178,6 +1182,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         nh: None,
         nc: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
+        kv_q4: std::sync::atomic::AtomicBool::new(false),
     })
 }
 
@@ -1411,7 +1416,7 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
     // planted 251: they take a second base like LFM3
     let inv_freq_swa = if is_l3 { if planted(202) { inv_freq.clone() } else { base_freqs(theta_swa) } } else if n_swa > 0 { if planted(251) { base_freqs(theta * 4.0) } else { inv_freq.clone() } } else { Vec::new() };
     // `s`, `h_k`, `h_v` and the Gated DeltaNet widths are unused by this family; `h_k`/`h_v` are 1 so the shared scratch arithmetic never divides by zero
-    let q35 = Q35 { layers, s: 0, h_k: 1, h_v: 1, conv_k, conv_dim: 0, key_dim: 0, value_dim: 0, inv_freq: inv_freq.clone(), interleave: false, ff_scratch: n_ff, lfm: true, n_embd, n_swa, inv_freq_swa, chunk: super::gemma4::RING_CHUNK, mtp: None };
+    let q35 = Q35 { layers, s: 0, h_k: 1, h_v: 1, conv_k, conv_dim: 0, key_dim: 0, value_dim: 0, inv_freq: inv_freq.clone(), interleave: false, ff_scratch: n_ff, lfm: true, n_embd, n_swa, inv_freq_swa, chunk: super::gemma4::RING_CHUNK, mtp: None, had: None };
     Ok(Model {
         cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert, n_expert_used, moe_norm: route.norm, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
         tok,
@@ -1441,6 +1446,7 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         nh: None,
         nc: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
+        kv_q4: std::sync::atomic::AtomicBool::new(false),
     })
 }
 
@@ -1535,7 +1541,13 @@ impl Model {
     }
 
     /// `out[i] = W xs[i]` for the `n` rows of `xs`: `matvec` for one, `matmat` for a batch.
+    /// A rotated weight (`Q35::had`) gets the transformed input, computed once per `ac.clear()` and shared by the products over the same `xs`.
     fn mm35(&self, t: &Tensor, xs: &[f32], n: usize, out: &mut [f32], ac: &mut ActCache) {
+        if let Some(h) = self.q35.as_ref().and_then(|q| q.had.as_ref()).filter(|h| h.folds(t.off)) {
+            let (x, inner) = ac.rotated(|| h.input(t.off, xs, t.cols));
+            assert_eq!(x.len(), xs.len(), "the cached transform belongs to another input");
+            return if n == 1 { self.matvec(t, x, out, inner) } else { self.matmat(t, x, n, t.rows, out) };
+        }
         if n == 1 {
             self.matvec(t, xs, out, ac);
         } else {
@@ -1578,7 +1590,11 @@ impl Model {
         }
         let mut x = vec![0.0f32; n * n_embd];
         for (i, &tok) in tokens.iter().enumerate() {
-            dequant_row(self.embd.dtype, self.embd.row(mm, tok as usize), &mut x[i * n_embd..(i + 1) * n_embd]);
+            let row = &mut x[i * n_embd..(i + 1) * n_embd];
+            dequant_row(self.embd.dtype, self.embd.row(mm, tok as usize), row);
+            if let Some(h) = &q.had {
+                h.embed(row);
+            }
         }
         self.forward_layers(q, &mut LayerCx { ctx: s.ctx, g4_base: &mut s.g4_base, k: &mut s.k, v: &mut s.v, rec: &mut rec }, &mut x, start, n);
         rec.cur.len = start + n;
@@ -1606,7 +1622,11 @@ impl Model {
         if want_logits {
             let t0 = ph_start();
             rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
-            self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
+            if crate::native::hadamard::plant() == 5 {
+                self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default()); // planted 5: the output head without the transform
+            } else {
+                self.mm35(&self.output, &s.xn, 1, &mut s.logits, &mut ActCache::default());
+            }
             ph_end(t0, 9);
         }
     }

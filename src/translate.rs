@@ -14,7 +14,7 @@
 //!
 //! a64: two kinds of model. The chat kind (TranslateGemma) gets a long written instruction; the `seq2seq` kind (MADLAD-400, an
 //! encoder-decoder, `src/native/seq2seq/`) gets the plain text and the target language, translates sentence by sentence and reports its
-//! progress (`buriti_progress`). `seq2seq::engine::TranslationEngine` picks the engine from the header of the file.
+//! progress (`buriti_progress`). Hy-MT3 (a70) is a chat model with the short instruction of its card (`translate_hymt`). `seq2seq::engine::TranslationEngine` picks the engine from the header of the file.
 
 use std::{
     collections::HashMap,
@@ -45,6 +45,7 @@ use crate::{
     errcode::coded,
     native::model::seq2seq,
     server::{active, Shared},
+    translate_hymt,
     translate_typed::{instruction, lang_name},
 };
 
@@ -94,6 +95,8 @@ pub struct TrModel {
     pub key: String,
     /// an encoder-decoder translation model (sentence by sentence, plain text) instead of a chat model with an instruction
     pub seq2seq: bool,
+    /// Hy-MT3 (`translate_hymt`): a chat model with its own short instruction and its own list of languages
+    pub hymt: bool,
 }
 
 /// The catalog entries that are encoder-decoder models.
@@ -112,7 +115,7 @@ fn is_madlad_file(name: &str) -> bool {
     l.ends_with(".gguf") && l.contains("madlad400") && l.contains("-mt")
 }
 
-/// Catalog entries with `translation: true` plus installed local files named `translategemma*` or `madlad400*-mt*` that no entry covers.
+/// Catalog entries with `translation: true` plus installed local files named `translategemma*`, `madlad400*-mt*` or `hy-mt3*` that no entry covers.
 pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
     let mut out: Vec<TrModel> = crate::catalog::CATALOG
         .iter()
@@ -126,6 +129,7 @@ pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
             desc: e.desc.to_string(),
             key: e.id.to_string(),
             seq2seq: is_seq2seq_id(e.id),
+            hymt: translate_hymt::is_id(e.id),
         })
         .collect();
     if let Ok(rd) = std::fs::read_dir(models_dir) {
@@ -133,16 +137,17 @@ pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().to_string();
-                let madlad = is_madlad_file(&name);
-                ((is_translategemma_file(&name) || madlad) && !out.iter().any(|m| m.file == name)).then(|| TrModel {
+                let (madlad, hymt) = (is_madlad_file(&name), translate_hymt::is_file(&name));
+                ((is_translategemma_file(&name) || madlad || hymt) && !out.iter().any(|m| m.file == name)).then(|| TrModel {
                     id: name.clone(),
                     name: name.clone(),
                     size: e.metadata().map(|m| m.len()).unwrap_or(0),
                     file: name,
                     installed: true,
                     desc: String::new(),
-                    key: if madlad { "madlad400-3b-mt" } else { "translategemma-4b" }.to_string(),
+                    key: if hymt { translate_hymt::ID } else if madlad { "madlad400-3b-mt" } else { "translategemma-4b" }.to_string(),
                     seq2seq: madlad,
+                    hymt,
                 })
             })
             .collect();
@@ -174,7 +179,8 @@ pub async fn models_handler(State(st): State<Shared>) -> Json<Value> {
         .map(|m| json!({ "id": m.id, "name": m.name, "file": m.file, "size": m.size, "installed": m.installed, "desc": m.desc,
             "tiers": crate::translate_tiers::table_json(&m.key), "tier_cutoff": if m.key == "translategemma-4b" { json!((f64::from(crate::translate_tiers::CUTOFF_4B) * 100.0).round() / 100.0) } else { Value::Null },
             // a64: what the page needs to know about the other kind (the languages it has; the ones probably learned without parallel text)
-            "seq2seq": m.seq2seq, "langs": if m.seq2seq { json!(seq2seq::langs::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else { Value::Null },
+            "seq2seq": m.seq2seq, "plain": m.hymt,
+            "langs": if m.seq2seq { json!(seq2seq::langs::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else if m.hymt { json!(translate_hymt::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else { Value::Null },
             "weak_langs": if m.seq2seq { json!(seq2seq::langs::NO_PARALLEL) } else { Value::Null } }))
         .collect();
     Json(json!({ "models": items, "max_chars": MAX_CHARS }))
@@ -279,6 +285,8 @@ pub async fn handler(State(st): State<Shared>, Json(body): Json<Value>) -> Resul
     let message = if tm.seq2seq {
         let beams = body.get("beams").and_then(Value::as_u64).map_or(1, |b| b.clamp(1, seq2seq::run::MAX_BEAMS as u64) as usize);
         seq2seq_message(&source, &target, &text, beams).map_err(bad)?
+    } else if tm.hymt {
+        ChatMsg { role: "user".into(), content: translate_hymt::prompt(&source, &target, &text).map_err(bad)? }
     } else {
         ChatMsg { role: "user".into(), content: build_prompt(&source, &target, &text).map_err(bad)? }
     };

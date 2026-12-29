@@ -10,8 +10,11 @@
 //!   warm-up and constant / linear / cosine decay (`lr_at`), global gradient-norm clipping (`clip_global_norm`).
 //! - The loop `train`: batches, loss log through a callback, a cancel flag (checked between examples; a cancelled step changes
 //!   nothing), a step limit (pause), a non-finite loss or gradient stops the run WITHOUT touching the parameters.
-//! - Checkpoints (`save_checkpoint`, `load_checkpoint`): the adapter parameters AND the optimizer state (m, v), the step, the epoch
-//!   and the position in the epoch, a checksum and a fingerprint of the settings and the data; written to a temporary file and
+//! - The best epoch (A70-TRAIN): after every epoch the validation loss is computed and the parameters of the epoch with the lowest one are kept
+//!   (`Best`, `note_valid`); the export writes THOSE, not the last ones, and a run can end early after N epochs without a gain (`stop_early`).
+//!   Without validation examples the last state is exported, as before.
+//! - Checkpoints (`save_checkpoint`, `load_checkpoint`): the adapter parameters AND the optimizer state (m, v), the best epoch so far, the step,
+//!   the epoch and the position in the epoch, a checksum and a fingerprint of the settings and the data; written to a temporary file and
 //!   renamed. A run resumed from a checkpoint is bit-identical to an uninterrupted run (the shuffle depends only on seed and
 //!   epoch, never on a stream that would have to be saved).
 //! - Export: `export_adapter_gguf` writes the file llama.cpp and the own engine load (`general.type = adapter`, `adapter.type =
@@ -565,6 +568,34 @@ fn eval_loss(cx: Cx, m: &TModel, ex: &[Example], hc: &HeadCfg) -> f64 {
 // 4. The training loop
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// The parameters of the epoch with the lowest validation loss so far.
+#[derive(Clone, Debug)]
+struct Best {
+    /// 1-based epoch
+    epoch: u64,
+    loss: f64,
+    p: Vec<f32>,
+}
+
+/// Takes the validation loss of epoch `epoch` (1-based): the parameters are kept when it is the lowest so far. A tie keeps the earlier epoch
+/// (less trained, nothing lost); a loss that is not a number never wins. Returns whether it is a new best. Planted bug A70 4: a later epoch always wins.
+fn note_valid(best: &mut Option<Best>, epoch: u64, loss: f64, p: &[f32]) -> bool {
+    if !loss.is_finite() {
+        return false;
+    }
+    let gain = best.as_ref().is_none_or(|b| loss < b.loss) || crate::lora_data::a70_plant(4);
+    if gain {
+        *best = Some(Best { epoch, loss, p: p.to_vec() });
+    }
+    gain
+}
+
+/// Has the run gone `patience` finished epochs without a lower validation loss? 0 = never stop early. Without a best epoch (no validation
+/// examples) it never stops. It depends only on the state, so a resumed run decides the same. Planted bug A70 3.
+fn stop_early(best: &Option<Best>, epochs_done: u64, patience: u64) -> bool {
+    patience > 0 && !crate::lora_data::a70_plant(3) && best.as_ref().is_some_and(|b| epochs_done >= b.epoch + patience)
+}
+
 /// Everything that changes during a run and must survive a restart.
 #[derive(Clone, Debug)]
 struct TrainState {
@@ -577,12 +608,18 @@ struct TrainState {
     p: Vec<f32>,
     m: Vec<f32>,
     v: Vec<f32>,
+    /// finished epochs whose validation loss was computed (an epoch end can be left without one by a pause; the resumed run computes it first)
+    evaluated: u64,
+    /// the validation loss of the last evaluated epoch
+    last_valid: Option<f64>,
+    /// the best epoch so far (None: no validation examples, or no epoch finished yet)
+    best: Option<Best>,
 }
 
 impl TrainState {
     fn fresh(p: Vec<f32>) -> TrainState {
         let n = p.len();
-        TrainState { step: 0, epoch: 0, cursor: 0, p, m: vec![0.0; n], v: vec![0.0; n] }
+        TrainState { step: 0, epoch: 0, cursor: 0, p, m: vec![0.0; n], v: vec![0.0; n], evaluated: 0, last_valid: None, best: None }
     }
 }
 
@@ -755,16 +792,19 @@ fn fingerprint(cfg: &TrainCfg, ex: &[Example], n_params: usize) -> u64 {
     fnv_bytes(FNV0, &b.0)
 }
 
-const CKPT_MAGIC: &[u8; 8] = b"BLRACK01";
-const CKPT_HEADER: usize = 8 + 5 * 8;
+const CKPT_MAGIC: &[u8; 8] = b"BLRACK02";
+const CKPT_HEADER: usize = 8 + 9 * 8;
 
-/// The bytes of a checkpoint: magic, fingerprint, step, epoch, cursor, parameter count, then p, m, v as f32 (little endian), then the
-/// FNV-1a checksum of everything before it. Planted bug 12: `v` is saved as zeros.
+/// The bytes of a checkpoint: magic, fingerprint, step, epoch, cursor, parameter count, evaluated epochs, best epoch (0 = none), best loss and last
+/// validation loss (bits of an f64, NaN = none), then p, m, v as f32 (little endian), then the parameters of the best epoch when there is one, then
+/// the FNV-1a checksum of everything before it. Planted bugs: 12 `v` is saved as zeros; A70 2: the best epoch is not saved.
 fn checkpoint_bytes(st: &TrainState, fp: u64, plant: u32) -> Vec<u8> {
     let n = st.p.len();
-    let mut b = Vec::with_capacity(CKPT_HEADER + 12 * n + 8);
+    let best = st.best.as_ref().filter(|_| !crate::lora_data::a70_plant(2));
+    let mut b = Vec::with_capacity(CKPT_HEADER + 16 * n + 8);
     b.extend_from_slice(CKPT_MAGIC);
-    for x in [fp, st.step, st.epoch, st.cursor as u64, n as u64] {
+    let bits = |x: Option<f64>| x.unwrap_or(f64::NAN).to_bits();
+    for x in [fp, st.step, st.epoch, st.cursor as u64, n as u64, st.evaluated, best.map_or(0, |x| x.epoch), bits(best.map(|x| x.loss)), bits(st.last_valid)] {
         b.extend_from_slice(&x.to_le_bytes());
     }
     for x in &st.p {
@@ -776,6 +816,11 @@ fn checkpoint_bytes(st: &TrainState, fp: u64, plant: u32) -> Vec<u8> {
     for x in &st.v {
         let y = if plant == 12 { 0.0f32 } else { *x };
         b.extend_from_slice(&y.to_le_bytes());
+    }
+    if let Some(x) = best {
+        for y in &x.p {
+            b.extend_from_slice(&y.to_le_bytes());
+        }
     }
     let h = fnv_bytes(FNV0, &b);
     b.extend_from_slice(&h.to_le_bytes());
@@ -814,7 +859,9 @@ fn parse_checkpoint(b: &[u8], fp: u64, n_params: usize, n_examples: usize, plant
     if n != n_params {
         return Err(format!("the checkpoint holds {n} parameters, this adapter has {n_params}"));
     }
-    if b.len() != CKPT_HEADER + 12 * n + 8 {
+    let best_epoch = rd_u64(b, 56);
+    let per_param = if best_epoch > 0 { 16 } else { 12 };
+    if b.len() != CKPT_HEADER + per_param * n + 8 {
         return Err("the checkpoint is truncated or has the wrong size".to_string());
     }
     let body = b.len() - 8;
@@ -829,6 +876,7 @@ fn parse_checkpoint(b: &[u8], fp: u64, n_params: usize, n_examples: usize, plant
         return Err("the checkpoint position is outside the data".to_string());
     }
     let off = CKPT_HEADER;
+    let num = |at: usize| Some(f64::from_bits(rd_u64(b, at))).filter(|x| !x.is_nan());
     Ok(TrainState {
         step: if plant == 14 { 0 } else { rd_u64(b, 16) },
         epoch: if plant == 15 { 0 } else { rd_u64(b, 24) },
@@ -836,6 +884,9 @@ fn parse_checkpoint(b: &[u8], fp: u64, n_params: usize, n_examples: usize, plant
         p: rd_f32s(b, off, n),
         m: rd_f32s(b, off + 4 * n, n),
         v: rd_f32s(b, off + 8 * n, n),
+        evaluated: rd_u64(b, 48),
+        last_valid: num(72),
+        best: if best_epoch > 0 { num(64).map(|loss| Best { epoch: best_epoch, loss, p: rd_f32s(b, off + 12 * n, n) }) } else { None },
     })
 }
 
@@ -1020,6 +1071,11 @@ fn export_adapter_gguf(path: &Path, arch: &str, alpha: f32, lora: &[LayerLora], 
 
 /// `export_adapter_gguf` with the layout of the architecture (the fused Phi-3 names). Refuses the architectures the trainer does not cover.
 fn export_adapter_gguf_with(path: &Path, lay: &ExportLayout, alpha: f32, lora: &[LayerLora], ty: ExpType, plant: u32) -> Result<(), String> {
+    export_adapter_gguf_noted(path, lay, alpha, lora, ty, plant, None)
+}
+
+/// `export_adapter_gguf_with`, and the file says which epoch it holds (`buriti.lora.*` keys; other programs ignore them).
+fn export_adapter_gguf_noted(path: &Path, lay: &ExportLayout, alpha: f32, lora: &[LayerLora], ty: ExpType, plant: u32, note: Option<(&product::Kept, Option<f64>)>) -> Result<(), String> {
     let arch = lay.arch.as_str();
     if !COVERED_ARCHS.contains(&arch) {
         return Err(format!("adapters are written for {} models only, not \"{arch}\"", COVERED_ARCHS.join(", ")));
@@ -1038,6 +1094,18 @@ fn export_adapter_gguf_with(path: &Path, lay: &ExportLayout, alpha: f32, lora: &
     kv.str("general.type", "adapter");
     kv.str("adapter.type", "lora");
     kv.f32("adapter.lora.alpha", alpha_w);
+    if let Some((k, loss)) = note {
+        kv.u32("buriti.lora.epochs_run", k.epochs_run as u32);
+        // 0 = the last state (there were no validation examples to choose by)
+        kv.u32("buriti.lora.kept_epoch", k.epoch as u32);
+        if let Some(l) = loss {
+            kv.f32("buriti.lora.loss_valid", l as f32);
+        }
+        if let Some(l) = k.loss_last {
+            kv.f32("buriti.lora.loss_valid_last", l as f32);
+        }
+        kv.u32("buriti.lora.stopped_early", k.stopped_early as u32);
+    }
     write_atomic(path, &gguf_file_bytes(&kv, &ts))
 }
 
@@ -1360,7 +1428,16 @@ pub(crate) mod product {
         pub ctx: usize,
         pub batch: usize,
         pub seed: u64,
+        /// stop after this many epochs in a row without a lower validation loss (0 = always run every epoch); means nothing without validation examples
+        pub early_stop: usize,
     }
+
+    /// The patience used when the person does not choose one. The validation set is a tenth of the data, often a handful of examples, so its loss
+    /// jumps: one or two epochs without a gain are ordinary, three in a row are not. It can only end a run of five epochs or more (the best is epoch
+    /// 1 at the earliest), so the three modes of the screen (1, 2 and 3 epochs) always run to their end.
+    pub const EARLY_STOP: usize = 3;
+    /// The largest patience accepted (the largest number of epochs).
+    pub const EARLY_STOP_MAX: usize = 20;
 
     /// What `inspect` found out about a model and a data set (the data tokenized with the model's own template).
     #[derive(Clone, Debug)]
@@ -1489,12 +1566,27 @@ pub(crate) mod product {
         pub checkpoint: bool,
         /// `loss_valid` was computed just now (not carried over from an earlier epoch)
         pub valid_fresh: bool,
+        /// the epoch with the lowest validation loss so far (1-based, 0 = none yet): the one that would be exported now
+        pub best_epoch: u64,
+        pub best_loss: Option<f64>,
+    }
+
+    /// Which state of a finished run is in the adapter file.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Kept {
+        /// 1-based epoch whose parameters were exported; 0 = the last state (no validation examples to choose by)
+        pub epoch: u64,
+        /// epochs that were really run (fewer than asked after an early stop)
+        pub epochs_run: u64,
+        /// the validation loss of the last epoch run (compare it with the `loss_valid` of the kept one)
+        pub loss_last: Option<f64>,
+        pub stopped_early: bool,
     }
 
     #[derive(Clone, Debug)]
     pub enum RunEnd {
-        /// every step done and the adapter written to `out_dir/adapter.gguf`
-        Done { steps: u64, loss_train: Option<f64>, loss_valid: Option<f64>, examples: usize },
+        /// the training is over and the adapter written to `out_dir/adapter.gguf`; `loss_valid` is the one of the exported epoch
+        Done { steps: u64, loss_train: Option<f64>, loss_valid: Option<f64>, examples: usize, kept: Kept },
         /// the cancel flag was seen; a checkpoint at `step` was written
         Interrupted { step: u64 },
     }
@@ -1534,7 +1626,8 @@ pub(crate) mod product {
         let cx = Cx { par: true };
         let mut m = tmodel_from_gguf(&g, p.rank, p.alpha, p.seed)?;
         let np = param_count(&m.lora);
-        let fp = fingerprint(&cfg, &ex, np);
+        // the validation examples choose what is exported, so a checkpoint of a run with other ones is another run
+        let fp = fingerprint(&cfg, &ex, np) ^ fingerprint(&cfg, &vex, np).rotate_left(1);
         let total = cfg.total_steps(ex.len());
         let spe = cfg.steps_per_epoch(ex.len()).max(1);
         let mut st = if spec.ckpt_path.is_file() && !crate::lora_data::plant(38) { load_checkpoint(&spec.ckpt_path, fp, np, ex.len(), 0)? } else { TrainState::fresh(flatten_params(&m.lora)) };
@@ -1542,14 +1635,30 @@ pub(crate) mod product {
         let t0 = Instant::now();
         let step0 = st.step;
         let mut last_loss: Option<f64> = None;
-        let mut last_valid: Option<f64> = None;
+        let validating = !vex.is_empty() && !crate::lora_data::plant(40);
+        let patience = p.early_stop as u64;
         let every = spec.ckpt_every.clamp(1, CKPT_EVERY_MAX);
         up.phase = "training";
         up.steps = total;
         up.step = st.step;
+        // a pause can fall exactly on an epoch end, before its validation: it is done first, or that epoch could never be the kept one
+        if validating && st.cursor == 0 && st.epoch > st.evaluated && !crate::lora_data::a70_plant(5) {
+            validate_epoch(cx, &mut m, &vex, &cfg, &mut st)?;
+            save_checkpoint(&spec.ckpt_path, &st, fp, 0)?;
+            up.epoch = st.epoch;
+            up.valid_fresh = true;
+        }
+        up.loss_valid = st.last_valid;
+        (up.best_epoch, up.best_loss) = best_of(&st);
         on(&up);
+        up.valid_fresh = false;
+        let mut stopped_early = false;
         loop {
             if st.step >= total {
+                break;
+            }
+            if stop_early(&st.best, st.epoch, patience) {
+                stopped_early = true;
                 break;
             }
             let secs = t0.elapsed().as_secs_f64();
@@ -1565,6 +1674,7 @@ pub(crate) mod product {
                     let n = (s.step - step0).max(1) as f64;
                     let per = secs / n;
                     let pos_per_step = cfg.batch_size as f64 * avg_len;
+                    let (best_epoch, best_loss) = best_of(s);
                     on(&Update {
                         phase: "training",
                         step: s.step,
@@ -1577,6 +1687,8 @@ pub(crate) mod product {
                         eta_s: Some((per * (total - s.step) as f64).round() as u64),
                         checkpoint: false,
                         valid_fresh: false,
+                        best_epoch,
+                        best_loss,
                     });
                 };
                 train(cx, &mut m, &ex, &cfg, &mut st, cancel, Some(chunk), &mut cb)
@@ -1591,11 +1703,11 @@ pub(crate) mod product {
             }
             let epoch_end = st.step % spe == 0;
             let mut valid_fresh = false;
-            if epoch_end && !vex.is_empty() && !crate::lora_data::plant(40) {
-                load_params(&mut m.lora, &st.p)?;
-                last_valid = Some(eval_loss(cx, &m, &vex, &cfg.head));
+            if epoch_end && validating {
+                validate_epoch(cx, &mut m, &vex, &cfg, &mut st)?;
                 valid_fresh = true;
             }
+            let (best_epoch, best_loss) = best_of(&st);
             // the chunk is the checkpoint interval (at most `every` steps, about `CKPT_SECS` seconds, never across an epoch end); the
             // last state is written too, so a failed export can be retried from the checkpoint
             save_checkpoint(&spec.ckpt_path, &st, fp, 0)?;
@@ -1608,20 +1720,67 @@ pub(crate) mod product {
                 epoch: (st.step.saturating_sub(1) / spe + 1).min(p.epochs as u64),
                 epochs: p.epochs as u64,
                 loss_train: last_loss,
-                loss_valid: last_valid,
+                loss_valid: st.last_valid,
                 tokens_per_s: if per > 0.0 { cfg.batch_size as f64 * avg_len / per } else { 0.0 },
                 eta_s: Some((per * (total - st.step) as f64).round() as u64),
                 checkpoint: true,
                 valid_fresh,
+                best_epoch,
+                best_loss,
             });
         }
         up.phase = "saving";
         up.step = st.step;
+        up.epoch = st.epoch;
+        up.loss_valid = st.last_valid;
+        (up.best_epoch, up.best_loss) = best_of(&st);
         on(&up);
-        load_params(&mut m.lora, &st.p)?;
+        let mut kept = Kept { epoch: 0, epochs_run: st.epoch, loss_last: st.last_valid, stopped_early };
+        let mut loss_valid = st.last_valid;
+        // planted bug A70 1: the last state is exported while the report still names the best epoch
+        match &st.best {
+            Some(b) => {
+                kept.epoch = b.epoch;
+                loss_valid = Some(b.loss);
+                load_params(&mut m.lora, if crate::lora_data::a70_plant(1) { &st.p } else { &b.p })?;
+            }
+            None => load_params(&mut m.lora, &st.p)?,
+        }
         std::fs::create_dir_all(&spec.out_dir).map_err(|e| format!("could not create {}: {e}", spec.out_dir.display()))?;
-        export_adapter_gguf_with(&spec.out_dir.join(if crate::lora_data::plant(39) { "adapter.bin" } else { "adapter.gguf" }), &ExportLayout::of(&c, &arch), p.alpha, &m.lora, ExpType::F32, 0)?;
-        Ok(RunEnd::Done { steps: st.step, loss_train: last_loss, loss_valid: last_valid, examples: ex.len() })
+        export_adapter_gguf_noted(&spec.out_dir.join(if crate::lora_data::plant(39) { "adapter.bin" } else { "adapter.gguf" }), &ExportLayout::of(&c, &arch), p.alpha, &m.lora, ExpType::F32, 0, Some((&kept, loss_valid)))?;
+        Ok(RunEnd::Done { steps: st.step, loss_train: last_loss, loss_valid, examples: ex.len(), kept })
+    }
+
+    /// The loss of an adapter file on `data`, by the trainer's own forward: the test of "which epoch is in the file".
+    #[cfg(test)]
+    pub(super) fn loss_of_adapter(base: &Path, adapter: &Path, data: &[crate::lora_data::Example], p: &Params) -> Result<f64, String> {
+        let g = Gguf::open(base)?;
+        let (c, n_layer, vocab) = real_cfg(&g)?;
+        let tok = crate::native::tokenizer::Tokenizer::from_gguf(&g)?;
+        let mk = turn_markers(&g, &tok)?;
+        let sup = tok.tool_support();
+        let chats = data.iter().map(|e| Ok(tok.chat_prompt(&to_msgs(&sup, e)?))).collect::<Result<Vec<Vec<u32>>, String>>()?;
+        let (ex, _) = make_examples(&chats, &mk, p.ctx, vocab)?;
+        let mut m = tmodel_from_gguf(&g, p.rank, p.alpha, p.seed)?;
+        let ad = lora_io::load(adapter, &g, 1.0)?;
+        let (layers, scale) = lora_from_adapter(&ad, &c, n_layer)?;
+        m.lora = layers;
+        m.scale = scale;
+        Ok(eval_loss(Cx { par: true }, &m, &ex, &HeadCfg::standard(c.d)))
+    }
+
+    fn best_of(st: &TrainState) -> (u64, Option<f64>) {
+        st.best.as_ref().map_or((0, None), |b| (b.epoch, Some(b.loss)))
+    }
+
+    /// The validation loss of the epoch that has just ended, written into the state (with the parameters, when it is the lowest so far).
+    fn validate_epoch(cx: Cx, m: &mut TModel, vex: &[Example], cfg: &TrainCfg, st: &mut TrainState) -> Result<(), String> {
+        load_params(&mut m.lora, &st.p)?;
+        let loss = eval_loss(cx, m, vex, &cfg.head);
+        st.evaluated = st.epoch;
+        st.last_valid = Some(loss).filter(|l| l.is_finite());
+        note_valid(&mut st.best, st.epoch, loss, &st.p);
+        Ok(())
     }
 
     /// The adapter in the Hugging Face PEFT layout, as a zip of its two files (`adapter_model.safetensors`, `adapter_config.json`).
@@ -1820,7 +1979,12 @@ fn rec_eq(a: &LogRec, b: &LogRec) -> bool {
 }
 
 fn state_eq(a: &TrainState, b: &TrainState) -> bool {
-    a.step == b.step && a.epoch == b.epoch && a.cursor == b.cursor && f32_bits_eq(&a.p, &b.p) && f32_bits_eq(&a.m, &b.m) && f32_bits_eq(&a.v, &b.v)
+    let best = match (&a.best, &b.best) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x.epoch == y.epoch && x.loss.to_bits() == y.loss.to_bits() && f32_bits_eq(&x.p, &y.p),
+        _ => false,
+    };
+    a.step == b.step && a.epoch == b.epoch && a.cursor == b.cursor && f32_bits_eq(&a.p, &b.p) && f32_bits_eq(&a.m, &b.m) && f32_bits_eq(&a.v, &b.v) && best && a.evaluated == b.evaluated && a.last_valid.map(f64::to_bits) == b.last_valid.map(f64::to_bits)
 }
 
 fn max_abs_logits(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
@@ -2780,7 +2944,7 @@ fn a24_base(f: &lt::Files) -> std::path::PathBuf {
 }
 
 fn a24_params() -> product::Params {
-    product::Params { rank: 4, alpha: 8.0, lr: 2e-2, epochs: 4, ctx: 96, batch: 2, seed: 3 }
+    product::Params { rank: 4, alpha: 8.0, lr: 2e-2, epochs: 4, ctx: 96, batch: 2, seed: 3, early_stop: 0 }
 }
 
 fn a24_spec(base: &Path, f: &lt::Files, tag: &str) -> product::RunSpec {
@@ -2826,7 +2990,7 @@ fn a24_product_trains_resumes_from_its_checkpoint_bit_identically_and_exports() 
     let mut ups: Vec<product::Update> = Vec::new();
     let end = product::run(&spec_a, &never, &mut |u| ups.push(u.clone())).expect("run A");
     match end {
-        product::RunEnd::Done { steps, loss_train, loss_valid, examples } => {
+        product::RunEnd::Done { steps, loss_train, loss_valid, examples, kept: _ } => {
             assert_eq!((steps, examples), (20, 10));
             assert!(loss_train.is_some_and(|l| l.is_finite()) && loss_valid.is_some_and(|l| l.is_finite()), "{loss_train:?} {loss_valid:?}");
         }
@@ -2928,6 +3092,11 @@ fn a24_product_exports_peft_and_compares_the_base_with_the_adapter() {
     assert!(a3.is_empty() && b3.is_empty());
 }
 }
+
+/// A70-TRAIN: which epoch is exported, the early stop, and both across a pause.
+#[cfg(test)]
+#[path = "lora_best_tests.rs"]
+mod best_tests;
 
 /// A25-LORAARCH: the trainer and the export on more architectures (Llama 3 factors, Gemma 3, Phi-3, Granite 4.2, SmolLM3).
 #[cfg(test)]

@@ -706,7 +706,7 @@ mod kv_q8 {
         let tk = toks(23);
         assert!(!m.new_session(64).kv_is_q8(), "the default must stay f16");
         assert!(!m.set_kv_type("f16") && !m.new_session(64).kv_is_q8());
-        assert!(!m.set_kv_type("q4_0") && !m.new_session(64).kv_is_q8(), "unknown values mean f16");
+        assert!(!m.set_kv_type("q4_1") && !m.new_session(64).kv_is_q8(), "unknown values mean f16");
         assert!(m.set_kv_type("q8_0") && m.new_session(64).kv_is_q8());
         m.set_kv_type("f16");
         let (f, _) = both(&m, &tk, false);
@@ -815,5 +815,261 @@ Along the way, memory was always the scarce resource: programmers counted bytes,
             all_kl += kl;
         }
         eprintln!("ALL: {all_pts} points, top-1 agree {all_agree}/{all_pts} ({:.1}%), mean |dlogprob| {:.4}, max {:.4}, mean KL {:.5}", 100.0 * all_agree as f64 / all_pts as f64, all_sum / (all_pts * 5) as f64, all_max, all_kl / all_pts as f64);
+    }
+}
+
+// ------------------------------------------------------------------ 4-bit KV cache (`kv_type = "q4_0"`, `kvq4.rs`)
+
+mod kv_q4 {
+    use super::*;
+    use crate::native::kvq4::{KvKind, Q4Blk};
+
+    /// Four layers (local, global, local, global), GQA 2:1, a window of 5, and a head size of 64, the smallest that is rotated.
+    const SPEC64: Spec = Spec { n_layer: 4, n_embd: 64, n_head: 4, n_kv: 2, hd: 64, n_ff: 96, window: 5 };
+    const KINDS: [KvKind; 2] = [KvKind::Q4 { rot: false }, KvKind::Q4 { rot: true }];
+
+    /// Runs `f` on the synthetic model and removes its file after the model let go of it (an open mapping cannot be removed on Windows).
+    fn with_model(seed: u64, tag: &str, f: impl FnOnce(&Model)) {
+        let w = weights(SPEC64, seed);
+        let path = tmp_path(tag);
+        write_model(SPEC64, &w, &path);
+        let m = Model::load_with(&path, false).expect("load the synthetic Gemma 2");
+        f(&m);
+        drop(m);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn one_by_one(m: &Model, tk: &[u32], kind: KvKind) -> Session {
+        let mut a = m.new_session_kind(64, kind);
+        for (i, &t) in tk.iter().enumerate() {
+            m.forward(&mut a, t, i, i == tk.len() - 1);
+        }
+        a
+    }
+
+    fn same_logits(a: &Session, b: &Session) -> bool {
+        a.logits.iter().zip(&b.logits).all(|(x, y)| x.to_bits() == y.to_bits())
+    }
+
+    /// Batches and single tokens write the same blocks and give the same logits, with and without the rotation.
+    #[test]
+    fn a70_kvq4_batch_equals_sequential_strict() {
+        with_model(33, "kvq4-batch", check_batch_equals_sequential_strict);
+    }
+
+    fn check_batch_equals_sequential_strict(m: &Model) {
+        let tk = toks(23);
+        for kind in KINDS {
+            let a = one_by_one(m, &tk, kind);
+            let mut b = m.new_session_kind(64, kind);
+            let mut i = 0;
+            for chunk in [8usize, 3, tk.len() - 11] {
+                m.forward_batch(&mut b, &tk[i..i + chunk], i, i + chunk == tk.len());
+                i += chunk;
+            }
+            assert_eq!((a.kv_kind(), b.kv_kind()), (kind, kind));
+            assert!(a.k.iter().chain(&a.v).all(|l| l.is_empty()) && a.kq.iter().chain(&a.vq).all(|l| l.is_empty()));
+            assert!(same_logits(&a, &b), "{kind:?}: batch logits differ from token by token");
+            assert!(a.kv_q4() == b.kv_q4(), "{kind:?}: blocks differ");
+            let n = tk.len() * SPEC64.n_kv * SPEC64.hd / 32;
+            assert!(a.kv_q4().0.iter().chain(a.kv_q4().1).all(|l| l[..n].iter().any(|b| b.d != 0) && l[n..].iter().all(|b| *b == Q4Blk::ZERO)));
+        }
+        // several sequences in one pass (`forward_multi`): the same as each alone
+        if m.multi_supported() {
+            for kind in KINDS {
+                let mut ss: Vec<Session> = [9usize, 14].iter().map(|&n| one_by_one(m, &tk[..n], kind)).collect();
+                {
+                    let mut refs: Vec<&mut Session> = ss.iter_mut().collect();
+                    m.forward_multi(&mut refs, &[tk[9], tk[14]], &[9, 14]);
+                }
+                for (s, n) in ss.iter().zip([10usize, 15]) {
+                    let alone = one_by_one(m, &tk[..n], kind);
+                    assert!(same_logits(s, &alone) && s.kv_q4() == alone.kv_q4(), "{kind:?}: a sequence of {n} tokens");
+                }
+            }
+        }
+    }
+
+    /// Chosen only by `set_kv_type("q4_0")`, 18 bytes per 32 values, near f16 but not equal to it.
+    #[test]
+    fn a70_kvq4_is_opt_in_close_to_f16_and_smaller() {
+        with_model(5, "kvq4-close", check_is_opt_in_close_to_f16_and_smaller);
+    }
+
+    fn check_is_opt_in_close_to_f16_and_smaller(m: &Model) {
+        let tk = toks(23);
+        assert_eq!(m.new_session(64).kv_kind(), KvKind::F16);
+        assert!(m.set_kv_type("q4_0") && matches!(m.new_session(64).kv_kind(), KvKind::Q4 { .. }) && !m.new_session(64).kv_is_q8());
+        assert!(m.set_kv_type("q8_0") && m.new_session(64).kv_kind() == KvKind::Q8);
+        assert!(!m.set_kv_type("f16") && m.new_session(64).kv_kind() == KvKind::F16);
+        let f = one_by_one(m, &tk, KvKind::F16);
+        let far = |q: &Session| f.logits.iter().zip(&q.logits).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        let largest = f.logits.iter().fold(0f32, |a, v| a.max(v.abs()));
+        let q8 = far(&one_by_one(m, &tk, KvKind::Q8));
+        for kind in KINDS {
+            let q = one_by_one(m, &tk, kind);
+            let d = far(&q);
+            eprintln!("synthetic Gemma 2, {kind:?}: max |logit - f16| = {d:.3e} (q8_0 {q8:.3e}, largest logit {largest:.2})");
+            assert!(d > q8, "{kind:?}: 4 bits cannot be nearer than 8");
+            assert!(d < 0.5 * largest.max(1.0), "{kind:?} is too far from f16: {d}");
+            assert_eq!(q.kv_bytes() * 64, f.kv_bytes() * 18);
+        }
+    }
+
+    /// What the saved conversations and the prefix cache copy: the blocks themselves; a session of another type refuses them.
+    #[test]
+    fn a70_kvq4_export_and_import_keep_every_block() {
+        with_model(5, "kvq4-export", check_export_and_import_keep_every_block);
+    }
+
+    fn check_export_and_import_keep_every_block(m: &Model) {
+        let tk = toks(23);
+        for kind in KINDS {
+            let a = one_by_one(m, &tk, kind);
+            let rows = a.prefix_kv_rows().expect("a plain session");
+            assert_eq!(rows.iter().sum::<usize>() * 2, SPEC64.n_layer * 2 * SPEC64.n_kv * SPEC64.hd * 18 / 32);
+            let bytes = a.prefix_kv_export(&rows, tk.len());
+            let mut b = m.new_session_kind(64, kind);
+            assert!(b.prefix_kv_import(&rows, tk.len(), &bytes) && a.kv_q4() == b.kv_q4(), "{kind:?}: a block changed");
+            for other in [KvKind::F16, KvKind::Q8] {
+                let mut c = m.new_session_kind(64, other);
+                assert!(!c.prefix_kv_import(&rows, tk.len(), &bytes), "{other:?} took the blocks of {kind:?}");
+            }
+        }
+        // rotated or not: the layout is the same, so the identity of the file has to tell them apart
+        m.set_kv_type("q4_0");
+        let q4 = m.prefix_arch();
+        m.set_kv_type("q8_0");
+        let q8 = m.prefix_arch();
+        m.set_kv_type("f16");
+        assert!(q4 != q8 && q4 != m.prefix_arch() && q8 != m.prefix_arch());
+    }
+
+    #[derive(Clone, Copy, Default)]
+    struct Stat {
+        points: usize,
+        agree: usize,
+        kl: f64,
+        worst: f64,
+        top5: f64,
+    }
+
+    impl Stat {
+        fn add(&mut self, f: &[f32], q: &[f32]) {
+            let best = |l: &[f32]| l.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |x| x.0);
+            let mut idx: Vec<usize> = (0..f.len()).collect();
+            idx.select_nth_unstable_by(4, |&a, &b| f[b].total_cmp(&f[a]));
+            let kl = f.iter().zip(q).map(|(a, b)| (a.exp() as f64) * (*a as f64 - *b as f64)).sum::<f64>();
+            self.points += 1;
+            self.agree += usize::from(best(f) == best(q));
+            self.kl += kl;
+            self.worst = self.worst.max(kl);
+            self.top5 += idx[..5].iter().map(|&t| (f[t] - q[t]).abs() as f64).sum::<f64>() / 5.0;
+        }
+
+        fn merge(&mut self, o: &Stat) {
+            self.points += o.points;
+            self.agree += o.agree;
+            self.kl += o.kl;
+            self.worst = self.worst.max(o.worst);
+            self.top5 += o.top5;
+        }
+
+        fn line(&self) -> String {
+            let n = self.points.max(1) as f64;
+            format!("{:>4} points, top-1 {:>5.1}%, mean KL {:.5}, worst KL {:.4}, mean |dlogprob| of the f16 top-5 {:.4}", self.points, 100.0 * self.agree as f64 / n, self.kl / n, self.worst, self.top5 / n)
+        }
+    }
+
+    fn log_softmax(l: &[f32]) -> Vec<f32> {
+        let mx = l.iter().cloned().fold(f32::MIN, f32::max);
+        let z: f64 = l.iter().map(|x| ((x - mx) as f64).exp()).sum();
+        l.iter().map(|x| x - mx - z.ln() as f32).collect()
+    }
+
+    /// Long natural texts that are in the repository: English prose, Portuguese sentences of the interface, Rust code.
+    fn long_texts() -> Vec<(&'static str, String)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let pt: Vec<String> = read("web/lang/pt.js")
+            .lines()
+            .filter_map(|l| l.split_once("\":\"").map(|(_, v)| v.trim_end().trim_end_matches(',').trim_end_matches('"').replace("\\n", " ").replace("\\\"", "\"")))
+            .filter(|v| v.len() > 80)
+            .collect();
+        vec![("en", read("README.md")), ("pt", pt.join("\n")), ("code", read("src/native/quant.rs"))]
+    }
+
+    /// Real model: q8_0 and q4_0 (rotated and not) against the f16 cache on the same long texts: KL divergence and top-1 agreement
+    /// after every 32 tokens and over the last 32 tokens one by one, the memory, and the time of each type (the types take turns inside
+    /// one process). `BURITI_TEST_MODEL=<file.gguf>[;<file.gguf>] [BURITI_KV_LONG=4000] <test exe> a70_kvq4_real --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore]
+    fn a70_kvq4_real() {
+        for path in std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL (several: separated by ;)").split(';').filter(|p| !p.is_empty()) {
+            real_one(path);
+        }
+    }
+
+    fn real_one(path: &str) {
+        const STEP: usize = 32;
+        const LAST: usize = 32;
+        let want: usize = std::env::var("BURITI_KV_LONG").ok().and_then(|v| v.parse().ok()).unwrap_or(4000);
+        let m = Model::load(std::path::Path::new(path)).expect("load the model");
+        assert!(m.supports_kv_q8(), "this model cannot use a block cache (head_dim {})", m.cfg.head_dim);
+        let rotates = crate::native::kvq4::can_rotate(m.cfg.head_dim);
+        let mut kinds = vec![("f16", KvKind::F16), ("q8_0", KvKind::Q8), ("q4_0 plain", KvKind::Q4 { rot: false })];
+        if rotates {
+            kinds.push(("q4_0 rotated", KvKind::Q4 { rot: true }));
+        }
+        eprintln!("=== {path}\nhead size {}, {} KV heads, {} layers{}", m.cfg.head_dim, m.cfg.n_kv, m.cfg.n_layer, if rotates { "" } else { "; this head size is never rotated" });
+        let ranges = [("up to 512", 512usize), ("513 to 2000", 2000), ("above 2000", usize::MAX)];
+        let mut total = vec![Stat::default(); kinds.len()];
+        for (name, text) in long_texts() {
+            let mut ids = m.tok.encode_plain(&text);
+            if let Some(b) = m.tok.bos() {
+                ids.insert(0, b);
+            }
+            ids.truncate(want.max(128).min(m.cfg.n_ctx_train));
+            let fill = ids.len() - LAST;
+            let mut ss: Vec<Session> = kinds.iter().map(|(_, k)| m.new_session_kind(ids.len(), *k)).collect();
+            assert!(ss.iter().zip(&kinds).all(|(s, (_, k))| s.kv_kind() == *k));
+            let mut stats = vec![[Stat::default(); 3]; kinds.len()];
+            let mut secs = vec![[0f64; 2]; kinds.len()];
+            // (start, end) of every step: batches over the text, then single tokens
+            let steps: Vec<(usize, usize)> = (0..fill).step_by(STEP).map(|i| (i, (i + STEP).min(fill))).chain((fill..ids.len()).map(|i| (i, i + 1))).collect();
+            for (n, &(i, end)) in steps.iter().enumerate() {
+                let single = i >= fill;
+                for o in 0..kinds.len() {
+                    let v = (o + n) % kinds.len(); // no type is always first
+                    let t = std::time::Instant::now();
+                    if single {
+                        m.forward(&mut ss[v], ids[i], i, true);
+                    } else {
+                        m.forward_batch(&mut ss[v], &ids[i..end], i, true);
+                    }
+                    secs[v][usize::from(single)] += t.elapsed().as_secs_f64();
+                }
+                let f = log_softmax(&ss[0].logits);
+                let r = ranges.iter().position(|(_, hi)| end <= *hi).unwrap_or(2);
+                for v in 1..kinds.len() {
+                    stats[v][r].add(&f, &log_softmax(&ss[v].logits));
+                }
+            }
+            eprintln!("--- {name}: {} tokens", ids.len());
+            for (v, (kind, _)) in kinds.iter().enumerate() {
+                let (pre, dec) = (fill as f64 / secs[v][0], LAST as f64 / secs[v][1]);
+                eprintln!("{kind:>13}: cache {:.1} MB, prompt {pre:.1} tok/s, one by one at the end {dec:.1} tok/s", ss[v].kv_bytes() as f64 / 1e6);
+                for (r, (label, _)) in ranges.iter().enumerate() {
+                    if stats[v][r].points > 0 {
+                        eprintln!("{:>13}  {label:>12}: {}", "", stats[v][r].line());
+                        total[v].merge(&stats[v][r]);
+                    }
+                }
+            }
+        }
+        eprintln!("--- ALL TEXTS, against f16");
+        for (v, (kind, _)) in kinds.iter().enumerate().skip(1) {
+            eprintln!("KVQ4 {kind:>13}: {}", total[v].line());
+        }
     }
 }

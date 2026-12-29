@@ -21,7 +21,7 @@
   // which text key to show for a failed call (status and the OpenAI-shaped error of the server); "ts_failed" carries the server's message
   function errorKey(status, error) {
     const e = error && typeof error === "object" ? error : { message: String(error == null ? "" : error) };
-    const m = String(e.message || "").toLowerCase(), code = String(e.code || "");
+    const m = String(e.message || "").toLowerCase(), code = String(e.code || e.type || ""); // the server puts the word in `type` and sends `code: null`
     if (status === 413) return "ts_toolarge";
     if (status === 409 && code === "model_not_ready") return "ts_not_ready";
     if (m.includes("does not accept audio") || m.includes("need the whisper")) return "ts_no_engine";

@@ -7,6 +7,8 @@
 //!
 //! Without ARM hardware the tests run this logic on the emulator (`neon_emu.rs`). On a real ARM CPU `active()` compares the kernel with
 //! the Rust code at first use, and a difference sends only `Q2_0` back to the Rust code.
+//!
+//! `PQ2_0` (a70: the same codes, one scale for 128 weights) has its own row function, `dot_mode_pq`, with its own self-test and switch (`active_pq`).
 
 use super::*;
 
@@ -95,6 +97,68 @@ unsafe fn dot_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f3
     acc
 }
 
+/// Bytes of a block of `PQ2_0`: the scale and 32 bytes of codes (128 weights).
+const PB: usize = 34;
+
+/// One row of `PQ2_0` blocks times `N` activations: the two halves of a block are read as two blocks of `Q2_0` with the same scale.
+#[inline(always)]
+unsafe fn dot_pq_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    let nb = row.len() / PB;
+    for x in &a {
+        assert!(x.q.len() >= nb * 128 && x.d.len() >= nb * 4, "the activation is shorter than the row");
+    }
+    let half = if crate_plant() == 14 { 0 } else { 16 }; // planted 14: the first half read twice
+    let mut acc = [0f32; N];
+    let p = row.as_ptr();
+    for i in 0..nb {
+        let (w0, w1) = (weights(p.add(i * PB), 0), weights(p.add(i * PB + half), 0));
+        let dw = vdupq_n_f32(f16_at(row, i * PB));
+        for k in 0..N {
+            let x = a[k].q.as_ptr().add(i * 128);
+            let (s0, s1) = (dot32::<DP>(w0[0], w0[1], x), dot32::<DP>(w0[2], w0[3], x.add(32)));
+            let (s2, s3) = (dot32::<DP>(w1[0], w1[1], x.add(64)), dot32::<DP>(w1[2], w1[3], x.add(96)));
+            let s = vpaddq_s32(vpaddq_s32(s0, s1), vpaddq_s32(s2, s3));
+            let v = vmulq_f32(vmulq_f32(dw, vld1q_f32(a[k].d.as_ptr().add(i * 4))), vcvtq_f32_s32(s));
+            acc[k] = acc[k] + vgetq_lane_f32::<0>(v) + vgetq_lane_f32::<1>(v) + vgetq_lane_f32::<2>(v) + vgetq_lane_f32::<3>(v);
+        }
+    }
+    acc
+}
+
+/// The planted defect of the a70 kernels (`BURITI_PLANT_A70_BONSAI`); read here because this file is also type-checked outside the crate.
+#[inline(always)]
+fn crate_plant() -> u32 {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A70_BONSAI").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    }
+    #[cfg(not(test))]
+    0
+}
+
+#[inline(never)]
+unsafe fn dot_pq_legacy<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_pq_g::<false, N>(row, a)
+}
+
+#[inline(never)]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+unsafe fn dot_pq_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_pq_g::<true, N>(row, a)
+}
+
+/// `dot_mode` for `PQ2_0`.
+///
+/// # Safety
+/// As `dot_mode`.
+pub unsafe fn dot_mode_pq<const N: usize>(mode: Mode, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    match mode {
+        Mode::Legacy => dot_pq_legacy::<N>(row, a),
+        Mode::Dotprod => dot_pq_dp::<N>(row, a),
+    }
+}
+
 #[inline(never)]
 unsafe fn dot_legacy<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     dot_g::<false, N>(row, a)
@@ -150,6 +214,53 @@ pub fn self_test(mode: Mode, tamper: impl Fn(f32) -> f32) -> bool {
         }
     }
     true
+}
+
+/// `self_test` for `PQ2_0`.
+pub fn self_test_pq(mode: Mode, tamper: impl Fn(f32) -> f32) -> bool {
+    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s >> 20
+    };
+    for nb in 1..=5usize {
+        let mut row: Vec<u8> = (0..nb * PB).map(|_| next() as u8).collect();
+        for b in row.chunks_exact_mut(PB) {
+            b[1] = 0x28 | (b[1] & 3); // a finite f16 scale, about 1/32
+        }
+        let acts: Vec<Act> = (0..8).map(|_| Act::new(Dtype::PQ2_0, &(0..nb * 128).map(|_| (next() % 20001) as f32 / 10000.0 - 1.0).collect::<Vec<f32>>()).expect("quantized format")).collect();
+        let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+        let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+        // SAFETY: the callers pass a mode whose instructions exist (ARM64) or are emulated (tests).
+        let (g8, g4) = unsafe { (dot_mode_pq::<8>(mode, &row, r8), dot_mode_pq::<4>(mode, &row, r4)) };
+        for k in 0..8 {
+            let want = super::super::dot_row_q_impl(Dtype::PQ2_0, &row, r8[k]);
+            let g1 = tamper(unsafe { dot_mode_pq::<1>(mode, &row, [r8[k]]) }[0]);
+            if !want.is_finite() || g1.to_bits() != want.to_bits() || g8[k].to_bits() != want.to_bits() || (k < 4 && g4[k].to_bits() != want.to_bits()) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// `active` for `PQ2_0`.
+#[cfg(target_arch = "aarch64")]
+pub fn active_pq() -> Option<Mode> {
+    static M: std::sync::OnceLock<Option<Mode>> = std::sync::OnceLock::new();
+    *M.get_or_init(|| {
+        if std::env::var("BURITI_NO_LOWBIT_NEON").is_ok_and(|v| !matches!(v.trim(), "" | "0")) || crate_plant() == 12 {
+            return None;
+        }
+        let mode = active_mode();
+        if self_test_pq(mode, |v| v) {
+            return Some(mode);
+        }
+        eprintln!("[native] warning: the NEON kernel of PQ2_0 failed the self-test; this format uses the generic path (slower)");
+        None
+    })
 }
 
 /// The mode the kernel runs in, decided once per process; `None` = the Rust code: the self-test failed, `BURITI_NO_LOWBIT_NEON=1`
@@ -251,6 +362,24 @@ mod tests {
                 let x = act(|i| if i == j { 1.0 } else { 0.0 }, 64);
                 let got = unsafe { dot_mode::<1>(mode, &row, [&x]) }[0];
                 let want = [-0.5f32, 0.0, 0.5, 1.0][j % 4];
+                assert!((got - want).abs() < 1e-5, "{mode:?} weight {j}: {got} vs {want}");
+            }
+        }
+    }
+
+    /// PQ2_0: random rows for 1, 4 and 8 activations against the Rust code, the self-test refuses one wrong bit, and by hand: weight `j` alone, with the
+    /// scale 0.5 and every byte holding the weights -1, 0, 1, 2, except the last byte (all 2).
+    #[test]
+    fn a70_neon_pq2_equals_the_rust_code_and_the_weights_by_hand() {
+        let mut row = vec![0b11_10_01_00u8; PB];
+        (row[0], row[1], row[33]) = (0x00, 0x38, 0xFF);
+        for mode in modes() {
+            assert!(self_test_pq(mode, |v| v), "{mode:?}");
+            assert!(!self_test_pq(mode, |v| f32::from_bits(v.to_bits() ^ 1)), "{mode:?}: one wrong bit must be refused");
+            for j in 0..128 {
+                let x = Act::new(Dtype::PQ2_0, &(0..128).map(|i| if i == j { 1.0 } else { 0.0 }).collect::<Vec<f32>>()).expect("quantized format");
+                let got = unsafe { dot_mode_pq::<1>(mode, &row, [&x]) }[0];
+                let want = if j >= 124 { 1.0 } else { [-0.5f32, 0.0, 0.5, 1.0][j % 4] };
                 assert!((got - want).abs() < 1e-5, "{mode:?} weight {j}: {got} vs {want}");
             }
         }

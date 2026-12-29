@@ -4,8 +4,10 @@
 
 #![allow(dead_code)]
 
+use super::clock;
+use super::fused;
 use super::ops::{Op, Work};
-use crate::gpu::device::{GpuBuffer, GpuDevice, Step};
+use crate::gpu::device::{GpuBuffer, GpuDevice, RunTiming, Step};
 use crate::gpu::kernels::grid_2d;
 use crate::gpu::select::AdapterSelector;
 use std::collections::HashMap;
@@ -32,6 +34,9 @@ pub const SHADERS: [(&str, &str); 14] = [
     ("adam", include_str!("shaders/adam.wgsl")),
 ];
 
+/// The kernels of the fused program that have one form (`proj` and `back` are assembled in `fused.rs`). Compiled only when that program is asked for.
+pub const FUSED_SHADERS: [(&str, &str); 3] = [("rank", include_str!("shaders/rank.wgsl")), ("grad", include_str!("shaders/grad.wgsl")), ("add3", include_str!("shaders/add3.wgsl"))];
+
 /// The device with the compiled kernels.
 pub struct GpuCtx {
     pub dev: Arc<GpuDevice>,
@@ -55,12 +60,19 @@ impl GpuStore {
     }
 }
 
-fn grid(w: Work, maxg: u32) -> Result<[u32; 3], String> {
+pub fn grid(w: Work, maxg: u32) -> Result<[u32; 3], String> {
     match w {
         Work::Elems(n) => grid_2d((n as u64).div_ceil(64).max(1), maxg),
         Work::Rows(r) => grid_2d(r.max(1) as u64, maxg),
         Work::Tiles { m, n } => {
             let (x, y) = (n.div_ceil(16).max(1) as u64, m.div_ceil(16).max(1) as u64);
+            if x > maxg as u64 || y > maxg as u64 {
+                return Err(format!("a product of {m} x {n} does not fit in a {maxg} x {maxg} grid of tiles"));
+            }
+            Ok([x as u32, y as u32, 1])
+        }
+        Work::Blocks { m, mb, n, nb } => {
+            let (x, y) = (n.div_ceil(nb).max(1) as u64, m.div_ceil(mb).max(1) as u64);
             if x > maxg as u64 || y > maxg as u64 {
                 return Err(format!("a product of {m} x {n} does not fit in a {maxg} x {maxg} grid of tiles"));
             }
@@ -72,13 +84,42 @@ fn grid(w: Work, maxg: u32) -> Result<[u32; 3], String> {
 impl GpuCtx {
     /// Opens (or shares) the device the selector names and compiles every kernel. Errors are plain text (the caller falls back to the CPU).
     pub fn open(selector: &str) -> Result<GpuCtx, String> {
-        let dev = GpuDevice::shared(&AdapterSelector::parse(selector))?;
+        GpuCtx::with_device(GpuDevice::shared(&AdapterSelector::parse(selector))?)
+    }
+
+    pub fn with_device(dev: Arc<GpuDevice>) -> Result<GpuCtx, String> {
         let mut pipes = HashMap::new();
         for (name, src) in SHADERS {
             let key = format!("lora_gpu.{name}");
             pipes.insert(name, dev.pipeline(&key, src, "main")?);
         }
         Ok(GpuCtx { dev, pipes })
+    }
+
+    pub fn pipe(&self, kernel: &str) -> Result<&wgpu::ComputePipeline, String> {
+        self.pipes.get(kernel).map(|p| &**p).ok_or_else(|| format!("no kernel named {kernel}"))
+    }
+
+    /// Compiles the kernels of the fused program, `proj` and `back` in the given variants (`fused::VARIANTS`).
+    pub fn set_fused(&mut self, proj: &str, back: &str) -> Result<(), String> {
+        for (name, src) in FUSED_SHADERS {
+            // every shared value is written before it is read, so the clear of the shared memory is off
+            let p = self.dev.pipeline_opts(&format!("lora_gpu.{name}"), src, "main", false)?;
+            self.pipes.insert(name, p);
+        }
+        let p = self.dev.pipeline_opts(&format!("lora_gpu.proj.{proj}"), &fused::proj_wgsl(proj), "main", fused::zero_init(proj))?;
+        self.pipes.insert("proj", p);
+        let p = self.dev.pipeline_opts(&format!("lora_gpu.back.{back}"), &fused::back_wgsl(back), "main", fused::zero_init(back))?;
+        self.pipes.insert("back", p);
+        Ok(())
+    }
+
+    /// Replaces the kernel `name` (the planted shader bugs of the tests).
+    #[cfg(test)]
+    pub fn set_kernel(&mut self, name: &'static str, tag: &str, wgsl: &str) -> Result<(), String> {
+        let p = self.dev.pipeline_opts(&format!("lora_gpu.{name}.{tag}"), wgsl, "main", false)?;
+        self.pipes.insert(name, p);
+        Ok(())
     }
 
     /// Zero-filled buffers of the given sizes (floats).
@@ -111,7 +152,11 @@ impl GpuCtx {
     }
 
     pub fn read(&self, store: &GpuStore, id: usize, n: usize) -> Result<Vec<f32>, String> {
-        self.dev.read_back_f32(store.get(id), n, RUN_TIMEOUT)
+        clock::note(|t| {
+            t.submits += 1;
+            t.waits += 1;
+        });
+        clock::span(|t| &mut t.wait, || self.dev.read_back_f32(store.get(id), n, RUN_TIMEOUT))
     }
 
     /// Runs the ops in order inside one compute pass (storage writes of one dispatch are visible to the next one) and waits.
@@ -119,6 +164,22 @@ impl GpuCtx {
         if ops.is_empty() {
             return Ok(());
         }
+        let t0 = std::time::Instant::now();
+        let run = self.time_ops(ops, store, 1)?;
+        let all = t0.elapsed().as_secs_f64();
+        clock::note(|t| {
+            t.dispatches += ops.len() as u64;
+            t.submits += 1;
+            t.waits += 1;
+            t.wait += run.wall_seconds;
+            t.encode += (all - run.wall_seconds).max(0.0);
+            t.gpu += run.gpu_seconds.unwrap_or(0.0);
+        });
+        Ok(())
+    }
+
+    /// `run_ops` with the whole list repeated, and its timing.
+    pub fn time_ops(&self, ops: &[Op], store: &GpuStore, repeat: u32) -> Result<RunTiming, String> {
         let maxg = self.dev.caps.max_compute_workgroups_per_dimension;
         let mut params: Vec<GpuBuffer> = Vec::with_capacity(ops.len());
         for op in ops {
@@ -130,12 +191,11 @@ impl GpuCtx {
         }
         let mut steps: Vec<Step> = Vec::with_capacity(ops.len());
         for (op, pb) in ops.iter().zip(params.iter()) {
-            let pipe = self.pipes.get(op.kernel()).ok_or_else(|| format!("no kernel named {}", op.kernel()))?;
+            let pipe = self.pipe(op.kernel())?;
             let mut bufs: Vec<&GpuBuffer> = op.bufs().iter().map(|&i| store.get(i)).collect();
             bufs.push(pb);
-            steps.push(Step { pipeline: &**pipe, buffers: bufs, groups: grid(op.work(), maxg)? });
+            steps.push(Step { pipeline: pipe, buffers: bufs, groups: grid(op.work(), maxg)? });
         }
-        self.dev.run_steps(&steps, 1, RUN_TIMEOUT)?;
-        Ok(())
+        self.dev.run_steps(&steps, repeat, RUN_TIMEOUT)
     }
 }

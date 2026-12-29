@@ -65,7 +65,7 @@ pub fn parts(a: &Arch, ctx: u32, engine: EngineKind) -> Vec<Part> {
             vec![part("full", a.kv_full * ctx * 2), part("window", a.kv_local * local * 2), part("state", a.state_bytes * if plant() == 3 { 1 } else { 2 })]
         }
         EngineKind::Native => {
-            let cache = crate::native::kvq8::plan_bytes(a.own_kv_elements() * ctx * 2, a.kv_q8);
+            let cache = a.kv_kind().plan_bytes(a.own_kv_elements() * ctx * 2);
             let cache = if a.mla_latent > 0 && plant() == 1 { cache * 2 } else { cache };
             vec![part(if a.mla_latent > 0 { "latent" } else { "full" }, cache), part("state", a.state_bytes * if plant() == 3 { 1 } else { 2 })]
         }
@@ -112,7 +112,7 @@ pub fn conversation_json(model: &str, a: &Arch, ctx: u32, engine: EngineKind, pl
         "model": model,
         "engine": if matches!(engine, EngineKind::Native) { "native" } else { "llama" },
         "ctx": ctx,
-        "kv": if a.kv_q8 { "q8_0" } else { "f16" },
+        "kv": a.kv_kind().name(),
         "moe": a.moe,
         "rows": rows.iter().map(|p| json!({ "kind": p.kind, "bytes": p.bytes })).collect::<Vec<_>>(),
         "total": total,
@@ -122,9 +122,9 @@ pub fn conversation_json(model: &str, a: &Arch, ctx: u32, engine: EngineKind, pl
 
 /// What the panel says about the 8-bit cache when it is not in use: the bytes this cache would take, and whether the model is short of
 /// memory AND the 8-bit cache makes it better (`fit::with_q8_cache`, the same rule as the advice of the Models page). `Null` when the
-/// setting has no effect here (llama.cpp, the graphics card, a model that cannot keep 8-bit blocks) or is on already.
+/// setting has no effect here (llama.cpp, the graphics card, a model that cannot keep 8-bit blocks) or when the cache is in 8 or 4 bits already.
 pub fn q8_offer(spec: &crate::fit::ModelSpec, ctx: u32, m: &crate::fit::Machine, engine: EngineKind, proc_: crate::fit::Processor) -> Value {
-    let Some(a) = spec.arch.as_ref().filter(|a| !a.kv_q8) else { return Value::Null };
+    let Some(a) = spec.arch.as_ref().filter(|a| !a.kv_q8 && !a.kv_q4) else { return Value::Null };
     let small = a.clone().with_kv_type("q8_0");
     let now = crate::fit::fit(spec, ctx, m, engine, proc_);
     if engine != EngineKind::Native || !small.kv_q8 || now.memory != "ram" {

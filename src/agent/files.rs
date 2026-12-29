@@ -23,7 +23,7 @@ const MAX_LIST: usize = 200;
 const MAX_LOOK: usize = 5_000;
 const MAX_DEPTH: usize = 3;
 /// What may be written: text that no program runs by a double click.
-const WRITE_EXT: [&str; 4] = ["txt", "md", "csv", "json"];
+pub(super) const WRITE_EXT: [&str; 4] = ["txt", "md", "csv", "json"];
 
 fn bad(why: &str) -> String {
     coded("err_agent_file", &[why], format!("The file could not be used: {why}."))
@@ -84,6 +84,11 @@ impl Folder {
 
     fn allowed(&self, real: &Path) -> bool {
         real.starts_with(&self.root) && (plant(17) || !self.deny.iter().any(|d| real.starts_with(d)))
+    }
+
+    /// Whether a file of the folder itself already has this name (a name with spaces is known by its last word, see `names::same`).
+    pub fn has(&self, name: &str) -> bool {
+        std::fs::read_dir(&self.root).into_iter().flatten().flatten().take(MAX_LOOK).any(|e| super::names::same(&e.file_name().to_string_lossy(), name))
     }
 
     /// The names of the text files, with `/` between folders, one per line.

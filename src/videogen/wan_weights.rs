@@ -50,7 +50,7 @@ pub(crate) fn cancelled(c: &AtomicBool) -> bool {
 // the GGUF file
 
 /// Every weight type the own engine can dequantise (the order only matters for the id lookup below).
-const ALL_DTYPES: [Dtype; 27] = [
+const ALL_DTYPES: [Dtype; 28] = [
     Dtype::F32,
     Dtype::F16,
     Dtype::Q4_0,
@@ -66,6 +66,7 @@ const ALL_DTYPES: [Dtype; 27] = [
     Dtype::Q1_0,
     Dtype::Q2_0,
     Dtype::PTQ1_0,
+    Dtype::PQ2_0,
     Dtype::NVFP4,
     Dtype::Q2K,
     Dtype::Q3K,

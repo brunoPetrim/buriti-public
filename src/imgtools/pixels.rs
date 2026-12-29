@@ -94,14 +94,19 @@ pub fn alpha_for(mask: &[f32], side: usize, w: usize, h: usize) -> Vec<u8> {
         .collect()
 }
 
-/// The picture with the alpha plane as its fourth channel (RGBA, `w * h * 4` bytes).
+/// The picture with the alpha plane as its fourth channel (RGBA, `w * h * 4` bytes). A pixel that is fully transparent loses its colour: the part a
+/// person removed must not stay in the file, where any program that ignores the transparency would show it again.
 pub fn compose_rgba(img: &Rgb, alpha: &[u8]) -> Result<Vec<u8>, String> {
     if alpha.len() != img.w * img.h {
         return Err(format!("the mask has {} pixels, the picture {}", alpha.len(), img.w * img.h));
     }
     let mut out = Vec::with_capacity(img.w * img.h * 4);
     for (p, &a) in img.data.chunks_exact(3).zip(alpha) {
-        out.extend_from_slice(&[p[0], p[1], p[2], a]);
+        if a == 0 && !plant(11) {
+            out.extend_from_slice(&[0; 4]);
+        } else {
+            out.extend_from_slice(&[p[0], p[1], p[2], a]);
+        }
     }
     Ok(out)
 }

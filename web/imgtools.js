@@ -1,4 +1,4 @@
-// Picture tools (a56, ROADMAP item 96): remove the background of a picture (U2-Netp) and make it bigger (Real-ESRGAN), both in the own engine.
+// Picture tools (a56, ROADMAP item 96): remove the background of a picture (U2-Netp, or BEN3 since a70) and make it bigger (Real-ESRGAN), both in the own engine.
 // The card sits under "Create image" (#imgtools-screen). The models are small downloads shown here; the work runs in the server (`/api/imgtools/*`, one
 // job at a time, owner only). The picture is chosen with the file browser of the app (only its PATH is sent), the result goes into a folder the user
 // chose and never over an existing file. A before and after view shows the picture as it was and the result.
@@ -43,16 +43,22 @@
     return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s";
   }
 
+  // the model in use: the one the person chose, else the first installed one, else the first
+  function chooseEntry(list, id) {
+    return list.find((e) => e.id === id) || list.find((e) => e.installed) || list[0] || null;
+  }
+
   // ---------- state
   let CAT = null, JOBS = [];
   let root = null, timer = 0, built = false, SIG = "";
-  const S = { removebg: { path: "", outDir: "", mask: false }, upscale: { path: "", outDir: "", scale: "4" } };
+  const S = { removebg: { path: "", outDir: "", mask: false, model: "" }, upscale: { path: "", outDir: "", scale: "4" } };
   const SEEN = {};            // kind -> stage key already announced
   const URLS = {};            // kind -> { job, before, after } blob URLs
   const UI = {};              // kind -> { elements }
   let LAST_JOB = { removebg: null, upscale: null };
 
-  const entryOf = (kind) => ((CAT && CAT.entries) || []).find((e) => e.kind === kind) || null;
+  const entriesOf = (kind) => ((CAT && CAT.entries) || []).filter((e) => e.kind === kind);
+  const entryOf = (kind) => chooseEntry(entriesOf(kind), S[kind] && S[kind].model);
   const busyNow = () => JOBS.some(isActive) || (CAT && CAT.busy);
   const jobOf = (kind) => JOBS.find((j) => j.kind === kind) || null;
 
@@ -82,6 +88,8 @@
     ui.folderTxt = h("span", { class: "imgt-path", id: idp + "-folder" });
     ui.opts = h("div", { class: "imgt-row" });
     if (kind === "removebg") {
+      ui.modelLab = h("label", { for: idp + "-model" });
+      ui.modelSel = h("select", { id: idp + "-model", onchange: () => { S.removebg.model = ui.modelSel.value; SIG = ""; paint(); } });
       ui.maskBox = h("input", { type: "checkbox", id: idp + "-mask", onchange: () => { S.removebg.mask = ui.maskBox.checked; } });
       ui.maskLab = h("label", { for: idp + "-mask" });
       ui.opts.append(ui.maskBox, ui.maskLab);
@@ -99,7 +107,7 @@
     ui.err = h("p", { class: "hint", style: "color:var(--err)", hidden: "" });
     ui.result = h("div", { class: "imgt-result", hidden: "" });
     const card = h("div", { class: "card imgt-card", role: "group", "aria-labelledby": idp + "-h" },
-      ui.title, ui.intro, ui.model,
+      ui.title, ui.intro, ui.modelSel ? h("div", { class: "imgt-row" }, ui.modelLab, ui.modelSel) : null, ui.model,
       h("div", { class: "imgt-row" }, ui.pick, ui.picked),
       h("div", { class: "imgt-row" }, ui.folder, ui.folderTxt),
       ui.opts,
@@ -116,7 +124,7 @@
       ui.folder.textContent = T("imgt_pick_folder");
       ui.start.textContent = T("imgt_" + kind + "_start");
       ui.stop.textContent = T("imgt_stop");
-      if (kind === "removebg") ui.maskLab.textContent = T("imgt_mask_too");
+      if (kind === "removebg") { ui.maskLab.textContent = T("imgt_mask_too"); ui.modelLab.textContent = T("imgt_model"); }
       else {
         ui.scaleLab.textContent = T("imgt_scale");
         ui.scale.options[0].textContent = T("imgt_scale_4");
@@ -128,27 +136,41 @@
 
   function paintModel(kind) {
     const ui = UI[kind], e = entryOf(kind);
-    if (!e) { ui.model.replaceChildren(h("p", { class: "hint" }, T("imgt_loading"))); return; }
+    if (ui.modelSel) {
+      const list = entriesOf(kind), ids = list.map((x) => x.id).join(" ");
+      // the list is rebuilt only when it changed, so the keyboard focus stays on it
+      if (ui.modelIds !== ids) { ui.modelIds = ids; ui.modelSel.replaceChildren(...list.map((x) => h("option", { value: x.id }, x.name))); }
+      if (e) ui.modelSel.value = e.id;
+    }
+    ui.model.replaceChildren(...modelKids(e, tick, showErr(kind)));
+  }
+
+  // the note of a model in the language of the page; without a translation, the English text of the server
+  const own = (key, english) => { const s = T(key); return !s || s === key ? english : s; };
+
+  // what a card shows about its model: size, licence, limits, credits and the button to download or delete it (used by imgselect.js too)
+  function modelKids(e, refresh, fail) {
+    if (!e) return [h("p", { class: "hint" }, T("imgt_loading"))];
     const dl = (typeof DL !== "undefined" && DL && DL["imgtools:" + e.id]) || null;
     const kids = [h("p", {}, h("strong", {}, e.name), " ", h("span", { class: "hint" }, mb(e.size) + " · " + e.license))];
     kids.push(h("p", { class: "hint" }, T("imgt_experimental")));
-    kids.push(h("p", { class: "hint" }, e.speed_note));
+    kids.push(h("p", { class: "hint" }, own("imgt_speed_" + e.id, e.speed_note)));
     if (typeof licenceBox === "function") { const lb = licenceBox(e.license, e.id, e.license_url); if (lb) kids.push(lb); }
-    kids.push(h("p", { class: "hint" }, e.license_note));
-    if (e.limits) kids.push(h("p", { class: "hint" }, T("imgt_limits") + " " + e.limits));
+    kids.push(h("p", { class: "hint" }, own("imgt_lic_" + e.id, e.license_note)));
+    if (e.limits) kids.push(h("p", { class: "hint" }, T("imgt_limits") + " " + own("imgt_limits_" + e.id, e.limits)));
     kids.push(h("details", {}, h("summary", {}, T("imgt_credits")), h("ul", {}, ...(e.credits || []).map((c) => h("li", {}, c)))));
     if (e.installed) {
       kids.push(h("p", { class: "hint" }, T("imgt_installed")));
-      kids.push(btn(T("imgt_delete"), () => post("/imgtools/delete", { id: e.id }).then(tick).catch(showErr(kind)), "sec"));
+      kids.push(btn(T("imgt_delete"), () => post("/imgtools/delete", { id: e.id }).then(refresh).catch(fail), "sec"));
     } else if (e.installing || (dl && dl.state === "running")) {
       const tot = (dl && dl.total) || e.size; const pc = dl ? Math.min(100, Math.round((100 * (dl.done || 0)) / tot)) : 0;
       kids.push(h("p", { class: "hint" }, T("imgt_downloading", { percent: pc })));
     } else if (!e.available) {
       kids.push(h("p", { class: "hint" }, T("imgt_unavailable")));
     } else {
-      kids.push(btn(T("imgt_download", { size: mb(e.size) }), () => post("/imgtools/download", { id: e.id }).then(() => { if (typeof pollDownloads === "function") pollDownloads(); return tick(); }).catch(showErr(kind))));
+      kids.push(btn(T("imgt_download", { size: mb(e.size) }), () => post("/imgtools/download", { id: e.id }).then(() => { if (typeof pollDownloads === "function") pollDownloads(); return refresh(); }).catch(fail)));
     }
-    ui.model.replaceChildren(...kids);
+    return kids;
   }
 
   const showErr = (kind) => (x) => {
@@ -235,6 +257,8 @@
     if (ui.start.getAttribute("aria-disabled") === "true") return;
     ui.err.hidden = true;
     const body = { path: st.path };
+    const e = entryOf(kind);
+    if (e) body.model = e.id;
     if (st.outDir) body.out_dir = st.outDir;
     if (kind === "removebg") body.mask = !!st.mask; else body.scale = Number(st.scale);
     try { await post("/imgtools/" + kind, body); } catch (x) { showErr(kind)(x); return; }
@@ -286,7 +310,7 @@
     paintTexts(); SIG = ""; paint();
   };
 
-  const api_ = { isImagePath, baseName, percent, whyNot, stageKey, fmtSeconds };
+  const api_ = { isImagePath, baseName, percent, whyNot, stageKey, fmtSeconds, chooseEntry, modelKids };
   if (typeof window !== "undefined") { window.ImgTools = api_; window.imgtRelang = relang; }
   if (typeof module !== "undefined" && module.exports) module.exports = api_;
   if (typeof document !== "undefined" && typeof window !== "undefined") {

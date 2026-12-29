@@ -57,7 +57,7 @@ function pureScenario(src) {
   eq(X.textOf({}), "");
   // which text to show for a failure (the messages are the real ones of src/transcribe.rs)
   eq(X.errorKey(413, null), "ts_toolarge");
-  eq(X.errorKey(409, { code: "model_not_ready", message: "x" }), "ts_not_ready");
+  eq(X.errorKey(409, { message: "x", type: "model_not_ready", param: null, code: null }), "ts_not_ready"); // the real shape (`oai_err`)
   eq(X.errorKey(400, { message: "The active model or engine does not accept audio. Load an audio model (Voxtral Mini) with its audio projector." }), "ts_no_engine");
   eq(X.errorKey(400, { message: "Translation, `prompt` and `beam_size` need the Whisper engine: choose Whisper" }), "ts_no_engine");
   eq(X.errorKey(400, { message: "The audio is too short (0.5 s). A clip under 1.5 s may be answered instead of transcribed" }), "ts_short");

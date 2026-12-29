@@ -4,7 +4,7 @@
 //!
 //! * `GET  /api/lora/models`               installed models, `ok` or greyed with the reason (dense Llama, Mistral, Qwen2, Qwen3,
 //!   Gemma 3, Phi-3, Phi-4-mini, Granite 4.2 and SmolLM3 only; `product::SUPPORTED`)
-//! * `POST /api/lora/data/preview`         `{kind: jsonl|csv|text|chats, name, text?, ids?}` -> the data set held in memory for the start
+//! * `POST /api/lora/data/preview`         `{kind: jsonl|csv|text|chats, name, text?, ids?, all?}` -> the data set held in memory for the start
 //! * `POST /api/lora/estimate`             `{model, data_id, mode, advanced?}` -> time, memory, verdict, the settings that will be used
 //! * `POST /api/lora/train/start`          `{model, data_id, mode, advanced?, name}` -> `{job}`; one at a time, the chat model is unloaded
 //! * `GET  /api/lora/train/status`         state, step, loss curve, speed, ETA
@@ -63,12 +63,12 @@ pub fn is_owner_path(path: &str) -> bool {
         return false;
     }
     const EXACT: [&str; 9] = ["/api/lora/models", "/api/lora/estimate", "/api/lora/compare", "/api/lora/checkpoints", "/api/lora", "/api/lora/add", "/api/lora/remove", "/api/lora/scale", "/api/lora/validate"];
-    EXACT.contains(&path) || path.starts_with("/api/lora/train/") || path.starts_with("/api/lora/data/") || path.starts_with("/api/lora/checkpoints/") || path == "/api/lora/adapters" || path.starts_with("/api/lora/adapters/")
+    EXACT.contains(&path) || path.starts_with("/api/lora/train/") || path.starts_with("/api/lora/data/") || path.starts_with("/api/lora/checkpoints/") || path == "/api/lora/adapters" || path == "/api/lora/join" || path.starts_with("/api/lora/join/") || path.starts_with("/api/lora/adapters/")
 }
 
 // ------------------------------------------------------------------------------------------------ errors
 
-fn fail(e: JobErr) -> ApiErr {
+pub(crate) fn fail(e: JobErr) -> ApiErr {
     let status = StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_REQUEST);
     let mut v: Value = serde_json::from_str(&crate::errcode::coded_owned(e.code, e.args, &e.en)).unwrap_or(Value::Null);
     if !job::plant(36) {
@@ -86,30 +86,31 @@ fn join_err(e: tokio::task::JoinError) -> ApiErr {
 }
 
 /// What the failed operation was, so the message does not say "training" for a comparison, a data check or an export (A34-MEM-2).
-/// `kind`: "train" | "inspect" | "compare" | "export". Returns (code, English text) for the plain text `e`.
+/// `kind`: "train" | "inspect" | "compare" | "export" | "join". Returns (code, English text) for the plain text `e`.
 pub(crate) fn failed_for(kind: &str, e: &str) -> (&'static str, String) {
     // planted (BURITI_PLANT_A34_MEM=4, tests only): every operation says "Training failed"
     let kind = if cfg!(test) && std::env::var("BURITI_PLANT_A34_MEM").is_ok_and(|v| v == "4") { "train" } else { kind };
     match kind {
         "inspect" => ("err_lora_inspect_failed", format!("Checking the data failed: {e}")),
         "compare" => ("err_lora_compare_failed", format!("The comparison failed: {e}")),
+        "join" => ("err_lora_join_failed", format!("Joining failed: {e}")),
         "export" => ("err_lora_export_failed", format!("Exporting the adapter failed: {e}")),
         _ => ("err_lora_failed", format!("Training failed: {e}")),
     }
 }
 
-fn join_err_for(kind: &str, e: tokio::task::JoinError) -> ApiErr {
+pub(crate) fn join_err_for(kind: &str, e: tokio::task::JoinError) -> ApiErr {
     let (code, en) = failed_for(kind, &e.to_string());
     fail(jerr(500, code, vec![e.to_string()], en))
 }
 
-fn owner(headers: &HeaderMap) -> Result<(), ApiErr> {
+pub(crate) fn owner(headers: &HeaderMap) -> Result<(), ApiErr> {
     crate::compare::api::owner_only(headers)
 }
 
 // ------------------------------------------------------------------------------------------------ helpers
 
-fn trainer(st: &Shared) -> Arc<dyn Trainer> {
+pub(crate) fn trainer(st: &Shared) -> Arc<dyn Trainer> {
     job::trainer_for(st.port)
 }
 
@@ -133,7 +134,7 @@ fn busy_err() -> JobErr {
 }
 
 /// The path of an installed model by its file name.
-fn model_path(st: &Shared, name: &str) -> Result<PathBuf, JobErr> {
+pub(crate) fn model_path(st: &Shared, name: &str) -> Result<PathBuf, JobErr> {
     let name = name.trim();
     let listed = crate::v1_swap::installed_ids(&st.paths);
     if name.is_empty() || !name.to_ascii_lowercase().ends_with(".gguf") || !listed.iter().any(|m| m == name) {
@@ -195,7 +196,10 @@ async fn unload_chat(st: &Shared) {
 }
 
 /// The checks every job of this module starts with (owner, one at a time, nothing else running).
-fn may_start(st: &Shared) -> Result<(), JobErr> {
+pub(crate) fn may_start(st: &Shared) -> Result<(), JobErr> {
+    if crate::lora_join::is_running(st.port) {
+        return Err(crate::lora_join::err_busy());
+    }
     if !job::plant(23) && job::is_busy(st.port) {
         return Err(job::err_busy());
     }
@@ -240,9 +244,12 @@ struct PreviewBody {
     name: String,
     #[serde(default)]
     text: Option<String>,
-    /// for `chats`: the ids of the conversations (none = all of them)
+    /// for `chats`: the ids of the conversations. A request that names none is refused unless it says `all`: until 0.9.6 it meant all of
+    /// them, and a page that sent the list under another name trained on the chats the person had left out.
     #[serde(default)]
     ids: Option<Vec<String>>,
+    #[serde(default)]
+    all: bool,
 }
 
 const MAX_CHATS: usize = 5000;
@@ -255,7 +262,8 @@ async fn preview(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Pre
         let ids: Vec<String> = match (&b.ids, &b.text) {
             (Some(v), _) => v.clone(),
             (None, Some(t)) if !t.trim().is_empty() => t.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).map(str::to_string).collect(),
-            _ => store.list().into_iter().map(|m| m.id).collect(),
+            _ if b.all => store.list().into_iter().map(|m| m.id).collect(),
+            _ => return Err(bad("err_lora_data_empty", "No conversation was chosen for the training.")),
         };
         tokio::task::spawn_blocking(move || {
             let chats: Vec<crate::history::Chat> = ids.iter().take(MAX_CHATS).filter_map(|id| store.load(id).ok()).collect();
@@ -545,7 +553,7 @@ struct ExportQuery {
 }
 
 /// A file name for the download: letters, digits, dash and underscore of the adapter's name.
-fn slug(name: &str) -> String {
+pub(crate) fn slug(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
     let s = s.trim_matches('-').to_string();
     if s.is_empty() {

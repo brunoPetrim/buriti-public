@@ -4,7 +4,7 @@
 //! The text is compiled into the program. Only a development program (`BURITI_NO_EMBED=1`, `embed.rs`) reads it from the repository folder.
 //! The hash of the rows (`rows-hash.txt`, written by `node tools/catalog-data.js stamp`) proves that the program and the tools read the same.
 
-use super::{CatalogEntry, MmprojFile, SplitModel, SplitPart};
+use super::{CatalogEntry, MmprojFile, SplitModel, SplitPart, Tried};
 use serde::Deserialize;
 use std::sync::OnceLock;
 
@@ -14,6 +14,7 @@ pub struct Data {
     pub splits: &'static [SplitModel],
     pub native_experimental: &'static [&'static str],
     pub audio_without_language_list: &'static [&'static str],
+    pub tried: &'static [Tried],
 }
 
 /// The catalog of this program, read once at its first use.
@@ -32,6 +33,7 @@ struct RawFile {
     splits: Vec<RawSplit>,
     native_experimental: Vec<RawId>,
     audio_without_language_list: Vec<RawId>,
+    tried: Vec<RawTried>,
     #[serde(default, rename = "note")]
     _note: Option<String>,
 }
@@ -106,6 +108,24 @@ struct RawId {
     _note: Option<String>,
 }
 
+/// Real runs only, written by `node tools/agent-trials.js record`. A pair is [right, counted runs].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTried {
+    model_id: String,
+    set: u32,
+    date: String,
+    runs: u32,
+    files: [u32; 2],
+    sums: [u32; 2],
+    sheet: [u32; 2],
+    missing: [u32; 2],
+    calls: [u32; 2],
+    mistake: String,
+    #[serde(default, rename = "note")]
+    _note: Option<String>,
+}
+
 /// The rows live as long as the program (they used to be constants), so their texts are never freed.
 fn keep(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
@@ -153,6 +173,10 @@ fn split(r: RawSplit) -> SplitModel {
     SplitModel { model_id: keep(r.model_id), parts: keep_list(parts) }
 }
 
+fn tried(r: RawTried) -> Tried {
+    Tried { model_id: keep(r.model_id), set: r.set, date: keep(r.date), runs: r.runs, files: r.files, sums: r.sums, sheet: r.sheet, missing: r.missing, calls: r.calls, mistake: keep(r.mistake) }
+}
+
 fn ids(v: Vec<RawId>) -> &'static [&'static str] {
     keep_list(v.into_iter().map(|r| keep(r.id)).collect())
 }
@@ -168,6 +192,7 @@ fn parse(text: &str) -> Result<Data, String> {
         splits: keep_list(f.splits.into_iter().map(split).collect()),
         native_experimental: ids(f.native_experimental),
         audio_without_language_list: ids(f.audio_without_language_list),
+        tried: if plant(10) { &[] } else { keep_list(f.tried.into_iter().map(tried).collect()) },
     })
 }
 
@@ -218,11 +243,12 @@ fn problems(d: &Data) -> Vec<String> {
             out.push(format!("{}: an empty id, name or text, or a file that is not a plain name", m.id));
         }
     }
-    let lists: [(&str, Vec<&str>); 4] = [
+    let lists: [(&str, Vec<&str>); 5] = [
         ("mmproj", d.mmproj.iter().map(|m| m.model_id).collect()),
         ("splits", d.splits.iter().map(|s| s.model_id).collect()),
         ("native_experimental", d.native_experimental.to_vec()),
         ("audio_without_language_list", d.audio_without_language_list.to_vec()),
+        ("tried", d.tried.iter().map(|t| t.model_id).collect()),
     ];
     for (what, ids) in &lists {
         twice(what, ids.iter().copied(), &mut out);
@@ -230,6 +256,17 @@ fn problems(d: &Data) -> Vec<String> {
             if !by_id.contains_key(id) {
                 out.push(format!("{what}: {id} is not a model of the catalog"));
             }
+        }
+    }
+    for t in d.tried {
+        let day = t.date.len() == 10 && t.date.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() });
+        let pairs = [t.files, t.sums, t.sheet, t.missing, t.calls];
+        let numbers = t.set > 0 && t.runs > 0 && pairs.iter().all(|p| p[0] <= p[1]) && pairs.iter().any(|p| p[1] > 0);
+        if !(day && numbers) && !plant(9) {
+            out.push(format!("tried {}: the date or the numbers are wrong", t.model_id));
+        }
+        if !t.mistake.is_empty() && !crate::agent::trial::MISTAKES.contains(&t.mistake) {
+            out.push(format!("tried {}: unknown mistake {}", t.model_id, t.mistake));
         }
     }
     for m in d.mmproj {
@@ -261,7 +298,8 @@ fn problems(d: &Data) -> Vec<String> {
 }
 
 /// Test hook `BURITI_PLANT_A69_P5`: 1 = thinking and coding swapped, 2 = the last model is lost, 3 = the languages of the audio encoders are lost,
-/// 4 = repeated ids pass, 5 = any hash passes, 6 = any address passes, 7 = the sizes of the parts are not added up (8 is in `embed.rs`).
+/// 4 = repeated ids pass, 5 = any hash passes, 6 = any address passes, 7 = the sizes of the parts are not added up (8 is in `embed.rs`),
+/// 9 = wrong numbers of a tried model pass, 10 = the tried models are lost.
 #[cfg(test)]
 fn plant(n: u32) -> bool {
     std::env::var("BURITI_PLANT_A69_P5").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)

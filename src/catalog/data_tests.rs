@@ -65,6 +65,15 @@ fn canon(d: &Data) -> String {
     for id in d.audio_without_language_list {
         row("audio_without_language_list", &[("id", s(id))], &mut out);
     }
+    for t in d.tried {
+        let p = |v: [u32; 2]| format!("{},{}", v[0], v[1]);
+        let Tried { model_id, set, date, runs, files, sums, sheet, missing, calls, mistake } = t;
+        row(
+            "tried",
+            &[("model_id", s(model_id)), ("set", set.to_string()), ("date", s(date)), ("runs", runs.to_string()), ("files", p(*files)), ("sums", p(*sums)), ("sheet", p(*sheet)), ("missing", p(*missing)), ("calls", p(*calls)), ("mistake", s(mistake))],
+            &mut out,
+        );
+    }
     out
 }
 
@@ -90,6 +99,9 @@ fn a69_p5_the_real_catalog_has_no_problem() {
 
 /// A small catalog: a plain model, an audio one with its encoder, a split one; `edit` changes the text before it is read.
 fn small(edit: impl Fn(String) -> String) -> Result<Vec<String>, String> {
+    small_data(edit).map(|d| problems(&d))
+}
+fn small_data(edit: impl Fn(String) -> String) -> Result<Data, String> {
     let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
     let m = |id: &str, size: u32, sha: &str| {
         format!(
@@ -97,18 +109,20 @@ fn small(edit: impl Fn(String) -> String) -> Result<Vec<String>, String> {
         )
     };
     let text = format!(
-        r#"{{"models":[{},{},{}],"mmproj":[{{"model_id":"two","url":"https://h.example/e.gguf","size":3,"sha256":"{c}","audio_languages":["en","pt"]}}],"splits":[{{"model_id":"big","parts":[{{"file":"big.gguf","url":"https://h.example/big.gguf","size":4,"sha256":"{b}"}},{{"file":"big2.gguf","url":"https://h.example/big2.gguf","size":6,"sha256":"{c}"}}]}}],"native_experimental":[{{"id":"two","note":"n"}}],"audio_without_language_list":[]}}"#,
+        r#"{{"models":[{},{},{}],"mmproj":[{{"model_id":"two","url":"https://h.example/e.gguf","size":3,"sha256":"{c}","audio_languages":["en","pt"]}}],"splits":[{{"model_id":"big","parts":[{{"file":"big.gguf","url":"https://h.example/big.gguf","size":4,"sha256":"{b}"}},{{"file":"big2.gguf","url":"https://h.example/big2.gguf","size":6,"sha256":"{c}"}}]}}],"native_experimental":[{{"id":"two","note":"n"}}],"audio_without_language_list":[],"tried":[{{"model_id":"one","set":1,"date":"2026-12-28","runs":2,"files":[3,4],"sums":[1,4],"sheet":[0,0],"missing":[2,2],"calls":[2,2],"mistake":"wrong_sum"}}]}}"#,
         m("one", 5, &a),
         m("two", 5, &a),
         m("big", 10, &b)
     );
-    let edited = edit(text.clone());
-    parse(&edited).map(|d| problems(&d))
+    parse(&edit(text))
 }
 
 #[test]
 fn a69_p5_a_small_catalog_is_read_and_its_notes_are_accepted() {
     assert_eq!(small(|t| t), Ok(vec![]));
+    let d = small_data(|t| t).unwrap();
+    assert!(d.tried.len() == 1 && d.tried[0].files == [3, 4] && d.tried[0].mistake == "wrong_sum");
+    assert!(canon(&d).ends_with("tried\u{1f}model_id=one\u{1f}set=1\u{1f}date=2026-12-28\u{1f}runs=2\u{1f}files=3,4\u{1f}sums=1,4\u{1f}sheet=0,0\u{1f}missing=2,2\u{1f}calls=2,2\u{1f}mistake=wrong_sum\n"));
 }
 
 #[test]
@@ -148,6 +162,11 @@ fn a69_p5_every_rule_finds_its_mistake() {
         (format!(r#"big.gguf","size":4,"sha256":"{b}"#), format!(r#"big.gguf","size":4,"sha256":"{a}"#), "big: the first part is not the file of the row"),
         (r#"[{"id":"two","note":"n"}]"#.into(), r#"[{"id":"three"}]"#.into(), "native_experimental: three is not a model"),
         (r#""audio_without_language_list":[]"#.into(), r#""audio_without_language_list":[{"id":"two"},{"id":"two"}]"#.into(), "audio_without_language_list two appears twice"),
+        (r#""files":[3,4]"#.into(), r#""files":[5,4]"#.into(), "tried one: the date or the numbers"),
+        (r#""date":"2026-12-28""#.into(), r#""date":"28/12/2026""#.into(), "tried one: the date or the numbers"),
+        (r#""runs":2"#.into(), r#""runs":0"#.into(), "tried one: the date or the numbers"),
+        (r#""mistake":"wrong_sum""#.into(), r#""mistake":"clumsy""#.into(), "tried one: unknown mistake clumsy"),
+        (r#""model_id":"one""#.into(), r#""model_id":"three""#.into(), "tried: three is not a model"),
     ] {
         let p = small(|t| {
             assert!(t.contains(&from), "{from}");

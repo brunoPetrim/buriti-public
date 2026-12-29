@@ -33,6 +33,7 @@ pub mod speech;
 pub mod speed;
 pub mod speed_hooks;
 mod speed_machine;
+pub mod tasks;
 pub mod train;
 pub mod translate;
 pub mod variants;

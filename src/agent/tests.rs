@@ -7,7 +7,9 @@
 //! network (`http_tests.rs`); 17 the program's own data inside the folder can be read; 18 the question shows cut arguments; 19 a tool that is not ticked is
 //! offered; 20 Stop is ignored while a tool runs; 21 an answer given before any tool was used is taken; 22 and nothing says that it was not looked up; 23 a tool
 //! that writes or sends can be the first one after that; 24 or without it; 25 an answer without a file is not questioned; 26 and nothing says that there is no
-//! file; 27 a refused write counts as a file.
+//! file; 27 a refused write counts as a file; 28 to 30 numbers that nothing gave are not noticed; 31 a file with another name than the task says is not sent
+//! back; 32 and not marked; 33 a file with nothing but its own name is not sent back; 34 and not marked; 35 a file that is already in the folder counts as one
+//! that the task wants written; 36 only the first remark about the files reaches the screen.
 
 use std::{
     path::PathBuf,
@@ -389,6 +391,50 @@ async fn a69_invented_numbers_are_sent_back_once_and_then_marked() {
         let (v, p) = run(goal, Script::json(&[list.clone(), write(name, text), answer("Saved.")]), &t).await;
         assert!(p.len() == 3 && !marked(&v) && t.0.join("work").join(name).exists(), "{v}");
     }
+}
+
+/// A file with another name than the task says, or with nothing but its own name in it: sent back once, then written and marked (ROADMAP 141).
+#[tokio::test]
+async fn a70_a_file_with_the_wrong_name_or_nothing_in_it_is_sent_back_once_and_then_marked() {
+    async fn run(goal: &str, m: Script) -> (Value, Vec<String>, String, Tmp) {
+        let t = Tmp::new();
+        let mut r = nothing(Script::json(&[]));
+        (r.folder, r.read, r.write) = (Some(Arc::new(t.folder())), true, true);
+        let b = board();
+        let hand = tokio::spawn(press(b.clone(), true));
+        tokio::time::timeout(PATIENCE, super::run(goal, &m, &r, &Limits::default(), false, &b)).await.expect("the run did not end");
+        hand.abort();
+        (b.view(), m.prompts(), b.log_text(), t)
+    }
+    const GOAL: &str = "Write a file open.txt with the open bills.";
+    let list = json!({ "action": "list_files", "args": {} });
+    let write = |n: &str, c: &str| json!({ "action": "write_file", "args": { "name": n, "content": c } });
+    // the remarks about files next to the answer
+    let marks = |v: &Value| -> Vec<String> {
+        let e = v["entries"].as_array().unwrap().iter().find(|e| e["kind"] == "answer").cloned().unwrap();
+        let more = e["more"].as_array().cloned().unwrap_or_default();
+        e.get("note2").into_iter().cloned().chain(more).map(|s| crate::errcode::code_of(s.as_str().unwrap()).unwrap()).collect()
+    };
+    // sent back, it uses the name of the task: only that file is there
+    let (v, p, _, t) = run(GOAL, Script::json(&[list.clone(), write("z.txt", "the list"), write("open.txt", "the list"), answer("Saved.")])).await;
+    assert!(p.len() == 4 && p[2].contains("the task names the file open.txt") && v.to_string().contains("err_agent_n_better"), "{p:?}");
+    assert!(marks(&v).is_empty() && t.0.join("work/open.txt").exists() && !t.0.join("work/z.txt").exists(), "{v}");
+    // it insists: written, and marked
+    let (v, _, log, t) = run(GOAL, Script::json(&[list.clone(), write("z.txt", "the list"), write("z.txt", "the list"), answer("Saved.")])).await;
+    assert!(marks(&v) == ["err_agent_n_other_name"] && t.0.join("work/z.txt").exists(), "{v}");
+    assert!(log.contains("The task names the file open.txt, but the file that was written is called z.txt."), "{log}");
+    // the content is only the name of the file
+    let (v, p, _, _t) = run(GOAL, Script::json(&[list.clone(), write("open.txt", "open.txt"), write("open.txt", "the list"), answer("Saved.")])).await;
+    assert!(p.len() == 4 && p[2].contains("only the name of the file") && marks(&v).is_empty(), "{p:?}");
+    let (v, _, _, _t) = run(GOAL, Script::json(&[list.clone(), write("open.txt", "open.txt"), write("open.txt", "open.txt"), answer("Saved.")])).await;
+    assert_eq!(marks(&v), ["err_agent_n_hollow"], "{v}");
+    // both at once: both are said
+    let (v, _, log, _t) = run(GOAL, Script::json(&[list.clone(), write("z.txt", "z.txt"), write("z.txt", "z.txt"), answer("Saved.")])).await;
+    assert_eq!(marks(&v), ["err_agent_n_other_name", "err_agent_n_hollow"], "{v}");
+    assert!(log.contains("holds only its own name"), "{log}");
+    // a.txt is in the folder: the task reads it, and any new name is fine
+    let (v, p, _, t) = run("Read a.txt and write it in short in a file", Script::json(&[list, write("s.md", "a short text"), answer("Saved.")])).await;
+    assert!(p.len() == 3 && marks(&v).is_empty() && t.0.join("work/s.md").exists(), "{v}");
 }
 
 #[tokio::test]

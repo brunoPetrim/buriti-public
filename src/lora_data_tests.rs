@@ -212,6 +212,7 @@ fn chat(msgs: &[(&str, &str)]) -> crate::history::Chat {
     crate::history::Chat {
         id: "0123456789abcdef".into(),
         custom_title: false,
+        adapter: String::new(),
         title: "t".into(),
         created: 1,
         updated: 1,

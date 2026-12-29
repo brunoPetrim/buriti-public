@@ -325,6 +325,7 @@ pub(super) fn load_arch(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         nh: None,
         nc: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
+        kv_q4: std::sync::atomic::AtomicBool::new(false),
     })
 }
 

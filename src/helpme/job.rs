@@ -48,6 +48,8 @@ pub struct Options {
     pub videos: Vec<String>,
     /// measure one small model with several settings and say which are the fastest here
     pub speed: bool,
+    /// the fixed small tasks of the agent on one tested model
+    pub tasks: bool,
     /// memory after unloading, load time, file permissions, secure connections, speech with the installed models
     pub checks: bool,
     /// models of `steps::bigger` (`gguf:<id>`, `mlx:<id>`, `image:<id>`): downloaded, tested and, with `delete_after`, deleted one at a time

@@ -306,3 +306,16 @@ fn a68_a_malformed_block_is_left_out() {
         let _ = std::fs::remove_file(&path);
     }
 }
+
+/// A70: long drafts of forced text (up to 31 tokens) with a state that has to be put back; this vocabulary cuts "the" in several ways.
+#[test]
+fn a70_forced_text_is_identical_with_recurrent_state() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (name, sp) in [("Qwen3.5", SMALL), ("Qwen3-Next", NEXT)] {
+        let (m, _w, path) = load_model(sp, 11, "a70-forced");
+        let r = crate::native::model::forced_tests::identical(&m, name, 320, 200);
+        drop(m);
+        let _ = std::fs::remove_file(&path);
+        r.unwrap_or_else(|e| panic!("{e}"));
+    }
+}

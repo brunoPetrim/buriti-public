@@ -15,6 +15,11 @@ pub trait Net: Send + Sync {
     /// `input` has `shape[0] * shape[1] * shape[2] * shape[3]` values. Returns the output values and its shape. Looks at `cancel`.
     fn infer(&self, input: Vec<f32>, shape: [usize; 4], cancel: &AtomicBool) -> Result<(Vec<f32>, Vec<usize>), String>;
 
+    /// Like `infer` for a network with several outputs: the values and the shape of each name in `names` (a70, BEN3).
+    fn infer_named(&self, _input: Vec<f32>, _shape: [usize; 4], names: &[&str], _cancel: &AtomicBool) -> Result<Vec<(Vec<f32>, Vec<usize>)>, String> {
+        Err(format!("this network does not give the outputs {names:?}"))
+    }
+
     /// A network that takes one height and width only (`Some((w, h))`); `None` = any size.
     fn fixed_size(&self) -> Option<(usize, usize)> {
         None
@@ -69,6 +74,21 @@ impl Net for OnnxNet {
             TensorData::F32(v) => Ok((v, o.shape)),
             _ => Err("the model output is not float32".to_string()),
         }
+    }
+
+    fn infer_named(&self, input: Vec<f32>, shape: [usize; 4], names: &[&str], cancel: &AtomicBool) -> Result<Vec<(Vec<f32>, Vec<usize>)>, String> {
+        let t = Tensor { shape: shape.to_vec(), data: TensorData::F32(input) };
+        let mut outs = self.session.run(&[(self.input.as_str(), t)], 0, cancel)?;
+        let mut found = Vec::with_capacity(names.len());
+        for name in names {
+            let at = outs.iter().position(|(n, _)| n == name).ok_or_else(|| format!("the model has no output named {name}"))?;
+            let (_, o) = outs.swap_remove(at);
+            match o.data {
+                TensorData::F32(v) => found.push((v, o.shape)),
+                _ => return Err(format!("the model output {name} is not float32")),
+            }
+        }
+        Ok(found)
     }
 
     fn fixed_size(&self) -> Option<(usize, usize)> {

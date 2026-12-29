@@ -190,7 +190,11 @@ impl Rig {
     }
 }
 
-const ALL_ROUTES: [(&str, &str); 15] = [
+const ALL_ROUTES: [(&str, &str); 19] = [
+    ("POST", "/api/lora/join/plan"),
+    ("POST", "/api/lora/join"),
+    ("GET", "/api/lora/join/status"),
+    ("POST", "/api/lora/join/cancel"),
     ("GET", "/api/lora/models"),
     ("POST", "/api/lora/data/preview"),
     ("POST", "/api/lora/estimate"),
@@ -281,6 +285,7 @@ async fn the_preview_of_the_saved_chats_takes_the_ids_it_is_given() {
     let mk = |id: &str, q: &str, a: &str| crate::history::Chat {
         id: id.into(),
         custom_title: false,
+        adapter: String::new(),
         title: q.into(),
         created: 1,
         updated: 1,
@@ -294,8 +299,13 @@ async fn the_preview_of_the_saved_chats_takes_the_ids_it_is_given() {
     for (id, q) in [(&a, "first"), (&b, "second"), (&c, "third")] {
         r.state.history.save(&mk(id, q, &format!("answer to {q}"))).unwrap();
     }
-    let all = r.post_ok("/lora/data/preview", json!({ "kind": "chats", "name": "chats" })).await;
+    let all = r.post_ok("/lora/data/preview", json!({ "kind": "chats", "name": "chats", "all": true })).await;
     assert_eq!(all["examples"], 3, "{all}");
+    // a list under another name (what the page sent until 0.9.6) must never mean "all the chats"
+    for body in [json!({ "kind": "chats", "chat_ids": [a] }), json!({ "kind": "chats" }), json!({ "kind": "chats", "ids": [] })] {
+        let (code, e) = r.call("POST", "/lora/data/preview", Some(body)).await;
+        assert_eq!((code, e["code"].as_str()), (400, Some("err_lora_data_empty")), "{e}");
+    }
     let two = r.post_ok("/lora/data/preview", json!({ "kind": "chats", "name": "chats", "ids": [a, c] })).await;
     assert_eq!(two["examples"], 2);
     let prompts: Vec<&str> = two["sample"].as_array().unwrap().iter().map(|s| s["prompt"].as_str().unwrap()).collect();

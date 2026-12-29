@@ -20,7 +20,7 @@
   const STATES = ["idle", "running", "paused", "done", "failed", "cancelled"];
   const MAX_FILE = 25 * 1024 * 1024; // the browser sends the TEXT of the file: refuse a huge one here, the server limits again
   // the advanced fields: [key, min, max, integer?]; an empty field means "use the setting of the chosen mode"
-  const ADV = [["rank", 1, 256, true], ["alpha", 0.1, 1024, false], ["lr", 0.000001, 0.1, false], ["epochs", 1, 50, true], ["ctx", 32, 8192, true], ["seed", 0, 4294967295, true]];
+  const ADV = [["rank", 1, 256, true], ["alpha", 0.1, 1024, false], ["lr", 0.000001, 0.1, false], ["epochs", 1, 50, true], ["early_stop", 0, 20, true], ["ctx", 32, 8192, true], ["seed", 0, 4294967295, true]];
 
   const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (m, k) => (o && o[k] != null ? o[k] : m));
   const num = (x) => { const n = Number(x); return isFinite(n) ? n : 0; };
@@ -36,6 +36,19 @@
     if (m < 90) return sub(t("cust_dur_min"), { n: m });
     if (s < 48 * 3600) { const h = Math.floor(m / 60); return m - h * 60 === 0 ? sub(t("cust_dur_h"), { h }) : sub(t("cust_dur_hm"), { h, m: m - h * 60 }); }
     return sub(t("cust_dur_days"), { n: Math.round(s / 86400) });
+  }
+  // the day an adapter was made: the server sends seconds since 1970 (a text such as 2026-12-18T10:00:00Z is accepted too)
+  function dayOf(x) {
+    if (x == null || x === "" || x === 0) return "-";
+    const n = Number(x);
+    if (!isFinite(n)) return String(x).slice(0, 10);
+    const d = new Date(n * 1000);
+    return isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : "-";
+  }
+  // which epoch is inside an adapter: kept_epoch 0 = the last state (no validation examples); "" = an adapter that does not say
+  function keptText(a, t) {
+    if (!a || a.kept_epoch == null) return "";
+    return num(a.kept_epoch) > 0 ? sub(t("cust_ad_kept"), { kept: num(a.kept_epoch), run: num(a.epochs_run) }) : t("cust_ad_kept_last");
   }
   const baseName = (p) => String(p || "").split(/[\\/]/).pop();
   const isLive = (st) => !!st && (st.state === "running" || st.state === "paused");
@@ -173,7 +186,8 @@
     let out = sub(t("cust_curve_train"), { first: fmtLoss(first.train), last: fmtLoss(last.train), step: num(last.step) });
     const v = c.filter((p) => p.valid != null && isFinite(Number(p.valid)));
     out += " " + (v.length ? sub(t("cust_curve_valid"), { last: fmtLoss(v[v.length - 1].valid) }) : t("cust_curve_novalid"));
-    if (overfitting(s.curve)) out += " " + t("cust_curve_overfit");
+    // the version of the best epoch is the one that is saved: say so instead of asking the person to stop
+    if (overfitting(s.curve)) out += " " + (num(s.best_epoch) > 0 ? sub(t("cust_curve_overfit_best"), { epoch: num(s.best_epoch) }) : t("cust_curve_overfit"));
     return out;
   }
 
@@ -181,7 +195,8 @@
   function statusView(s, t, tmf) {
     const state = s && STATES.includes(s.state) ? s.state : "idle";
     const steps = num(s && s.steps), step = num(s && s.step);
-    const pct = steps > 0 ? Math.max(0, Math.min(100, Math.round((step / steps) * 100))) : (state === "done" ? 100 : 0);
+    // an early stop ends before the last step
+    const pct = state === "done" ? 100 : steps > 0 ? Math.max(0, Math.min(100, Math.round((step / steps) * 100))) : 0;
     const lines = [];
     if (state === "running" || state === "paused") {
       lines.push(sub(t("cust_st_progress"), { step, steps, epoch: num(s.epoch), epochs: num(s.epochs), pct }));
@@ -190,6 +205,11 @@
       if (s.mem_mb != null) lines.push(sub(t("cust_st_mem"), { mem: fmtMb(s.mem_mb) }));
     }
     if (s && s.loss_train != null) lines.push(sub(t("cust_st_loss"), { train: fmtLoss(s.loss_train), valid: s.loss_valid != null ? fmtLoss(s.loss_valid) : "-" }));
+    if ((state === "running" || state === "paused") && num(s.best_epoch) > 0 && s.best_loss != null) lines.push(sub(t("cust_st_best"), { epoch: num(s.best_epoch), loss: fmtLoss(s.best_loss) }));
+    if (state === "done" && s.kept_epoch != null) {
+      lines.push(num(s.kept_epoch) > 0 ? sub(t("cust_st_kept"), { epoch: num(s.kept_epoch), run: num(s.epochs_run) }) : t("cust_st_kept_last"));
+      if (s.stopped_early) lines.push(sub(t("cust_st_stopped_early"), { run: num(s.epochs_run) }));
+    }
     return { state, headline: t("cust_st_" + state), pct, lines, error: s && s.error ? (tmf ? tmf(s.error) : s.error) : "" };
   }
 
@@ -250,7 +270,29 @@
   }
   const exampleJsonl = (t) => exampleRows(t).map((r) => JSON.stringify(r)).join("\n") + "\n";
 
-  const Logic = { exampleRows, exampleJsonl, EX_ADV, STEPS, GOALS, MODES, LEVELS, STATES, ADV, MAX_FILE, sub, fmtNum, fmtMb, fmtBytes, fmtDur, fmtLoss, baseName, isLive, kindFromName, hasTools, modelRows, warningText, previewView, validateAdvanced, advErrorText, estimateView, whyNotStart, curveModel, overfitting, curveSummary, statusView, announceFor, stepReady, reachable, errorView, clip };
+  // ---- "Join into one file": what the server says would be written (POST /lora/join/plan), as lines of text
+  function joinPlanView(p, t) {
+    if (!p) return null;
+    const l = p.licence || {}, lines = [sub(t("cust_join_plan"), { output: p.output, size: fmtMb(num(p.output_bytes) / 1048576), now: fmtMb(num(p.input_bytes) / 1048576) })];
+    if (p.lossy) lines.push(t("cust_join_lossy"));
+    lines.push(l.license ? sub(t("cust_join_licence"), { license: l.license }) : t("cust_join_licence_unknown"));
+    return { fits: p.fits !== false, lines, space: p.fits === false ? sub(t("cust_join_space"), { need: fmtMb(num(p.need_bytes) / 1048576), free: fmtMb(num(p.free_bytes) / 1048576) }) : "", catalogId: l.catalog_id || "" };
+  }
+  // the job (GET /lora/join/status): the errors and the warnings are the coded texts of the server
+  function joinStatusView(s, t, tmf) {
+    const st = s && s.state, say = (m) => (tmf ? tmf(m) : String(m));
+    if (!st || st === "idle") return null;
+    if (st === "running") {
+      const pct = num(s.total) > 0 ? Math.min(100, Math.floor(num(s.done) * 100 / num(s.total))) : 0;
+      return { state: st, pct, line: s.phase === "hashing" ? t("cust_join_hashing") : sub(t("cust_join_writing"), { output: s.output, pct }), warnings: [] };
+    }
+    if (st === "done") {
+      return { state: st, pct: 100, line: sub(t("cust_join_done"), { output: s.output }), kept: sub(t("cust_join_kept"), { pct: Math.round(num(s.kept) * 100), noise: Math.round(num(s.noise) * 100) }), warnings: (s.warnings || []).map(say) };
+    }
+    return { state: st, pct: 0, line: st === "failed" ? sub(t("cust_join_failed"), { e: say(s.error || "") }) : t("cust_join_cancelled"), warnings: [] };
+  }
+
+  const Logic = { joinPlanView, joinStatusView, exampleRows, exampleJsonl, EX_ADV, STEPS, GOALS, MODES, LEVELS, STATES, ADV, MAX_FILE, sub, fmtNum, fmtMb, fmtBytes, fmtDur, fmtLoss, baseName, isLive, kindFromName, hasTools, modelRows, warningText, previewView, dayOf, keptText, validateAdvanced, advErrorText, estimateView, whyNotStart, curveModel, overfitting, curveSummary, statusView, announceFor, stepReady, reachable, errorView, clip };
   if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
 
   // ============================================================================================ the screen
@@ -259,7 +301,7 @@
     step: 1, goal: "format", models: null, model: "", file: null, chats: null, chatPick: new Set(), data: null, dataBusy: false, dataErr: "",
     mode: "balanced", adv: {}, advOpen: false, est: null, estErr: "", estBusy: false, estSeq: 0, ack: false, name: "", started: false,
     toolsFound: false, status: null, statusErr: "", checkpoints: [], adapters: null, activeId: null, actErr: "", busy: false, confirm: "", exportAsk: null,
-    example: false, guideOpen: false, cmp: {}, sigs: {}, timers: { est: 0, poll: 0 }, polling: false,
+    example: false, guideOpen: false, join: null, joinSt: null, cmp: {}, sigs: {}, timers: { est: 0, poll: 0 }, polling: false,
   };
   let root = null, boxes = {};
 
@@ -332,7 +374,7 @@
     buildPanel(); paintNav(); announce(T("cust_ann_step", { n, name: T("cust_step_" + STEPS[n - 1]) }));
     if (n === 4) scheduleEstimate(true);
     if (n === 5) { fetchStatus().then(pollStatus); loadCheckpoints(); }
-    if (n === 6) loadAdapters();
+    if (n === 6) { loadAdapters(); fetchJoin(); }
   }
   function paintNav() {
     const st = stNow();
@@ -399,7 +441,7 @@
     if (S.step === 3) { mk("data"); paintData(); }
     if (S.step === 4) { mk("mode"); mk("est"); mk("adv"); mk("name"); paintMode(); paintEst(); paintAdv(); paintName(); }
     if (S.step === 5) { mk("ctl"); mk("live"); mk("ckpt"); mk("cmp5"); paintCtl(); paintLive(); paintCkpt(); paintCmp("cmp5"); }
-    if (S.step === 6) { mk("res"); mk("cmp6"); paintResult(); }
+    if (S.step === 6) { mk("res"); mk("join"); mk("joinst"); mk("cmp6"); paintResult(); paintJoin(); paintJoinStatus(); }
     const foot = h("div", { id: "cust-b-foot" }); boxes.foot = foot; p.append(foot);
     paintFoot();
   }
@@ -537,7 +579,7 @@
     if (!S.chatPick.size || S.dataBusy) return;
     leaveExample();
     S.file = { name: T("cust_chats_name"), kind: "chats" };
-    await doPreview({ kind: "chats", name: S.file.name, chat_ids: [...S.chatPick] });
+    await doPreview({ kind: "chats", name: S.file.name, ids: [...S.chatPick] });
   }
   async function doPreview(body) {
     S.toolsFound = body.kind === "jsonl" && hasTools(body.text);
@@ -760,9 +802,10 @@
       if (!idle || !S.checkpoints.length) return [];
       const ul = h("ul", { class: "cust-list", id: "cust-ckpts" });
       for (const c of S.checkpoints) {
-        const b = btn("cust-ckpt-" + c.id, "cust_ckpt_resume", "sec sm", () => act("resume", { checkpoint_id: c.id }));
+        const cid = c.checkpoint_id; // the name the server gives it
+        const b = btn("cust-ckpt-" + cid, "cust_ckpt_resume", "sec sm", () => act("resume", { checkpoint_id: cid }));
         if (S.busy) b.setAttribute("aria-disabled", "true");
-        ul.append(h("li", {}, h("span", {}, T("cust_ckpt_line", { name: c.name || c.id, step: num(c.step), steps: num(c.steps) })), " ", b));
+        ul.append(h("li", {}, h("span", {}, T("cust_ckpt_line", { name: c.name || cid, step: num(c.step), steps: num(c.steps) })), " ", b));
       }
       return [h("div", { class: "cust-card", role: "group", "aria-labelledby": "cust-ckpt-h" }, h("h3", { id: "cust-ckpt-h" }, T("cust_ckpt_h")), h("p", { class: "hint" }, T("cust_ckpt_note")), ul)];
     });
@@ -820,11 +863,13 @@
         const li = h("li", { id: "cust-ad-" + id },
           h("strong", {}, a.name || id), inUse ? " (" + T("cust_in_use") + ")" : "",
           h("div", { class: "hint" }, T("cust_ad_base", { base: a.base_name || "-", hash: String(a.base_sha256 || "").slice(0, 12) })),
-          h("div", { class: "hint" }, T("cust_ad_meta", { size: fmtBytes(a.size_bytes), rank: s.rank != null ? s.rank : "-", epochs: s.epochs != null ? s.epochs : "-", date: a.created ? String(a.created).slice(0, 10) : "-" })));
+          h("div", { class: "hint" }, T("cust_ad_meta", { size: fmtBytes(a.size_bytes), rank: s.rank != null ? s.rank : "-", epochs: s.epochs != null ? s.epochs : "-", date: dayOf(a.created) })),
+          keptText(a, t) ? h("div", { class: "hint", id: "cust-ad-kept-" + id }, keptText(a, t)) : null);
         const row = h("div", { class: "cust-row" });
         row.append(inUse ? btn("cust-unuse-" + id, "cust_unuse", "sec sm", () => useAdapter(null)) : btn("cust-use-" + id, "cust_use", "sm", () => useAdapter(id)));
         row.append(btn("cust-cmpbtn-" + id, "cust_cmp_open", "sec sm", () => { S.cmpFor = id; S.cmp.cmp6 = {}; S.sigs.res = null; paintResult(); }));
         row.append(btn("cust-exp-gguf-" + id, "cust_export_gguf", "sec sm", () => askExport(id, "gguf")), btn("cust-exp-peft-" + id, "cust_export_peft", "sec sm", () => askExport(id, "peft")));
+        row.append(btn("cust-join-" + id, "cust_join", "sec sm", () => openJoin(id)));
         row.append(btn("cust-del-" + id, "cust_delete", "sec sm", () => { S.confirm = "del:" + id; S.sigs.res = null; paintResult(); }));
         li.append(row);
         if (S.exportAsk && S.exportAsk.id === id) li.append(h("div", { class: "cust-card warn", role: "group", "aria-labelledby": "cust-exp-h-" + id, id: "cust-exp-ask" }, h("strong", { id: "cust-exp-h-" + id }, T("cust_exp_h")), h("p", {}, T("cust_exp_privacy")), h("div", { class: "cust-row" }, btn("cust-exp-yes", "cust_exp_yes", "", () => doExport(id, S.exportAsk.format)), btn("cust-exp-no", "cust_exp_no", "sec", () => { S.exportAsk = null; S.sigs.res = null; paintResult(); }))));
@@ -866,9 +911,111 @@
       S.adapters = (S.adapters || []).filter((a) => a.id !== id);
       if (S.activeId === id) S.activeId = null;
       if (S.cmpFor === id) S.cmpFor = null;
+      if (S.join && S.join.id === id) { S.join = null; paintJoin(); }
       announce(T("cust_ann_deleted"));
     } catch (e) { if (!isSession(e)) { S.actErr = errText(e); announce(S.actErr); } }
     S.sigs.res = null; paintResult(); paintNav();
+  }
+
+  // ---- join an adapter and its model into one new file
+  const JOIN_TYPES = ["same", "Q8_0", "F16"];
+  const joinRunning = () => !!S.joinSt && S.joinSt.state === "running";
+  async function openJoin(id) {
+    S.join = { id, scale: "1", type: "Q8_0", imatrix: "", plan: null, err: "", busy: false, seq: 0, matrices: [] };
+    paintJoin(); focusId("cust-join-h");
+    try { const j = await (await api("/imatrix")).json(); if (S.join && S.join.id === id) S.join.matrices = (j.items || []).map((x) => String(x.name || "")).filter(Boolean); } catch (e) { /* no list: the choice is not shown */ }
+    await planJoin();
+  }
+  function joinBody(j) {
+    const b = { adapters: [{ id: j.id, scale: Number(String(j.scale).trim().replace(",", ".")) }], type: j.type };
+    if (j.imatrix) b.imatrix = j.imatrix;
+    return b;
+  }
+  async function planJoin() {
+    const j = S.join;
+    if (!j) return;
+    const n = ++j.seq;
+    j.plan = null; j.err = "";
+    const k = joinBody(j).adapters[0].scale;
+    if (!(k > 0 && k <= 2)) { j.err = T("cust_join_scale_bad"); announce(j.err); paintJoin(); return; }
+    j.busy = true; paintJoin();
+    let plan = null, err = "";
+    try { plan = await (await post("/lora/join/plan", joinBody(j))).json(); } catch (e) { if (!isSession(e)) err = errText(e); }
+    if (S.join !== j || j.seq !== n) return; // another choice was made meanwhile
+    j.plan = plan; j.err = err; j.busy = false;
+    if (err) announce(err);
+    paintJoin();
+  }
+  async function startJoin() {
+    const j = S.join, v = j && joinPlanView(j.plan, t);
+    if (!v || !v.fits || j.busy || joinRunning()) { announce(T(joinRunning() ? "cust_join_wait" : "cust_join_why")); return; }
+    j.busy = true; j.err = ""; paintJoin();
+    try {
+      await post("/lora/join", joinBody(j));
+      if (S.join === j) S.join = null;
+      announce(T("cust_join_started"));
+      await fetchJoin();
+    } catch (e) { if (!isSession(e)) { j.err = errText(e); announce(j.err); } }
+    j.busy = false; paintJoin();
+    if (joinRunning()) focusId("cust-join-cancel");
+  }
+  async function fetchJoin() {
+    const before = joinRunning();
+    try { S.joinSt = await (await api("/lora/join/status")).json(); } catch (e) { /* the next poll asks again */ }
+    const v = joinStatusView(S.joinSt, t, tmf);
+    if (before && v && v.state !== "running") announce([v.line, v.kept].concat(v.warnings).filter(Boolean).join(" "));
+    paintJoinStatus(); paintJoin();
+    clearTimeout(S.timers.join);
+    if (joinRunning() && isOpen()) S.timers.join = setTimeout(fetchJoin, POLL_MS);
+  }
+  function paintJoin() {
+    const j = S.join;
+    if (!boxes.join || S.step !== 6) return;
+    setBlock("join", sig([j, joinRunning(), S.adapters]), () => {
+      const a = j && (S.adapters || []).find((x) => x.id === j.id);
+      if (!a) return [];
+      const v = joinPlanView(j.plan, t);
+      const pick = (id, key, hint, opts, value, on) => {
+        const sel = h("select", { id, "aria-describedby": id + "-d" }, ...opts.map(([val, text]) => h("option", { value: val }, text)));
+        sel.value = value; sel.onchange = () => { on(sel.value); planJoin(); };
+        return h("div", { class: "cust-field" }, h("label", { for: id }, T(key)), sel, h("span", { class: "hint", id: id + "-d" }, T(hint)));
+      };
+      const inp = h("input", { type: "text", id: "cust-join-scale", inputmode: "decimal", autocomplete: "off", size: "8", "aria-describedby": "cust-join-scale-d" });
+      inp.value = j.scale; inp.onchange = () => { j.scale = inp.value; planJoin(); };
+      const fields = h("div", { class: "cust-row" }, h("div", { class: "cust-field" }, h("label", { for: "cust-join-scale" }, T("cust_join_scale")), inp, h("span", { class: "hint", id: "cust-join-scale-d" }, T("cust_join_scale_d"))),
+        pick("cust-join-type", "cust_join_type", "cust_join_type_d", JOIN_TYPES.map((x) => [x, T("cust_join_type_" + x.toLowerCase())]), j.type, (x) => { j.type = x; }));
+      if (j.matrices.length) fields.append(pick("cust-join-im", "cust_join_im", "cust_join_im_d", [["", T("cust_join_im_none")]].concat(j.matrices.map((x) => [x, x])), j.imatrix, (x) => { j.imatrix = x; }));
+      const head = h("h3", { id: "cust-join-h", tabindex: "-1" }, T("cust_join_h", { name: a.name || a.id }));
+      const card = h("div", { class: "cust-card", role: "group", "aria-labelledby": "cust-join-h", id: "cust-join-card" }, head, h("p", { class: "hint" }, T("cust_join_t", { base: a.base_name || "-" })), fields);
+      if (j.busy) card.append(h("p", { class: "hint", id: "cust-join-busy" }, T("cust_join_checking")));
+      if (v) {
+        card.append(h("div", { id: "cust-join-plan" }, ...v.lines.map((l) => h("p", {}, l))));
+        const box = v.catalogId && typeof licenceOfCatalog === "function" ? licenceOfCatalog(v.catalogId) : null; // the limits of the licence, when it has any
+        if (box) card.append(box);
+        if (v.space) card.append(h("p", { class: "cust-err", id: "cust-join-space", role: "alert" }, v.space));
+      }
+      if (j.err) card.append(h("p", { class: "cust-err", id: "cust-join-err", role: "alert" }, j.err));
+      const go = btn("cust-join-go", "cust_join_go", "", startJoin);
+      if (!v || !v.fits || j.busy || joinRunning()) go.setAttribute("aria-disabled", "true");
+      card.append(h("div", { class: "cust-row" }, go, btn("cust-join-close", "cust_join_close", "sec", () => { const id = j.id; S.join = null; paintJoin(); focusId("cust-join-" + id); })));
+      return [card];
+    });
+  }
+  function paintJoinStatus() {
+    const v = joinStatusView(S.joinSt, t, tmf);
+    if (!boxes.joinst || S.step !== 6) return;
+    setBlock("joinst", sig(v), () => {
+      if (!v) return [];
+      const card = h("div", { class: "cust-card" + (v.state === "failed" || v.warnings.length ? " warn" : ""), role: "group", "aria-label": T("cust_join"), id: "cust-join-st" }, h("p", { class: "cust-lvl", id: "cust-join-line" }, v.line));
+      if (v.state === "running") {
+        const pr = h("progress", { max: "100", id: "cust-join-progress", "aria-label": T("cust_join_progress") }); pr.value = v.pct;
+        pr.setAttribute("value", String(v.pct));
+        card.append(pr, h("div", { class: "cust-row" }, btn("cust-join-cancel", "cust_join_cancel", "sec", async () => { try { await post("/lora/join/cancel", {}); } catch (e) { if (!isSession(e)) announce(errText(e)); } await fetchJoin(); })));
+      }
+      if (v.kept) card.append(h("p", { id: "cust-join-kept" }, v.kept));
+      for (const w of v.warnings) card.append(h("p", { class: "cust-join-warn" }, w));
+      return [card];
+    });
   }
 
   // ---------------------------------------------------------------------------------------- start
@@ -887,6 +1034,7 @@
     await Promise.all([S.models == null ? loadModels() : Promise.resolve(), fetchStatus(), loadCheckpoints(), loadAdapters()]);
     // a training that runs (or waits paused) shows its own step
     if (live() && S.step < 5) { S.started = true; goStep(5); }
+    if (S.step === 6) fetchJoin(); // a join that was running when the screen was hidden is followed again
     paintNav();
     pollStatus();
   }

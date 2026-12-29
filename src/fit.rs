@@ -77,6 +77,8 @@ pub struct Arch {
     pub head_dim: u32,
     /// the plan assumes the 8-bit KV cache (`kv_type = "q8_0"`) of the own engine on the processor; set only by `with_kv_type`
     pub kv_q8: bool,
+    /// the same for the 4-bit cache (`kv_type = "q4_0"`, experimental); at most one of the two is set
+    pub kv_q4: bool,
     /// MLA (DeepSeek-V2, own engine): elements of the compressed cache one token takes, summed over the layers (K only: latent + rope key);
     /// 0 = not MLA. `kv_full` then holds what llama.cpp keeps (the expanded per-head K and V of the older GGUF files).
     pub mla_latent: u64,
@@ -93,7 +95,7 @@ pub struct Arch {
 impl Arch {
     /// Dense layout: every layer has `kv_heads` heads of `head_dim` for K and for V.
     pub fn dense(name: &str, layers: u32, kv_heads: u32, head_dim: u32, ctx_train: u32) -> Arch {
-        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, act_per_token: 0, head_dim, kv_q8: false, mla_latent: 0, unsupported: None, source: "table", iq_extra_bytes: 0 }
+        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, act_per_token: 0, head_dim, kv_q8: false, kv_q4: false, mla_latent: 0, unsupported: None, source: "table", iq_extra_bytes: 0 }
     }
 
     /// `local_layers` of the `layers` use a sliding window of `window` tokens.
@@ -111,10 +113,22 @@ impl Arch {
         self
     }
 
-    /// Bytes of KV cache one token takes when every layer keeps the whole context (the own engine): f16, or 8-bit blocks when
-    /// `kv_q8` (see `with_kv_type`).
+    /// Bytes of KV cache one token takes when every layer keeps the whole context (the own engine): f16, or 8-bit or 4-bit
+    /// blocks when `kv_q8` or `kv_q4` (see `with_kv_type`).
     pub fn kv_bytes_per_token_full(&self) -> u64 {
-        crate::native::kvq8::plan_bytes(self.own_kv_elements() * 2, self.kv_q8)
+        self.kv_kind().plan_bytes(self.own_kv_elements() * 2)
+    }
+
+    /// How the plan stores the cache.
+    pub fn kv_kind(&self) -> crate::native::kvq4::KvKind {
+        use crate::native::kvq4::KvKind;
+        if self.kv_q4 {
+            KvKind::Q4 { rot: false } // the rotation does not change the size
+        } else if self.kv_q8 {
+            KvKind::Q8
+        } else {
+            KvKind::F16
+        }
     }
 
     /// Cache elements one token takes in the own engine: the compressed latent of an MLA model, else K plus V of every layer.
@@ -126,12 +140,16 @@ impl Arch {
         }
     }
 
-    /// The plan for the `kv_type` setting (D198): `kv_q8` is true only for `"q8_0"` AND when the own engine can really use it for
+    /// The plan for the `kv_type` setting (D198): `kv_q8` is true only for `"q8_0"` (`kv_q4` for `"q4_0"`) AND when the own engine can really use it for
     /// this model (`kvq8::eligible_arch`: head dimension a multiple of 32 within the scratch, not Qwen3.5/Next, not gpt-oss; an
     /// encoder has no cache). Anything else stays f16. Only the own engine on the processor uses it: `kv_bytes` and the callers
     /// apply it to that case alone.
     pub fn with_kv_type(mut self, kv_type: &str) -> Arch {
-        self.kv_q8 = crate::native::kvq8::is_q8(kv_type) && self.act_per_token == 0 && self.unsupported.is_none() && crate::native::kvq8::eligible_arch(&self.name, self.head_dim as u64);
+        use crate::native::kvq4::KvKind;
+        let can = self.act_per_token == 0 && self.unsupported.is_none() && crate::native::kvq8::eligible_arch(&self.name, self.head_dim as u64);
+        let kind = if can { KvKind::parse(kv_type) } else { KvKind::F16 };
+        self.kv_q8 = kind == KvKind::Q8;
+        self.kv_q4 = matches!(kind, KvKind::Q4 { .. });
         self
     }
 }
@@ -266,12 +284,12 @@ pub fn kv_bytes(a: &Arch, ctx: u32, engine: EngineKind) -> u64 {
         // an encoder of the own engine has no cache: the working buffers of one pass over `ctx` tokens (f32), nothing else grows
         EngineKind::Native if a.act_per_token > 0 => a.act_per_token * ctx * 4,
         // the own engine keeps the live state and one checkpoint of it per session (D167), llama.cpp one copy
-        // (8-bit blocks when `a.kv_q8`, see `with_kv_type`; the recurrent state stays f32)
+        // (8-bit or 4-bit blocks when `a.kv_q8` or `a.kv_q4`, see `with_kv_type`; the recurrent state stays f32)
         // Gemma 4 keeps only the window (plus one chunk) in the sliding layers (D245 draft); f16 only
         EngineKind::Native if a.name == "gemma4" && a.window > 0 => (a.kv_full * ctx + a.kv_local * ctx.min(a.window as u64 + crate::native::model::gemma4::RING_CHUNK as u64)) * 2,
         // Liquid LFM2/LFM3 with a sliding window (A24): the same buffer in the sliding layers, plus the recurrent state (live and one checkpoint); f16 only
         EngineKind::Native if a.name.starts_with("lfm") && a.window > 0 && a.kv_local > 0 => (a.kv_full * ctx + a.kv_local * if plant_lfmfit() == 5 { ctx } else { ctx.min(a.window as u64 + crate::native::model::gemma4::RING_CHUNK as u64) }) * 2 + a.state_bytes * 2,
-        EngineKind::Native => crate::native::kvq8::plan_bytes(a.own_kv_elements() * ctx * 2, a.kv_q8) + a.state_bytes * 2,
+        EngineKind::Native => a.kv_kind().plan_bytes(a.own_kv_elements() * ctx * 2) + a.state_bytes * 2,
         EngineKind::Llama { .. } => {
             let local_ctx = if a.window > 0 && (a.name.starts_with("gemma") || a.name.starts_with("lfm")) { ctx.min(a.window as u64 + SWA_BATCH) } else { ctx };
             a.kv_full * ctx * 2 + a.kv_local * local_ctx * 2 + a.state_bytes
@@ -368,7 +386,7 @@ fn plant_kvhint() -> u8 {
 /// Planted bugs (`BURITI_PLANT_A61_KVHINT`): 1 proposed even when the verdict stays, 2 proposed for llama.cpp, 3 proposed when it is on already.
 pub fn with_q8_cache(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_: Processor, now: &FitResult) -> Option<FitResult> {
     let arch = model.arch.as_ref()?;
-    if (engine != EngineKind::Native && plant_kvhint() != 2) || now.memory != "ram" || (arch.kv_q8 && plant_kvhint() != 3) {
+    if (engine != EngineKind::Native && plant_kvhint() != 2) || now.memory != "ram" || ((arch.kv_q8 || arch.kv_q4) && plant_kvhint() != 3) {
         return None;
     }
     let small = model.clone().with_kv_type("q8_0");
@@ -419,7 +437,7 @@ fn evaluate(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_:
 
     // the plan the settings ask for (8-bit cache of the own engine on the processor) and the f16 one (the GPU keeps its own f16 cache, D198)
     let kv_mb_total = kv_bytes(arch, ctx_eff, engine) as f64 / MIB;
-    let kv_mb_f16 = if arch.kv_q8 { kv_bytes(&Arch { kv_q8: false, ..arch.clone() }, ctx_eff, engine) as f64 / MIB } else { kv_mb_total };
+    let kv_mb_f16 = if arch.kv_q8 || arch.kv_q4 { kv_bytes(&Arch { kv_q8: false, kv_q4: false, ..arch.clone() }, ctx_eff, engine) as f64 / MIB } else { kv_mb_total };
     let ram_usable = usable_ram_mb(m);
 
     // ---- where does it compute?
@@ -598,7 +616,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     }
     let ctx_train = get("context_length").and_then(|v| v.as_u64()).unwrap_or(4096).min(u32::MAX as u64) as u32;
     let experts = get("expert_count").and_then(|v| v.as_u64()).unwrap_or(0);
-    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, head_dim: 0, kv_q8: false, mla_latent: 0, unsupported: None, source: "header", iq_extra_bytes: iq_extra_of(g) };
+    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, head_dim: 0, kv_q8: false, kv_q4: false, mla_latent: 0, unsupported: None, source: "header", iq_extra_bytes: iq_extra_of(g) };
     if let (true, Some(rank)) = (name == "deepseek2" || name == "mistral4", get("attention.kv_lora_rank").and_then(|v| v.as_u64())) {
         // DeepSeek-V2 (own engine, `native/mla.rs`): the cache is the latent plus the rope key, K only, f16. llama.cpp keeps the expanded K and V of every
         // head with the older GGUF files (no `key_length_mla`) and the same compressed cache with the newer ones.

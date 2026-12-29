@@ -78,7 +78,7 @@ fn train(model: &std::path::Path, dir: &std::path::Path, gpu: bool, cancel: &Ato
         model_path: model.to_path_buf(),
         train: examples(),
         valid: vec![],
-        params: Params { rank: 8, alpha: 16.0, lr: 1e-3, epochs: STEPS, ctx: 128, batch: PAIRS.len(), seed: 1 },
+        params: Params { rank: 8, alpha: 16.0, lr: 1e-3, epochs: STEPS, ctx: 128, batch: PAIRS.len(), seed: 1, early_stop: 0 },
         ckpt_path: dir.join("train.ckpt"),
         ckpt_every: 1000,
         ckpt_layers: false,
@@ -208,7 +208,7 @@ mod tests {
         let m = std::path::PathBuf::from(std::env::var("BURITI_TEST_MODEL").expect("BURITI_TEST_MODEL"));
         let dir = std::env::temp_dir().join(format!("buriti-a68-train-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let spec = RunSpec { model_path: m, train: examples(), valid: vec![], params: Params { rank: 8, alpha: 16.0, lr: 1e-3, epochs: STEPS, ctx: 128, batch: PAIRS.len(), seed: 1 }, ckpt_path: dir.join("c"), ckpt_every: 1000, ckpt_layers: false, out_dir: dir.clone() };
+        let spec = RunSpec { model_path: m, train: examples(), valid: vec![], params: Params { rank: 8, alpha: 16.0, lr: 1e-3, epochs: STEPS, ctx: 128, batch: PAIRS.len(), seed: 1, early_stop: 0 }, ckpt_path: dir.join("c"), ckpt_every: 1000, ckpt_layers: false, out_dir: dir.clone() };
         let mut out = Run::default();
         let mut at = Instant::now();
         let end = crate::lora_job::RealTrainer.run(&spec, &AtomicBool::new(false), &mut |u| {

@@ -234,6 +234,30 @@ fn a_conversation_with_the_8_bit_cache_is_saved_and_resumed_exactly() {
     }
 }
 
+/// The 4-bit cache: the same, and a file of one type is never used by a session of another one, in any direction.
+#[test]
+fn a70_kvq4_a_conversation_with_the_4_bit_cache_is_saved_and_resumed_exactly() {
+    for arch in ["qwen2", "llama"] {
+        let f = Fix { files: Files::new("convstate-q4"), model: model_hd32(arch) };
+        assert!(f.model.set_kv_type("q4_0"), "{arch}: the 4-bit cache must be in effect");
+        let a = active(&f, ID, "m|1", 1, 1 << 30);
+        let first = first_turn(&f, &a);
+        assert!(first.kv_kind().name() == "q4_0" && file(&f).is_file(), "{arch}: nothing was saved");
+        let (ok, restored) = resumed_equals_scratch(&f, &a, &next_prompt(&first));
+        assert!(ok && restored == first.tokens.len(), "{arch}: {restored} restored");
+    }
+    let f = Fix { files: Files::new("convstate-q4-mix"), model: model_hd32("llama") };
+    let a = active(&f, ID, "m|1", 1, 1 << 30);
+    for (write, read) in [("q4_0", "f16"), ("f16", "q4_0"), ("q4_0", "q8_0"), ("q8_0", "q4_0")] {
+        f.model.set_kv_type(write);
+        let first = first_turn(&f, &a);
+        f.model.set_kv_type(read);
+        let mut s = f.model.new_session(128);
+        let n = cs::restore(&a, &mut s, &next_prompt(&first), f.model.lora_key(), &f.model.prefix_arch());
+        assert!(n == 0 && s.tokens.is_empty(), "{write} file used by a {read} session");
+    }
+}
+
 /// Every restored block equals the block that was saved, scale included, and the positions after them stay empty.
 #[test]
 fn the_restored_8_bit_blocks_equal_the_saved_ones() {

@@ -534,7 +534,7 @@ fn the_8_bit_kv_cache_is_planned_at_34_over_64() {
         assert_eq!(q8, f16 * 34 / 64, "exactly the block size ratio");
         assert_eq!(a.clone().with_kv_type("q8_0").kv_bytes_per_token_full(), a.kv_bytes_per_token_full() * 34 / 64);
         // the default, an unknown value and any other spelling of f16 change nothing
-        for v in ["f16", "", "q4_0", "Q8"] {
+        for v in ["f16", "", "q4_1", "Q8"] {
             assert_eq!(kv_bytes(&a.clone().with_kv_type(v), 8192, NATIVE), f16, "kv_type {v:?}");
         }
         // llama.cpp has no 8-bit cache here: its plan stays f16 even when the flag is on
@@ -544,6 +544,30 @@ fn the_8_bit_kv_cache_is_planned_at_34_over_64() {
     assert!(qwen05().with_kv_type(" Q8_0 ").kv_q8);
     // Qwen2.5 0.5B at 2048: 24 MiB f16 -> 12.75 MiB
     assert_eq!(kv_bytes(&qwen05().with_kv_type("q8_0"), 2048, NATIVE), 24 * MB * 34 / 64);
+}
+
+/// The 4-bit cache (experimental): 18 bytes per 32 values instead of 64, under the same rule as the 8-bit one; choosing one type
+/// leaves the other, and a plan already in 4 bits gets no advice to use 8.
+#[test]
+fn a70_kvq4_the_4_bit_cache_is_planned_at_18_over_64() {
+    let a = llama1b();
+    let q = a.clone().with_kv_type("q4_0");
+    assert!(q.kv_q4 && !q.kv_q8);
+    assert_eq!(kv_bytes(&q, 8192, NATIVE), kv_bytes(&a, 8192, NATIVE) * 18 / 64);
+    assert_eq!(kv_bytes(&q, 8192, LLAMA), kv_bytes(&a, 8192, LLAMA));
+    let back = q.clone().with_kv_type("q8_0");
+    assert!(back.kv_q8 && !back.kv_q4);
+    let none = q.clone().with_kv_type("f16");
+    assert!(!none.kv_q8 && !none.kv_q4);
+    for no in [Arch::dense("phi3", 32, 8, 80, 4096), Arch::dense("qwen35", 8, 2, 256, 262144), Arch::dense("gpt-oss", 24, 8, 64, 131072)] {
+        assert!(!no.with_kv_type("q4_0").kv_q4);
+    }
+    let f = fit(&spec(GB, Some(q.clone())), 8192, &pc(16), NATIVE, Processor::Cpu);
+    assert_eq!(f.kv_mb, 72, "256 MiB f16, 72 MiB in 4-bit blocks");
+    for gb in 2..=8 {
+        let r = fit(&spec(GB, Some(q.clone())), 131072, &pc(gb), NATIVE, Processor::Cpu);
+        assert!(!r.hints.iter().any(|h| code(h) == "err_fit_hint_kv_q8"), "{gb} GB");
+    }
 }
 
 /// The models that cannot use the 8-bit cache stay f16 in the plan: head_dim not a multiple of 32, Qwen3.5 and Qwen3-Next, gpt-oss,

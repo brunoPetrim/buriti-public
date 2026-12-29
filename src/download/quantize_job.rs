@@ -124,6 +124,20 @@ pub fn provenance_cached(path: &Path) -> Option<Value> {
     PROV_CACHE.get_or_init(ProvCache::default).get(path, key, &|p| quantize::provenance(p).and_then(|x| serde_json::to_value(x).ok()))
 }
 
+/// `quantize::join::joined` of an installed file as JSON (None = not a joined file), cached like the provenance. When the base is a catalog
+/// model, `catalog_id` says which: the page shows the limits of its licence on the joined file too.
+pub fn joined_cached(path: &Path) -> Option<Value> {
+    static CACHE: std::sync::OnceLock<ProvCache> = std::sync::OnceLock::new();
+    let key = file_key(path)?;
+    CACHE.get_or_init(ProvCache::default).get(path, key, &|p| {
+        let j = quantize::join::joined(p)?;
+        let id = crate::catalog::CATALOG.iter().find(|e| e.file == j.base).map(|e| e.id);
+        let mut v = serde_json::to_value(j).ok()?;
+        v["catalog_id"] = json!(id);
+        Some(v)
+    })
+}
+
 /// Free space kept beyond the exact output size: 2% of it, at least 64 MiB.
 pub fn margin(output_bytes: u64) -> u64 {
     (output_bytes / 50).max(64 << 20)

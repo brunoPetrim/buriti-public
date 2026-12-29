@@ -75,7 +75,8 @@ pub struct Settings {
     /// chat model ("" = off). The output stays identical to normal decoding; see `native/draft.rs`.
     pub draft_model: String,
     /// Who transcribes `/v1/audio/transcriptions` (D122): "auto" (as before: the loaded audio model), "voxtral" (the same,
-    /// said explicitly) or "whisper" (whisper.cpp, its own package and model).
+    /// said explicitly), "whisper" (whisper.cpp, its own package and model) or "cohere" (Cohere Transcribe 2 Nano, its own
+    /// model, experimental).
     pub transcribe_engine: String,
     /// Id of the Whisper model (`whisper::models`); "" = the first one installed.
     pub whisper_model: String,
@@ -85,6 +86,8 @@ pub struct Settings {
     /// Skip the silent parts before the built-in Whisper hears the audio (`crate::vad`, ROADMAP item 93). Off by default; the form field
     /// `vad_filter` of a request wins. The whisper-server never uses it.
     pub whisper_vad: bool,
+    /// Cohere Transcribe (`transcribe_engine` = "cohere"): leave out fillers and repetitions. Off = every word as it was said.
+    pub cohere_clean: bool,
     /// Read answers aloud (0.9.1): the voice model, the voice and the speed of the speaker button under an answer. "" = the smallest installed
     /// voice model (Nano, then Pico, then Mini) and its first voice. The ids are those of `audiogen_catalog` (letters, digits, `.`, `-`, `_`).
     pub speak_model: String,
@@ -101,8 +104,8 @@ pub struct Settings {
     pub lora: Vec<LoraEntry>,
     /// llama.cpp options for models bigger than the video memory (D140): experts in RAM, KV cache type, flash attention, load mode.
     pub llama_opts: crate::llama_opts::LlamaOpts,
-    /// Own engine, CPU: how the KV cache is stored. "f16" (default, exact as always) or "q8_0" (8-bit blocks, about half the
-    /// memory, a small approximation). A model that cannot use it (head size not a multiple of 32, Qwen3.5, gpt-oss) stays on f16.
+    /// Own engine, CPU: how the KV cache is stored. "f16" (default, exact as always), "q8_0" (8-bit blocks, about half the
+    /// memory, a small approximation) or "q4_0" (4-bit blocks, 28% of the memory, experimental). A model that cannot use it (head size not a multiple of 32, Qwen3.5, gpt-oss) stays on f16.
     pub kv_type: String,
     /// Own engine, dense models larger than the free memory (P12, a56): "0" = off (default), "N" = keep the first N layers pinned and stream the rest
     /// from the mapped file, "auto" = the free RAM decides. Streamed layers are read with the plain kernels (not repacked). See `native/layer_stream.rs`.
@@ -134,6 +137,8 @@ pub struct Settings {
     pub run_log: bool,
     /// Give the chat of the page the facts the person saved about themselves (`remember/`). OFF by default; changed only by `/api/remember/enable`.
     pub remember: bool,
+    /// Days that a file sent to `/v1/files` is kept when the request does not say (1 to 90; `v1_files.rs`). Only for files sent after the change.
+    pub api_file_days: u32,
 }
 
 /// One LoRA adapter of the settings.
@@ -177,6 +182,7 @@ impl Default for Settings {
             whisper_model: String::new(),
             whisper_engine: "auto".into(),
             whisper_vad: false,
+            cohere_clean: false,
             speak_model: String::new(),
             speak_voice: String::new(),
             speak_speed: 1.0,
@@ -196,6 +202,7 @@ impl Default for Settings {
             chat_template: "auto".into(),
             run_log: false,
             remember: false,
+            api_file_days: crate::v1_files::DEFAULT_KEEP_DAYS,
         }
     }
 }
@@ -221,6 +228,7 @@ impl Settings {
         self.native_gpu_layers = self.native_gpu_layers.min(999);
         self.resident_models = crate::residency::clamp_max(self.resident_models as usize) as u32;
         self.conv_state_max_mb = if self.conv_state_max_mb == 0 { 2048 } else { self.conv_state_max_mb.clamp(128, 65536) };
+        self.api_file_days = crate::v1_files::clamp_days(self.api_file_days); // the page gets an error instead (`put_settings`)
         if !["auto", "generic"].contains(&self.chat_template.as_str()) {
             self.chat_template = "auto".into();
         }
@@ -282,7 +290,7 @@ impl Settings {
         }
         // transcription engine and Whisper model (D122): unknown values fall back to the default, never to an error
         self.transcribe_engine = self.transcribe_engine.trim().to_ascii_lowercase();
-        if self.transcribe_engine != "voxtral" && self.transcribe_engine != "whisper" {
+        if !["voxtral", "whisper", crate::whisper::cohere::ENGINE].contains(&self.transcribe_engine.as_str()) {
             self.transcribe_engine = "auto".into();
         }
         self.whisper_model = self.whisper_model.trim().to_ascii_lowercase();
@@ -317,7 +325,9 @@ impl Settings {
         // KV cache type of the own engine: unknown values fall back to the exact default, never to an error
         self.stream_layers = crate::native::model::layer_stream::clean_setting(&self.stream_layers); // P12: anything not understood is "0"
         self.kv_type = self.kv_type.trim().to_ascii_lowercase();
-        if self.kv_type != "q8_0" {
+        // the 4-bit cache was measured and not offered: on Qwen 2.5 0.5B the next word is the one of f16 only half of the time
+        let q4 = self.kv_type == "q4_0" && std::env::var("BURITI_KV_Q4").is_ok_and(|v| v == "1");
+        if self.kv_type != "q8_0" && !q4 {
             self.kv_type = "f16".into();
         }
         self.context_overflow = crate::ctxpolicy::normalize_setting(&self.context_overflow); // D234
@@ -811,7 +821,7 @@ mod tests {
         assert_eq!(Settings::default().kv_type, "f16");
         let ok = |v: &str| Settings { kv_type: v.into(), ..Settings::default() }.sanitize().unwrap().kv_type;
         assert_eq!((ok("q8_0"), ok(" Q8_0 "), ok("f16")), ("q8_0".to_string(), "q8_0".to_string(), "f16".to_string()));
-        for bad in ["", "q4_0", "q8", "q8_0;x", "auto"] {
+        for bad in ["", "q4_0", " Q4_0", "q4", "q8", "q8_0;x", "auto"] {
             assert_eq!(ok(bad), "f16", "{bad}");
         }
     }
@@ -836,6 +846,8 @@ mod tests {
         assert_eq!(ok(" Whisper ", " Small ").transcribe_engine, "whisper");
         assert_eq!(ok("whisper", " Small ").whisper_model, "small");
         assert_eq!(ok("VOXTRAL", "").transcribe_engine, "voxtral");
+        assert_eq!(ok("Cohere", "").transcribe_engine, "cohere");
+        assert!(!old.cohere_clean);
         assert_eq!(ok("auto", "").transcribe_engine, "auto");
         for bad in ["", "ollama", "whisper;rm", "../whisper"] {
             assert_eq!(ok(bad, "").transcribe_engine, "auto", "{bad}");

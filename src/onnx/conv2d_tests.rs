@@ -471,9 +471,9 @@ fn a56_conv2d_max_pool_matches_the_reference() {
     // a tie keeps the first cell of the window
     let t = run_op("MaxPool", 12, &[A::Is("kernel_shape", vec![2, 2]), A::Is("strides", vec![2, 2])], &[fo(&[1, 1, 2, 2], &[0.0; 4])], 2).unwrap();
     assert_eq!(t[1].i64s().unwrap(), &[0i64]);
-    // the kernel is required, and the input must be 4-D
+    // the kernel is required and has one value per axis of the picture (a 1-D input goes to `ops_diar.rs`)
     assert!(run1("MaxPool", 12, &[], &[fo(&[1, 1, 2, 2], &[0.0; 4])]).is_err());
-    assert!(run1("MaxPool", 12, &[A::Is("kernel_shape", vec![2])], &[fo(&[1, 1, 4], &[0.0; 4])]).is_err());
+    assert!(run1("MaxPool", 12, &[A::Is("kernel_shape", vec![2, 2])], &[fo(&[1, 1, 4], &[0.0; 4])]).is_err());
 }
 
 #[test]

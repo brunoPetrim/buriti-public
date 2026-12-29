@@ -121,6 +121,13 @@ function qzBadgeText(q, t, fmt) {
   return s;
 }
 
+// the text of a model made by "Join into one file" (what the server read in the header of the file, or null)
+function qzJoinedText(j, t, fmt) {
+  if (!j || typeof j !== "object" || !j.base) return "";
+  const s = (v) => String(v == null ? "" : v).slice(0, 200);
+  return fmt(t("qz_joined"), { base: s(j.base), adapters: s(j.adapters) });
+}
+
 // ---- the plan by measured error (A55-QUANT, P16): the server measures the tensors for a size target and answers with an id; the window then
 // sends "plan_id=<id>" inside the overrides (qzCollect), and the server swaps it for the per-tensor choices.
 
@@ -147,4 +154,4 @@ function qzPlanFormats(sum) {
   return ((sum && sum.formats) || []).map((f) => String(f.type) + " \u00d7 " + Number(f.tensors || 0)).join(", ");
 }
 
-if (typeof module !== "undefined" && module.exports) module.exports = { qzPlanBpw, qzPlanUrl, qzPlanMark, qzPlanFormats, QZ_TARGETS, QZ_OV_TYPES, QZ_LOWBIT, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzNeedsMatrix, qzConvertOffered, qzBadgeParts, qzBadgeText };
+if (typeof module !== "undefined" && module.exports) module.exports = { qzPlanBpw, qzPlanUrl, qzPlanMark, qzPlanFormats, QZ_TARGETS, QZ_OV_TYPES, QZ_LOWBIT, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzNeedsMatrix, qzConvertOffered, qzBadgeParts, qzBadgeText, qzJoinedText };

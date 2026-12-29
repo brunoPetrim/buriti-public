@@ -15,6 +15,8 @@ const LIC_BY_TEXT = {
   "mit (built on qwen 2.5, apache 2.0)": [], "mit (built on qwen3, apache 2.0)": [], "mit (built on qwen 2.5 math, apache 2.0)": [],
   "openmdw-1.1": [], "openmdw 1.1": [],
   // limits, catalog strings
+  // BEN3 (background removal): MIT by its makers, built on DINOv3; read on the DINOv3 License of Meta, 2026-12-28
+  "mit (built on dinov3, dinov3 license)": ["lic_dinov3"],
   "lfm open license v1.0 (usd 10m revenue cap)": ["lic_lfm"],
   "apache 2.0 + usage policy": ["lic_muse"],
   "gemma terms of use": ["lic_gemma"],

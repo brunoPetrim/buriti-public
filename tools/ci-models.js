@@ -53,6 +53,8 @@ const FAMILIES = [
   { id: "smollm3-3b", family: "SmolLM3 (NoPE layers)", def: false },
   { id: "nanbeige4.3-3b", family: "Nanbeige4.3 3B (looped Llama layers)", def: false },
   { id: "ternary-bonsai", family: "ternary-bonsai", def: false },
+  { id: "ternary-bonsai-2-2b", family: "Ternary Bonsai 2 2B (Qwen 3.5 with rotated ternary weights)", def: false },
+  { id: "ternary-bonsai-2-9b", family: "Ternary Bonsai 2 9B (Qwen 3.5 with rotated ternary weights; 2.6 GB)", def: false },
   { id: "ling-3.0-tiny", family: "Ling-3.0-tiny (bailingmoe3, linear and latent attention)", def: false },
   { id: "lfm2.5-8b-a1b", family: "Liquid LFM2.5 8B-A1B (lfm2moe, routed experts; 5.2 GB file: fits the 14 GB disk; the 7 GB macOS machine is tight, as for Ornith and Ling)", def: false },
   { id: "lfm2.5-1.2b", family: "Liquid LFM2.5 (gated short convolutions)", def: false },
@@ -62,6 +64,12 @@ const FAMILIES = [
   { id: "minicpm5-2b", family: "MiniCPM5 2B", def: false },
   { id: "qwen3.5-4b", family: "Qwen 3.5 4B (Gated DeltaNet hybrid)", def: false },
   { id: "jan-v3.5-4b", family: "Jan v3.5 4B (Qwen 3 fine-tune)", def: false },
+  { id: "qwen3-4b-2507", family: "Qwen3 4B Instruct 2507", def: false },
+  { id: "ministral-3-3b", family: "Ministral 3 3B (mistral3)", def: false },
+  { id: "qwen3.5-2b", family: "Qwen 3.5 2B (Gated DeltaNet hybrid)", def: false },
+  { id: "hy-mt3-1.8b", family: "Hy-MT3 1.8B (hunyuan-dense, translation)", def: false },
+  { id: "gemma4-e2b-qat", family: "Gemma 4 E2B QAT Q4_0 by Google (text only here)", def: false },
+  { id: "qwen3vl-4b", family: "Qwen3-VL 4B (text only here)", def: false },
   { id: "ornith-1.5-9b", family: "Ornith 1.5 9B (Qwen 3.5 fine-tune; 5.8 GB)", def: false },
 ];
 // Quantization formats of Llama 3.2 1B Instruct (tools/fixtures/models/formats.json: Hub repository, pinned revision, SHA-256).

@@ -102,6 +102,12 @@ pub(crate) mod gemma4_tests;
 #[cfg(test)]
 #[path = "new_arch_tests.rs"]
 mod new_arch_tests;
+// Hunyuan dense (Hy-MT3 1.8B, a70): the plan of the architecture and its tests
+#[path = "hunyuan.rs"]
+pub(crate) mod hunyuan;
+#[cfg(test)]
+#[path = "hunyuan_tests.rs"]
+mod hunyuan_tests;
 // Nanbeige4.3 (A28): the looped layer list against an f64 reference, and its prompt
 #[cfg(test)]
 const NANBEIGE_PHYS: usize = 2;
@@ -133,6 +139,9 @@ pub(crate) mod lora_tests;
 #[cfg(test)]
 #[path = "spec_tests.rs"]
 mod spec_tests;
+#[cfg(test)]
+#[path = "forced_tests.rs"]
+mod forced_tests; // A70: the text a grammar forces
 #[cfg(test)]
 #[path = "think_limit_tests.rs"]
 mod think_limit_tests; // A64: the limit of the thinking
@@ -197,6 +206,7 @@ use super::{
     repack_ik::IkKind,
     repack_iq::IqKind,
     f16::store_f16,
+    kvq4::{self, KvKind, Q4Blk},
     kvq8::{self, quantize_row, KvView, Q8Blk, BLOCK_BYTES},
     vmath::{attend_group, gelu_mul, silu_mul},
     quant::{dequant_row, dot_f32, dot_row, f16_to_f32},
@@ -431,6 +441,12 @@ pub struct Tensor {
 }
 
 impl Tensor {
+    /// `rows x cols` weights stored plainly from byte `off` of the buffer given to `matmat_mm` (8-bit copies made at load time, a70).
+    pub(crate) fn plain(dtype: Dtype, rows: usize, cols: usize, off: usize) -> Tensor {
+        let (be, bb) = dtype.block();
+        Tensor { dtype, rows, cols, off, row_bytes: cols / be * bb, rep: None }
+    }
+
     /// Fatia de `count` linhas a partir da linha `start` (as linhas são contíguas): Q/K/V e gate/up
     /// fundidos (Phi-3) viram tensores independentes sem copiar nada.
     fn slice_rows(&self, start: usize, count: usize) -> Tensor {
@@ -517,6 +533,8 @@ struct Layer {
     /// normalização RMS por cabeça em Q e K (Qwen3, Gemma 3); vazio = sem
     q_norm: Vec<f32>,
     k_norm: Vec<f32>,
+    /// Hunyuan dense: `q_norm` and `k_norm` are applied AFTER the RoPE (`hunyuan.rs`); false for every other model
+    norm_after_rope: bool,
     /// normas extras depois da atenção e da FFN, antes da soma residual (Gemma 3); vazio = sem
     post_attn_norm: Vec<f32>,
     post_ffn_norm: Vec<f32>,
@@ -546,6 +564,13 @@ struct Layer {
     moe: Option<Moe>,
     /// Muse Glimmer (ROADMAP item 128): the attention output gate and the epsilon of the norms after attention and FFN
     muse: Option<MuseLayer>,
+}
+
+/// RMS norm of every head (or of the whole vector, by the length of `w`); an empty `w` does nothing.
+fn norm_heads(x: &mut [f32], w: &[f32], eps: f32) {
+    if !w.is_empty() {
+        x.chunks_mut(w.len()).for_each(|h| rmsnorm_inplace(h, w, eps));
+    }
 }
 
 /// Muse Glimmer (llama.cpp `src/models/muse-glimmer.cpp`, MIT): the attention output is multiplied by `sigmoid(gate . x)` (x = the
@@ -591,7 +616,7 @@ pub struct Model {
     /// Qwen3-VL: 3D rotary positions and DeepStack (D105)
     mrope: Option<Mrope>,
     /// LoRA adapters (D127), added to the output of the layer matrices; `None` = the path is untouched
-    lora: Option<LoraSet>,
+    lora: Option<std::sync::Arc<LoraSet>>,
     /// Laguna: layers, RoPE settings and router; `Some` switches `forward*` to `laguna/lag.rs` (then `layers` is empty)
     lag: Option<lag::Lag>,
     /// Gemma 4 text: layers, per-layer geometry, RoPE tables and the per-layer embeddings; `Some` switches `forward*` to `gemma4.rs` (then `layers` is empty)
@@ -614,6 +639,8 @@ pub struct Model {
     nc: Option<nc::Nc>,
     /// `kv_type = "q8_0"` was asked for (set once after loading, read by `new_session`): see `kvq8.rs` and `set_kv_type`
     kv_q8: std::sync::atomic::AtomicBool,
+    /// the same for `kv_type = "q4_0"` (`kvq4.rs`); at most one of the two is set
+    kv_q4: std::sync::atomic::AtomicBool,
 }
 
 /// Qwen3-VL text model (llama.cpp b12606, `src/models/qwen3vl.cpp` and the interleaved M-RoPE of `ggml`, MIT).
@@ -695,6 +722,9 @@ pub struct Session {
     pub cache_owner: u8,
     /// adapter set (`Model::lora_key`) the KV cache was computed under; a cache from another set is never reused (D127)
     pub lora_key: u64,
+    /// the adapters the request that holds this session asked for (a70): `None` = those of the settings (`Model::lora`),
+    /// `Some(None)` = no adapter. Set by `set_adapters`, back to `None` when the request ends (`with_slot`).
+    adapters: Option<Option<std::sync::Arc<LoraSet>>>,
     /// images in the current sequence, for the 3D positions of Qwen3-VL (empty for text and for other models). Whoever
     /// feeds image vectors sets it for the whole sequence before the first of them.
     pub spans: Vec<ImageSpan>,
@@ -706,12 +736,17 @@ pub struct Session {
     pub(crate) g4_base: usize,
     pub(crate) g4_window: usize,
     ctx: usize,
-    k: Vec<Vec<u16>>, // KV cache em f16 (metade da memória); empty per layer when `q8`
+    k: Vec<Vec<u16>>, // KV cache em f16 (metade da memória); empty per layer when `q8` or `q4`
     v: Vec<Vec<u16>>,
     /// 8-bit KV cache (`kv_type = "q8_0"`, `kvq8.rs`): used instead of `k`/`v` when `q8`; empty per layer otherwise
     kq: Vec<Vec<Q8Blk>>,
     vq: Vec<Vec<Q8Blk>>,
     q8: bool,
+    /// 4-bit KV cache (`kv_type = "q4_0"`, `kvq4.rs`): used when `q4`, empty per layer otherwise; `rot`: K and V are rotated before they are stored
+    k4: Vec<Vec<Q4Blk>>,
+    v4: Vec<Vec<Q4Blk>>,
+    q4: bool,
+    rot: bool,
     /// state of a DeepSeek-V4.1 session (`dsv41/mod.rs`); `None` for every other model
     pub(crate) ds41: Option<Box<super::dsv41::Session>>,
     /// indexer keys of the `glm-dsa` full layers (f32, `ctx * key_length` per full layer, empty elsewhere)
@@ -744,6 +779,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// The adapters of the request that starts on this session (a70; see the field). The cache is compared later, in `run`.
+    pub(crate) fn set_adapters(&mut self, a: Option<Option<std::sync::Arc<LoraSet>>>) {
+        self.adapters = a;
+    }
+
     pub fn ctx(&self) -> usize {
         self.ctx
     }
@@ -753,9 +793,20 @@ impl Session {
         self.q8
     }
 
+    /// How this session keeps its KV cache.
+    pub fn kv_kind(&self) -> KvKind {
+        if self.q4 {
+            KvKind::Q4 { rot: self.rot }
+        } else if self.q8 {
+            KvKind::Q8
+        } else {
+            KvKind::F16
+        }
+    }
+
     /// Bytes the KV cache of this session occupies (both K and V, every layer that keeps one).
     pub fn kv_bytes(&self) -> usize {
-        self.k.iter().chain(&self.v).map(|l| l.len() * 2).sum::<usize>() + self.kq.iter().chain(&self.vq).map(|l| l.len() * BLOCK_BYTES).sum::<usize>() + self.ds41.as_ref().map_or(0, |d| d.bytes())
+        self.k.iter().chain(&self.v).map(|l| l.len() * 2).sum::<usize>() + self.kq.iter().chain(&self.vq).map(|l| l.len() * BLOCK_BYTES).sum::<usize>() + self.k4.iter().chain(&self.v4).map(|l| l.len() * kvq4::BLOCK_BYTES).sum::<usize>() + self.ds41.as_ref().map_or(0, |d| d.bytes())
     }
 
     /// The K/V rows of layer `li` as the attention reads them.
@@ -763,6 +814,8 @@ impl Session {
     fn kv_view(&self, li: usize) -> KvView<'_> {
         if self.q8 {
             KvView::Q8 { k: &self.kq[li], v: &self.vq[li] }
+        } else if self.q4 {
+            KvView::Q4 { k: &self.k4[li], v: &self.v4[li], rot: self.rot }
         } else {
             KvView::F16 { k: &self.k[li], v: &self.v[li] }
         }
@@ -772,6 +825,12 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn kv_q8(&self) -> (&[Vec<Q8Blk>], &[Vec<Q8Blk>]) {
         (&self.kq, &self.vq)
+    }
+
+    /// The 4-bit cache of the layer (tests), K and V.
+    #[cfg(test)]
+    pub(crate) fn kv_q4(&self) -> (&[Vec<Q4Blk>], &[Vec<Q4Blk>]) {
+        (&self.k4, &self.v4)
     }
 
     /// O KV cache da CPU (K e V por camada), para os testes compararem byte a byte (D76).
@@ -819,6 +878,7 @@ impl Model {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
+        super::hadamard::check_arch(&g, &arch)?;
         let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "mistral4" || arch == "laguna" || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer" || arch == "inkling2" || arch == "inkling2_loop") && too_big_to_copy(g.mmap.len());
         if repack && by_size {
             eprintln!("[native] not repacking the weights: the model file is larger than half of the RAM. The model runs from the file, more slowly.");
@@ -898,11 +958,13 @@ impl Model {
             "mistral3" => true,
             // Muse Glimmer: adjacent-pair RoPE (the converter permutes Q and K for it), only in the sliding layers
             "muse-glimmer" => true,
+            // Hunyuan dense (Hy-MT3): NeoX pairs, with the Q/K norm after the rotation
+            hunyuan::ARCH => hunyuan::plant(2),
             _ => {
                 return Err(crate::errcode::coded(
                     "err_arch",
                     &[&arch],
-                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granite, granitemoe, smollm3, nanbeige, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa, glm5-next, and bailingmoe3, muse-glimmer and deepseek41 (experimental)). Use the llama.cpp engine."),
+                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granite, granitemoe, smollm3, nanbeige, hunyuan-dense, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa, glm5-next, and bailingmoe3, muse-glimmer and deepseek41 (experimental)). Use the llama.cpp engine."),
                 ))
             }
         };
@@ -950,6 +1012,7 @@ impl Model {
             Ok(x) => x as usize,
             Err(_) => head_dim,
         };
+        let theta = if arch == hunyuan::ARCH { hunyuan::theta(theta, g.f64(&key("rope.scaling.alpha")), n_rot) } else { theta };
         if n_rot == 0 || n_rot % 2 != 0 || n_rot > head_dim {
             return Err(format!("{arch}.rope.dimension_count = {n_rot} is invalid for head_dim = {head_dim}"));
         }
@@ -1164,6 +1227,7 @@ impl Model {
                 wq,
                 q_norm: vopt(&p("attn_q_norm.weight"))?,
                 k_norm: vopt(&p("attn_k_norm.weight"))?,
+                norm_after_rope: arch == hunyuan::ARCH && !hunyuan::plant(1),
                 bq: vopt(&p("attn_q.bias"))?,
                 wk,
                 bk: vopt(&p("attn_k.bias"))?,
@@ -1360,13 +1424,35 @@ impl Model {
             nh: None,
             nc: None,
             kv_q8: std::sync::atomic::AtomicBool::new(false),
+            kv_q4: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// The adapters that the forward passes of `s` apply: those its request chose, otherwise those of the settings.
+    pub(crate) fn lora_of(&self, s: &Session) -> Option<std::sync::Arc<LoraSet>> {
+        match &s.adapters {
+            Some(chosen) => chosen.clone(),
+            None => self.lora.clone(),
+        }
+    }
+
+    /// The key of `lora_of` (0 = no adapter): what every cache of `s` is compared with.
+    pub fn lora_key_of(&self, s: &Session) -> u64 {
+        match &s.adapters {
+            Some(chosen) => chosen.as_ref().map_or(0, |l| l.key),
+            None => self.lora_key(),
+        }
+    }
+
+    /// The adapter `path` of the settings, already in memory.
+    pub(crate) fn lora_loaded(&self, path: &std::path::Path) -> Option<lora::Shared> {
+        self.lora.as_ref()?.find(path)
     }
 
     /// Adds the LoRA branches of `(layer, kind)` to `out` (D127). Without adapters this is one branch on `None`.
     #[inline]
-    fn lora_add(&self, layer: usize, kind: lora::Kind, xs: &[f32], n: usize, out: &mut [f32]) {
-        if let Some(ls) = &self.lora {
+    fn lora_add(&self, set: Option<&LoraSet>, layer: usize, kind: lora::Kind, xs: &[f32], n: usize, out: &mut [f32]) {
+        if let Some(ls) = set {
             ls.apply(layer, kind, xs, n, out);
         }
     }
@@ -1374,28 +1460,28 @@ impl Model {
     /// Adds the LoRA branch of expert `e` (`which`: 0 gate, 1 up, 2 down) of MoE layer `layer` to `out` (D507). `layer` is
     /// `usize::MAX` for the models that have no adapters (Qwen3.5 and the like), which makes this a no-op.
     #[inline]
-    fn lora_expert(&self, layer: usize, e: usize, which: usize, xs: &[f32], n: usize, out: &mut [f32]) {
-        if let Some(ls) = &self.lora {
+    fn lora_expert(&self, set: Option<&LoraSet>, layer: usize, e: usize, which: usize, xs: &[f32], n: usize, out: &mut [f32]) {
+        if let Some(ls) = set {
             ls.apply_expert(layer, e, which, xs, n, out);
         }
     }
 
     /// Adds the LoRA branch of the router of MoE layer `layer` to the scores `out` of the experts (one token).
     #[inline]
-    fn lora_router(&self, layer: usize, h: &[f32], out: &mut [f32]) {
-        if let Some(ls) = &self.lora {
+    fn lora_router(&self, set: Option<&LoraSet>, layer: usize, h: &[f32], out: &mut [f32]) {
+        if let Some(ls) = set {
             ls.apply_router(layer, h, 1, out);
         }
     }
 
-    /// Identifies the adapter set (0 = none); a session whose KV cache was computed under another key must not reuse it.
+    /// Identifies the adapter set of the settings (0 = none); a session whose KV cache was computed under another key must not reuse it.
     pub fn lora_key(&self) -> u64 {
         self.lora.as_ref().map_or(0, |l| l.key)
     }
 
     /// Memory the loaded adapters take (f32 matrices), 0 = none.
     pub fn lora_memory_bytes(&self) -> u64 {
-        self.lora.as_ref().map_or(0, LoraSet::memory_bytes)
+        self.lora.as_ref().map_or(0, |l| l.memory_bytes())
     }
 
     /// Loads the adapters `(path, user scale)` in order and applies them from now on (D127). Entries with scale 0 are not
@@ -1405,20 +1491,27 @@ impl Model {
     pub fn attach_lora(&mut self, entries: &[(std::path::PathBuf, f32)]) -> Vec<(std::path::PathBuf, String)> {
         let mut skipped = Vec::new();
         self.lora = None;
-        let arch = self.gguf.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
-        let why_not = (self.sc2.is_some() || self.q35.is_some() || self.q4x.is_some() || (self.cfg.n_expert > 0 && !matches!(arch.as_str(), "qwen3moe" | "olmoe")) || self.mrope.is_some() || !lora::OWN_ARCHS.contains(&arch.as_str()))
-            .then(|| crate::errcode::coded("err_lora_base_arch", &[&arch], format!("The own engine does not apply adapters to the architecture \"{arch}\" yet (supported: qwen2, qwen3, qwen3moe, olmoe, llama, gemma3, phi3, granite, smollm3). Use the llama.cpp engine.")));
         let mut loaded = Vec::new();
         for (path, scale) in entries.iter().filter(|(_, s)| *s > 0.0) {
-            match why_not.clone().map_or_else(|| lora::load(path, &self.gguf, *scale), Err) {
-                Ok(a) => loaded.push(a),
+            match self.read_adapter(path) {
+                Ok(a) => loaded.push((a, *scale)),
                 Err(e) => skipped.push((path.clone(), e)),
             }
         }
         if !loaded.is_empty() {
-            self.lora = Some(LoraSet::new(loaded));
+            self.lora = Some(std::sync::Arc::new(LoraSet::new(loaded)));
         }
         skipped
+    }
+
+    /// Reads one adapter for this model, at scale 1 (the scale belongs to the set). The refusals of `attach_lora`.
+    pub(crate) fn read_adapter(&self, path: &std::path::Path) -> Result<lora::Shared, String> {
+        let arch = self.gguf.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
+        let refused = self.sc2.is_some() || self.q35.is_some() || self.q4x.is_some() || (self.cfg.n_expert > 0 && !matches!(arch.as_str(), "qwen3moe" | "olmoe")) || self.mrope.is_some() || !lora::OWN_ARCHS.contains(&arch.as_str());
+        if refused {
+            return Err(crate::errcode::coded("err_lora_base_arch", &[&arch], format!("The own engine does not apply adapters to the architecture \"{arch}\" yet (supported: qwen2, qwen3, qwen3moe, olmoe, llama, gemma3, phi3, granite, smollm3). Use the llama.cpp engine.")));
+        }
+        lora::load(path, &self.gguf, 1.0).map(lora::Shared::new)
     }
 
     /// Does a session of `ctx` positions reach the positions where the attention temperature (mistral3) is not 1.0?
@@ -1476,27 +1569,49 @@ impl Model {
         kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.ink.is_some() || self.g4.is_some() || self.ds41.is_some() || self.nh.is_some() || self.nc.is_some())
     }
 
-    /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, anything else = f16 (default).
-    /// Returns whether the 8-bit cache is in effect (a model that does not support it stays on f16).
+    /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, `"q4_0"` = 4-bit blocks, anything
+    /// else = f16 (default). Returns whether a block cache is in effect (a model that does not support them stays on f16).
     pub fn set_kv_type(&self, kv_type: &str) -> bool {
-        let on = kvq8::is_q8(kv_type) && self.supports_kv_q8();
-        self.kv_q8.store(on, std::sync::atomic::Ordering::Relaxed);
-        on
+        let kind = if self.supports_kv_q8() { KvKind::parse(kv_type) } else { KvKind::F16 };
+        self.kv_q8.store(kind == KvKind::Q8, std::sync::atomic::Ordering::Relaxed);
+        self.kv_q4.store(matches!(kind, KvKind::Q4 { .. }), std::sync::atomic::Ordering::Relaxed);
+        kind != KvKind::F16
+    }
+
+    /// The KV cache type of the sessions `new_session` makes.
+    pub fn kv_kind(&self) -> KvKind {
+        if self.kv_q4.load(std::sync::atomic::Ordering::Relaxed) {
+            KvKind::Q4 { rot: kvq4::rotation_on() && kvq4::can_rotate(self.cfg.head_dim) }
+        } else if self.kv_q8.load(std::sync::atomic::Ordering::Relaxed) {
+            KvKind::Q8
+        } else {
+            KvKind::F16
+        }
     }
 
     pub fn new_session(&self, ctx: usize) -> Session {
-        self.new_session_kv(ctx, self.kv_q8.load(std::sync::atomic::Ordering::Relaxed))
+        self.new_session_kind(ctx, self.kv_kind())
     }
 
     /// `new_session` with the cache type given (`q8`: 8-bit blocks; ignored, f16, when the model does not support it).
     pub fn new_session_kv(&self, ctx: usize, q8: bool) -> Session {
-        let q8 = q8 && self.supports_kv_q8();
+        self.new_session_kind(ctx, if q8 { KvKind::Q8 } else { KvKind::F16 })
+    }
+
+    /// `new_session` with the cache type given (f16 when the model does not support the blocks; the 4-bit cache is rotated only when
+    /// the head size allows it).
+    pub fn new_session_kind(&self, ctx: usize, kind: KvKind) -> Session {
+        let kind = if self.supports_kv_q8() { kind } else { KvKind::F16 };
+        let (q8, q4) = (kind == KvKind::Q8, matches!(kind, KvKind::Q4 { .. }));
+        let rot = kind == (KvKind::Q4 { rot: true }) && kvq4::can_rotate(self.cfg.head_dim);
+        let blocks = q8 || q4;
         let c = &self.cfg;
         let kv_dim = c.n_kv * c.head_dim;
         // DeepSeek-V2 (MLA): one K row of `rank + rope` values per position and layer holds the whole cache (`v` stays empty)
         let mla_dim = self.ds2.as_ref().map_or(0, |d| d.dims.cache_dim()) + self.glm.as_ref().map_or(0, |d| d.dims.cache_dim()) + self.bl3.as_ref().map_or(0, |b| b.dims.cache_dim());
-        let f16_len = |i: usize| if let Some(ik) = &self.ink { ik.kv_len(i, ctx) } else if let Some(g4) = &self.g4 { if q8 { 0 } else { g4.kv_len(i, ctx) } } else if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if let Some(q) = self.q35.as_ref() { if !q8 && self.has_kv(i) { q.kv_rows(i, ctx) * kv_dim } else { 0 } } else if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
+        let f16_len = |i: usize| if let Some(ik) = &self.ink { ik.kv_len(i, ctx) } else if let Some(g4) = &self.g4 { if blocks { 0 } else { g4.kv_len(i, ctx) } } else if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if let Some(q) = self.q35.as_ref() { if !blocks && self.has_kv(i) { q.kv_rows(i, ctx) * kv_dim } else { 0 } } else if !blocks && self.has_kv(i) { ctx * kv_dim } else { 0 };
         let q8_len = |i: usize| if q8 && self.has_kv(i) { ctx * kv_dim / kvq8::QB } else { 0 };
+        let q4_len = |i: usize| if q4 && self.has_kv(i) { ctx * kv_dim / kvq8::QB } else { 0 };
         Session {
             stash: None,
             seat: None,
@@ -1505,6 +1620,7 @@ impl Model {
             img_key: 0,
             cache_owner: 0,
             lora_key: self.lora_key(),
+            adapters: None,
             spans: Vec::new(),
             rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))).or_else(|| self.ink.as_ref().map(|k| inkling2::new_rec(k, ctx))).or_else(|| self.nh.as_ref().map(|n| nh::new_rec(n, ctx))).or_else(|| self.nc.as_ref().map(|n| nc::new_rec(n, ctx))),
             ix: (0..c.n_layer).map(|i| vec![0u16; self.q4x.as_ref().map_or(0, |q| q.ix_len(i, ctx))]).collect(),
@@ -1524,6 +1640,10 @@ impl Model {
             kq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
             vq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
             q8,
+            k4: (0..c.n_layer).map(|i| vec![Q4Blk::ZERO; q4_len(i)]).collect(),
+            v4: (0..c.n_layer).map(|i| vec![Q4Blk::ZERO; q4_len(i)]).collect(),
+            q4,
+            rot,
             x: vec![0.0; c.n_embd],
             xn: vec![0.0; c.n_embd],
             tmp: vec![0.0; c.n_embd],
@@ -1870,6 +1990,7 @@ impl Model {
             }
         }
 
+        let set = self.lora_of(s);
         let (n_phys, loops, loop_norm) = self.loop_plan();
         // Nothing but the logits reads the last layer's output here: no hidden states, no tap, not a middle pipeline stage
         let skip_ok = !last_skip_off() && hidden.is_none() && tap.is_none() && stage_io.as_ref().map_or(true, |st| st.last);
@@ -1919,10 +2040,10 @@ impl Model {
             self.matmat(&l.wk, &xn, n, kv_dim, &mut kk);
             self.matmat(&l.wv, &xn, n, kv_dim, &mut vv);
             if rows > 0 {
-                self.lora_add(li, lora::Q, &xn[out_from * n_embd..], rows, &mut q[out_from * q_dim..]);
+                self.lora_add(set.as_deref(), li, lora::Q, &xn[out_from * n_embd..], rows, &mut q[out_from * q_dim..]);
             }
-            self.lora_add(li, lora::K, &xn, n, &mut kk);
-            self.lora_add(li, lora::V, &xn, n, &mut vv);
+            self.lora_add(set.as_deref(), li, lora::K, &xn, n, &mut kk);
+            self.lora_add(set.as_deref(), li, lora::V, &xn, n, &mut vv);
             for i in 0..n {
                 let pos = start + i;
                 let (qi, ki, vi) = (&mut q[i * q_dim..(i + 1) * q_dim], &mut kk[i * kv_dim..(i + 1) * kv_dim], &mut vv[i * kv_dim..(i + 1) * kv_dim]);
@@ -1937,10 +2058,11 @@ impl Model {
                 }
                 // Qwen3/Gemma 3: RMSNorm por cabeça em Q e K, antes do RoPE (mesma conta do caminho de um token)
                 // um vetor de norma do tamanho de uma cabeça vale por cabeça; do tamanho de Q/K inteiro (OLMoE), de uma vez
-                if !l.q_norm.is_empty() {
+                let late = l.norm_after_rope && !hunyuan::plant(3);
+                if !l.q_norm.is_empty() && !late {
                     qi.chunks_mut(l.q_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.q_norm, c.eps));
                 }
-                if !l.k_norm.is_empty() {
+                if !l.k_norm.is_empty() && !late {
                     ki.chunks_mut(l.k_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
                 }
                 let table = if l.local { &cs_local } else { &cs };
@@ -1951,12 +2073,18 @@ impl Model {
                 for h in 0..(if l.nope { 0 } else { n_kv }) {
                     rope_cs(&mut ki[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
                 }
+                if late {
+                    norm_heads(qi, &l.q_norm, c.eps);
+                    norm_heads(ki, &l.k_norm, c.eps);
+                }
                 if !mistral3::planted(3) {
                     mistral3::scale_q(qi, self.attn_temp, pos);
                 }
                 if s.q8 {
                     quantize_row(ki, &mut s.kq[kli][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
                     quantize_row(vi, &mut s.vq[kli][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                } else if s.q4 {
+                    kvq4::store(ki, vi, &mut s.k4[kli], &mut s.v4[kli], pos, hd, s.rot);
                 } else {
                     store_f16(ki, &mut s.k[kli][pos * kv_dim..(pos + 1) * kv_dim]);
                     store_f16(vi, &mut s.v[kli][pos * kv_dim..(pos + 1) * kv_dim]);
@@ -2056,7 +2184,7 @@ impl Model {
                 post_eps = muse_post_eps(m, c.eps);
             }
             self.matmat(&l.wo, &att[out_from * q_dim..], rows, n_embd, &mut tmp[xo..]);
-            self.lora_add(li, lora::O, &att[out_from * q_dim..], rows, &mut tmp[xo..]);
+            self.lora_add(set.as_deref(), li, lora::O, &att[out_from * q_dim..], rows, &mut tmp[xo..]);
             if !l.post_attn_norm.is_empty() {
                 // Gemma 3: norma depois da atenção, antes da soma residual
                 for t in tmp[xo..].chunks_mut(n_embd) {
@@ -2072,7 +2200,7 @@ impl Model {
                 rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.ffn_norm, c.eps);
             }
             if let Some(moe) = &l.moe {
-                self.moe_batch_l(li, moe, &xn[xo..], rows, &mut tmp[xo..]);
+                self.moe_batch_l(set.as_deref(), li, moe, &xn[xo..], rows, &mut tmp[xo..]);
                 for (a, d) in x[xo..].iter_mut().zip(&tmp[xo..]) {
                     *a += rs * d;
                 }
@@ -2080,8 +2208,8 @@ impl Model {
             }
             self.matmat(&l.w_gate, &xn[xo..], rows, c.n_ff, &mut gate[no..]);
             self.matmat(&l.w_up, &xn[xo..], rows, c.n_ff, &mut up[no..]);
-            self.lora_add(li, lora::GATE, &xn[xo..], rows, &mut gate[no..]);
-            self.lora_add(li, lora::UP, &xn[xo..], rows, &mut up[no..]);
+            self.lora_add(set.as_deref(), li, lora::GATE, &xn[xo..], rows, &mut gate[no..]);
+            self.lora_add(set.as_deref(), li, lora::UP, &xn[xo..], rows, &mut up[no..]);
             let t_silu = std::time::Instant::now();
             if c.gelu {
                 gate[no..].par_chunks_mut(2048).zip(up[no..].par_chunks(2048)).for_each(|(gc, uc)| gelu_mul(gc, uc));
@@ -2090,7 +2218,7 @@ impl Model {
             }
             PH_NS[2].fetch_add(t_silu.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             self.matmat(&l.w_down, &gate[no..], rows, n_embd, &mut tmp[xo..]);
-            self.lora_add(li, lora::DOWN, &gate[no..], rows, &mut tmp[xo..]);
+            self.lora_add(set.as_deref(), li, lora::DOWN, &gate[no..], rows, &mut tmp[xo..]);
             if !l.post_ffn_norm.is_empty() {
                 for t in tmp[xo..].chunks_mut(n_embd) {
                     rmsnorm_inplace(t, &l.post_ffn_norm, post_eps);
@@ -2164,17 +2292,17 @@ impl Model {
 
     /// FFN de uma camada MoE para um token: `out` = soma ponderada dos especialistas escolhidos (ordem de índice).
     fn moe_token(&self, moe: &Moe, h: &[f32], out: &mut [f32]) {
-        self.moe_token_l(usize::MAX, moe, h, out)
+        self.moe_token_l(None, usize::MAX, moe, h, out)
     }
 
     /// `moe_token` of layer `li`: the adapters of `li` are applied (D507); `usize::MAX` applies none.
-    fn moe_token_l(&self, li: usize, moe: &Moe, h: &[f32], out: &mut [f32]) {
+    fn moe_token_l(&self, set: Option<&LoraSet>, li: usize, moe: &Moe, h: &[f32], out: &mut [f32]) {
         let c = &self.cfg;
         let (mut gate, mut up, mut down) = (vec![0.0f32; c.n_ff], vec![0.0f32; c.n_ff], vec![0.0f32; c.n_embd]);
         let mut ac_h = ActCache::default(); // a entrada é a mesma para o gate e o up de todos os especialistas
         out.fill(0.0);
         let mut scores = moe_logits(&moe.gate_inp, h);
-        self.lora_router(li, h, &mut scores);
+        self.lora_router(set, li, h, &mut scores);
         let picks = moe_select(&scores, c.n_expert_used, c.moe_norm);
         if super::expert_load::enabled() && li != usize::MAX {
             // DS-6: only reads the decision; the result below does not depend on it
@@ -2192,12 +2320,12 @@ impl Model {
             let x = self.moe_expert(&moe.experts[e]);
             self.matvec(&x.gate, h, &mut gate, &mut ac_h);
             self.matvec(&x.up, h, &mut up, &mut ac_h);
-            self.lora_expert(li, e, 0, h, 1, &mut gate);
-            self.lora_expert(li, e, 1, h, 1, &mut up);
+            self.lora_expert(set, li, e, 0, h, 1, &mut gate);
+            self.lora_expert(set, li, e, 1, h, 1, &mut up);
             silu_mul(&mut gate, &up);
             self.matvec(&x.down, &gate, &mut down, &mut ActCache::default());
             if lora::a44_plant() != 9 {
-                self.lora_expert(li, e, 2, &gate, 1, &mut down);
+                self.lora_expert(set, li, e, 2, &gate, 1, &mut down);
             }
             for (o, d) in out.iter_mut().zip(&down) {
                 *o += w * d;
@@ -2215,11 +2343,11 @@ impl Model {
     /// Como `moe_token` para `n` tokens: agrupa por especialista (um `matmat` por grupo). Os especialistas são percorridos
     /// em ordem de índice, então cada token soma na mesma ordem do caminho de um token (resultado idêntico).
     fn moe_batch(&self, moe: &Moe, xn: &[f32], n: usize, out: &mut [f32]) {
-        self.moe_batch_l(usize::MAX, moe, xn, n, out)
+        self.moe_batch_l(None, usize::MAX, moe, xn, n, out)
     }
 
     /// `moe_batch` of layer `li` (see `moe_token_l`): the same sums in the same order as `n` calls of `moe_token_l`.
-    fn moe_batch_l(&self, li: usize, moe: &Moe, xn: &[f32], n: usize, out: &mut [f32]) {
+    fn moe_batch_l(&self, set: Option<&LoraSet>, li: usize, moe: &Moe, xn: &[f32], n: usize, out: &mut [f32]) {
         let c = &self.cfg;
         let n_embd = c.n_embd;
         let mut users: Vec<Vec<(usize, f32)>> = vec![Vec::new(); c.n_expert];
@@ -2227,7 +2355,7 @@ impl Model {
             let h = &xn[i * n_embd..(i + 1) * n_embd];
             let mut scores = moe_logits(&moe.gate_inp, h);
             if lora::a44_plant() != 8 {
-                self.lora_router(li, h, &mut scores);
+                self.lora_router(set, li, h, &mut scores);
             }
             for (e, w) in moe_select(&scores, c.n_expert_used, c.moe_norm) {
                 users[e].push((i, w));
@@ -2248,11 +2376,11 @@ impl Model {
             let (mut gate, mut up, mut down) = (vec![0.0f32; m * c.n_ff], vec![0.0f32; m * c.n_ff], vec![0.0f32; m * n_embd]);
             self.matmat(&x.gate, &h, m, c.n_ff, &mut gate);
             self.matmat(&x.up, &h, m, c.n_ff, &mut up);
-            self.lora_expert(li, e, 0, &h, m, &mut gate);
-            self.lora_expert(li, e, 1, &h, m, &mut up);
+            self.lora_expert(set, li, e, 0, &h, m, &mut gate);
+            self.lora_expert(set, li, e, 1, &h, m, &mut up);
             gate.par_chunks_mut(c.n_ff).zip(up.par_chunks(c.n_ff)).for_each(|(g, u)| silu_mul(g, u));
             self.matmat(&x.down, &gate, m, n_embd, &mut down);
-            self.lora_expert(li, e, 2, &gate, m, &mut down);
+            self.lora_expert(set, li, e, 2, &gate, m, &mut down);
             for (j, &(i, w)) in list.iter().enumerate() {
                 for (o, d) in out[i * n_embd..(i + 1) * n_embd].iter_mut().zip(&down[j * n_embd..(j + 1) * n_embd]) {
                     *o += w * d;
@@ -2317,6 +2445,7 @@ impl Model {
         let mm = &self.gguf.mmap[..];
         assert!(pos < s.ctx && (token as usize) < c.n_vocab);
         let ctx_cfg = s.ctx; // contexto configurado: escolhe os fatores do longrope
+        let set = self.lora_of(s);
         let mut ac = ActCache::default();
 
         // model divided between GPU and CPU (`gpu_split.rs`): the hidden vector of the layers before `lo` instead of the embedding
@@ -2357,9 +2486,9 @@ impl Model {
             self.matvec(&l.wq, &s.xn, &mut s.q, &mut ac);
             self.matvec(&l.wk, &s.xn, &mut s.kk, &mut ac);
             self.matvec(&l.wv, &s.xn, &mut s.vv, &mut ac);
-            self.lora_add(li, lora::Q, &s.xn, 1, &mut s.q);
-            self.lora_add(li, lora::K, &s.xn, 1, &mut s.kk);
-            self.lora_add(li, lora::V, &s.xn, 1, &mut s.vv);
+            self.lora_add(set.as_deref(), li, lora::Q, &s.xn, 1, &mut s.q);
+            self.lora_add(set.as_deref(), li, lora::K, &s.xn, 1, &mut s.kk);
+            self.lora_add(set.as_deref(), li, lora::V, &s.xn, 1, &mut s.vv);
             for (a, b) in s.q.iter_mut().zip(&l.bq) {
                 *a += b;
             }
@@ -2369,10 +2498,10 @@ impl Model {
             for (a, b) in s.vv.iter_mut().zip(&l.bv) {
                 *a += b;
             }
-            if !l.q_norm.is_empty() {
+            if !l.q_norm.is_empty() && !l.norm_after_rope {
                 s.q.chunks_mut(l.q_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.q_norm, c.eps));
             }
-            if !l.k_norm.is_empty() {
+            if !l.k_norm.is_empty() && !l.norm_after_rope {
                 s.kk.chunks_mut(l.k_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
             }
             let inv = if l.local { &self.inv_freq_local[..] } else { self.inv_global(ctx_cfg) };
@@ -2391,9 +2520,15 @@ impl Model {
                     None => rope(v, pos, inv, c.rope_norm, c.rope_mscale),
                 }
             }
+            if l.norm_after_rope {
+                norm_heads(&mut s.q, &l.q_norm, c.eps);
+                norm_heads(&mut s.kk, &l.k_norm, c.eps);
+            }
             if s.q8 {
                 quantize_row(&s.kk, &mut s.kq[kli][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
                 quantize_row(&s.vv, &mut s.vq[kli][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+            } else if s.q4 {
+                kvq4::store(&mut s.kk, &mut s.vv, &mut s.k4[kli], &mut s.v4[kli], pos, hd, s.rot);
             } else {
                 store_f16(&s.kk, &mut s.k[kli][pos * kv_dim..(pos + 1) * kv_dim]);
                 store_f16(&s.vv, &mut s.v[kli][pos * kv_dim..(pos + 1) * kv_dim]);
@@ -2408,7 +2543,7 @@ impl Model {
             for g in 0..n_kv {
                 // as mesmas contas do lote (`attend_group`): o resultado é idêntico
                 let (a, b) = (g * group * hd, (g + 1) * group * hd);
-                let kvv = if s.q8 { KvView::Q8 { k: &s.kq[kli], v: &s.vq[kli] } } else { KvView::F16 { k: &s.k[kli], v: &s.v[kli] } };
+                let kvv = if s.q8 { KvView::Q8 { k: &s.kq[kli], v: &s.vq[kli] } } else if s.q4 { KvView::Q4 { k: &s.k4[kli], v: &s.v4[kli], rot: s.rot } } else { KvView::F16 { k: &s.k[kli], v: &s.v[kli] } };
                 kvv.attend(&s.q[a..b], t0, pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, &mut s.scores, &mut s.att[a..b]);
             }
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -2423,7 +2558,7 @@ impl Model {
             }
             ac.clear();
             self.matvec(&l.wo, &s.att, &mut s.tmp, &mut ac);
-            self.lora_add(li, lora::O, &s.att, 1, &mut s.tmp);
+            self.lora_add(set.as_deref(), li, lora::O, &s.att, 1, &mut s.tmp);
             if !l.post_attn_norm.is_empty() {
                 rmsnorm_inplace(&mut s.tmp, &l.post_attn_norm, post_eps); // Gemma 3
             }
@@ -2434,7 +2569,7 @@ impl Model {
             // ---- feed-forward (SwiGLU, ou GeGLU no Gemma; MoE: os especialistas do token)
             rmsnorm(&mut s.xn, &s.x, &l.ffn_norm, c.eps);
             if let Some(moe) = &l.moe {
-                self.moe_token_l(li, moe, &s.xn, &mut s.tmp);
+                self.moe_token_l(set.as_deref(), li, moe, &s.xn, &mut s.tmp);
                 for (x, d) in s.x.iter_mut().zip(&s.tmp) {
                     *x += c.residual_scale * d;
                 }
@@ -2443,8 +2578,8 @@ impl Model {
             ac.clear();
             self.matvec(&l.w_gate, &s.xn, &mut s.gate, &mut ac);
             self.matvec(&l.w_up, &s.xn, &mut s.up, &mut ac);
-            self.lora_add(li, lora::GATE, &s.xn, 1, &mut s.gate);
-            self.lora_add(li, lora::UP, &s.xn, 1, &mut s.up);
+            self.lora_add(set.as_deref(), li, lora::GATE, &s.xn, 1, &mut s.gate);
+            self.lora_add(set.as_deref(), li, lora::UP, &s.xn, 1, &mut s.up);
             let t_silu = std::time::Instant::now();
             if c.gelu {
                 gelu_mul(&mut s.gate, &s.up); // gelu(g) * u
@@ -2454,7 +2589,7 @@ impl Model {
             PH_NS[2].fetch_add(t_silu.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             ac.clear();
             self.matvec(&l.w_down, &s.gate, &mut s.tmp, &mut ac);
-            self.lora_add(li, lora::DOWN, &s.gate, 1, &mut s.tmp);
+            self.lora_add(set.as_deref(), li, lora::DOWN, &s.gate, 1, &mut s.tmp);
             if !l.post_ffn_norm.is_empty() {
                 rmsnorm_inplace(&mut s.tmp, &l.post_ffn_norm, post_eps);
             }
@@ -3871,6 +4006,9 @@ impl Model {
         }
         if self.layers.iter().any(|l| l.nope) {
             return Err("SmolLM3 (layers without RoPE) runs on the CPU only".into());
+        }
+        if self.layers.iter().any(|l| l.norm_after_rope) {
+            return Err("Hunyuan (Hy-MT3) models run on the CPU only".into());
         }
         if self.loop_plan().1 > 1 {
             return Err("Nanbeige (looped layers) runs on the CPU only".into());

@@ -152,7 +152,8 @@ fn golden_hashes_of_the_gguf_path_are_unchanged() {
     // MinGW one the goldens were recorded with. Where the table hash differs from the recorded one, the cases in
     // LIBM_SENSITIVE (f32 weights: nothing hides the last-bit difference; seen on Linux x86-64, EPYC 9V74) may differ; the
     // other cases stay exact everywhere, and with a table equal to the recorded one nothing is excused.
-    let libm_differs = rope_table_hash() != RECORDED_ROPE_TABLE;
+    // the f64 table of the diagnostic switch differs too: with it this machine imitates another libm
+    let libm_differs = rope_table_hash() != RECORDED_ROPE_TABLE || std::env::var("BURITI_ROPE_F64").is_ok_and(|v| v == "1");
     let mut bad = Vec::new();
     for &(name, arch, ty, qe, repack, gl, gk) in CASES {
         let (l, k) = run_case(arch, ty, qe, repack);
@@ -170,7 +171,9 @@ fn golden_hashes_of_the_gguf_path_are_unchanged() {
 
 /// FNV of the RoPE sin/cos table of the tiny llama model, recorded on Windows (MinGW libm), `golden_stage_hashes` line 2.
 const RECORDED_ROPE_TABLE: u64 = 0x313b896c13f77294;
-const LIBM_SENSITIVE: &[&str] = &["llama-f32"];
+/// `qwen2-f32` since a69: with the eight accumulators its result shows a last-bit difference of the table (Linux x86-64, CI of 0.9.6; the same single case fails on
+/// Windows with `BURITI_ROPE_F64=1`, which changes only the table).
+const LIBM_SENSITIVE: &[&str] = &["llama-f32", "qwen2-f32"];
 
 fn rope_table_hash() -> u64 {
     let w = base_weights("llama", 0x1234_5678);

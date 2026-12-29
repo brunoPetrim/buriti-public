@@ -150,6 +150,9 @@ pub const ROWS: &[Row] = &[
     r("muse-glimmer-1.5-30b", "muse-glimmer", 52, 2, 128, 1048576, "config"),
     r("muse-glimmer-1.5-30b-iq3s", "muse-glimmer", 52, 2, 128, 1048576, "header"),
     r("muse-glimmer-1.5-30b-iq2xs", "muse-glimmer", 52, 2, 128, 1048576, "header"),
+    // a70: Ternary Bonsai 2 (GGUF headers: the Qwen3.5 2B and 9B layouts, unchanged)
+    hybrid(r("ternary-bonsai-2-2b", "qwen35", 24, 2, 256, 262144, "header"), 6, 20_201_472),
+    hybrid(r("ternary-bonsai-2-9b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
     // 0.9.3: Ternary Bonsai 8B (GGUF header: qwen3, 36 blocks, 8 kv heads of 128, context 65536)
     r("ternary-bonsai", "qwen3", 36, 8, 128, 65536, "header"),
     // A34: Nemotron 3.5 Lightning 30B-A3B (config.json of the BF16 repository, 2026-12-21): 52 layers = 23 Mamba-2 + 23 MoE + 6 attention (2 kv heads of 128, the only ones with a cache);
@@ -193,6 +196,10 @@ pub const ROWS: &[Row] = &[
     // TranslateGemma 4B is documented as Gemma 3 4B; the layout is the one read from the Gemma 3 4B header
     swa(r("translategemma-4b", "gemma3", 34, 4, 256, 131072, "config"), 29, 1024),
     r("qwen3vl-2b", "qwen3vl", 28, 8, 128, 262144, "config"),
+    // a70: read from the GGUF headers on 2026-12-28 (Hy-MT3: the header says 262144 of context, its card 8192)
+    r("qwen3vl-4b", "qwen3vl", 36, 8, 128, 262144, "header"),
+    r("qwen3-4b-2507", "qwen3", 36, 8, 128, 262144, "header"),
+    r("hy-mt3-1.8b", "hunyuan-dense", 32, 4, 128, 262144, "header"),
     r("smolvlm-500m", "llama", 32, 5, 64, 8192, "config"),
     r("voxtral-mini-3b", "llama", 30, 8, 128, 131072, "config"),
     r("granite-docling-258m", "llama", 30, 3, 64, 8192, "header"),
@@ -200,6 +207,7 @@ pub const ROWS: &[Row] = &[
     // token = kv heads x (key + value length) per cache-owning layer; E2B 3 global x 1 x 1024 and 12 sliding x 1 x 512, E4B 4 x 2 x 1024 and 20 x 2 x 512,
     // 12B 8 x 1 x 1024 and 40 x 8 x 512 (K == V layers still count both, as llama.cpp stores them)
     gemma4(r("gemma4-e2b", "gemma4", 35, 1, 512, 131072, "header"), 3072, 6144, 512),
+    gemma4(r("gemma4-e2b-qat", "gemma4", 35, 1, 512, 131072, "header"), 3072, 6144, 512),
     gemma4(r("gemma4-e4b", "gemma4", 42, 2, 512, 131072, "config"), 8192, 20480, 512),
     gemma4(r("gemma4-12b", "gemma4", 48, 1, 512, 262144, "config"), 8192, 163840, 1024),
     // A24: NVIDIA Nemotron 3.5 Bolt (card: architecture Gemma-4-E2B and Gemma-4-E4B, 64K context): the numbers of the Gemma 4 rows above, NOT read from the Bolt headers

@@ -61,6 +61,7 @@ pub(super) fn warm_prefix(model: &Model, gpu: Option<&Gpu>, prefix: &[u32], mut 
         }
         let mut finished = false;
         with_session(&mut |sess: &mut Session| {
+            sess.set_adapters(None); // the fixed prefix is computed with the adapters of the settings
             if sess.rec.is_some() {
                 result = Some(Warm::Skipped("recurrent state"));
                 return;
@@ -84,7 +85,7 @@ pub(super) fn warm_prefix(model: &Model, gpu: Option<&Gpu>, prefix: &[u32], mut 
                 probe.push(u32::MAX); // `reusable_prefix` keeps one token to recompute: with a longer probe the whole prefix counts
                 let common = reusable_prefix(sess, &probe, gpu.is_some(), None);
                 done = common;
-            } else if sess.tokens.len() != done || sess.tokens[..] != prefix[..done] {
+            } else if sess.tokens.len() != done || sess.tokens[..] != prefix[..done] || (sess.lora_key != model.lora_key() && !super::lora::plant70(7)) {
                 // a request used the session in between: stop here, its prefill continues from what is common
                 result = Some(Warm::Interrupted(done));
                 return;
@@ -180,7 +181,7 @@ pub(super) fn spawn(l: Arc<Loaded>, epoch: Arc<AtomicU64>, my_epoch: u64, site: 
             // one short step under the lock (copy the bytes), then the file is written without it
             let snap = {
                 let s = lock();
-                if s.tokens.len() >= *n && s.tokens[..*n] == prefix[..*n] {
+                if s.tokens.len() >= *n && s.tokens[..*n] == prefix[..*n] && s.lora_key == l.model.lora_key() {
                     prefix_cache::snapshot(&s, *n)
                 } else {
                     Err("a request moved the session before the save")

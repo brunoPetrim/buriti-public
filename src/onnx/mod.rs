@@ -21,12 +21,17 @@
 // a56 (conv2d, 2026-12-25): the 2-D image operators (Conv, ConvTranspose, pools, Resize on NCHW, DepthToSpace, ...) in their own files
 pub(crate) mod conv2d;
 pub(crate) mod exec;
+// a70 (BEN3, SAM 2.1): weights in a second file, the blocked matrix product, OneHot, Flatten and Size
+pub(crate) mod external;
+pub(crate) mod mm_fast;
+pub(crate) mod ops_seg;
 pub(crate) mod fp16;
 pub(crate) mod pool;
 pub(crate) mod resize2d;
 pub(crate) mod shuffle;
 pub(crate) mod graph;
 pub(crate) mod ops_basic;
+pub(crate) mod ops_diar; // LogSoftmax, Flatten, 1-D MaxPool for the speaker models (a70)
 pub(crate) mod ops_extra;
 pub(crate) mod ops_nn;
 pub(crate) mod ops_seq;
@@ -47,6 +52,10 @@ mod conv2d_tests;
 mod graph_tests;
 #[cfg(test)]
 mod ops_basic_tests;
+#[cfg(test)]
+mod ops_diar_tests;
+#[cfg(test)]
+mod ops_seg_tests;
 #[cfg(test)]
 mod ops_tts_tests;
 

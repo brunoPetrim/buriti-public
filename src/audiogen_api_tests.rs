@@ -285,7 +285,8 @@ fn a40_ttsapi_the_catalog_is_well_formed() {
         assert!(!e.id.is_empty() && e.id.len() <= 100 && !e.id.contains("..") && e.id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-')), "{} is not a plain folder id", e.id);
         assert!(e.license.contains("Apache"), "{}: the four models of the first version are Apache 2.0", e.id);
         assert!(!e.license_url.is_empty() && !e.license_note.is_empty() && !e.credits.is_empty(), "{}: licence, note and credits", e.id);
-        assert!(e.experimental, "{}: nothing ran on the real weights yet", e.id);
+        // a70: only the Portuguese voices were heard and accepted by a speaker of the language
+        assert_eq!(e.experimental, e.langs != ["pt-BR"], "{}: experimental until a speaker of the language listened to it", e.id);
         assert_eq!(e.langs.len(), 1, "{}: one language per entry", e.id);
         let code = e.id.rsplit('-').next().unwrap_or("");
         let want = match code {

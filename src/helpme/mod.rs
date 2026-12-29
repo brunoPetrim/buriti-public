@@ -89,6 +89,8 @@ struct StartBody {
     videos: Vec<String>,
     /// the step "fastest settings of this computer" (the page ticks it by default; absent = off)
     speed: bool,
+    /// the small tasks with files (absent = off)
+    tasks: bool,
     /// memory after unloading, load time, permissions, secure connections, speech (ticked by default on the page; absent = off)
     checks: bool,
     /// ids of `steps::bigger` (never ticked by default)
@@ -241,7 +243,7 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
             }
         }
     }
-    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu, mlx, mlx_download, clip, images, videos, speed: b.speed, checks: b.checks, bigger, add, delete_after: b.delete_after });
+    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu, mlx, mlx_download, clip, images, videos, speed: b.speed, tasks: b.tasks, checks: b.checks, bigger, add, delete_after: b.delete_after });
     // the answers of the person are about this computer, not about one battery: a second run keeps them
     let private = private_of(&st).await;
     if let Some(old) = job::current_or_saved(st.port, &st.paths.home, &private) {

@@ -603,6 +603,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/v1/chat/completions", API),
     ("/v1/completions", API),
     ("/v1/embeddings", API),
+    ("/v1/files", OWNER), // files kept on this computer for its owner (a70)
     ("/v1/fim/plan", API),
     ("/v1/images/generations", API),
     ("/v1/messages", API),
@@ -612,6 +613,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/v1/videos", OWNER),
     ("/v1/systemone", OWNER), // a decision model is loaded on this computer for its owner; a paired device does not get one
     // ---- the owner of this computer only
+    ("/metrics", OWNER), // the only API route outside `/api` and `/v1`: the use of this computer, for a monitoring program on it (a70)
     ("/api/lan", OWNER),
     ("/api/linktest", OWNER),
     ("/api/advisor", OWNER),
@@ -640,6 +642,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/videogen", OWNER),
     ("/api/imgtools", OWNER), // reads a picture of this computer and writes the result into a folder the owner chose (a56)
     ("/api/audiogen", OWNER),
+    ("/api/diar", OWNER), // the files of the speaker models (a70)
     ("/api/recipes", OWNER),
     ("/api/agent", OWNER), // reads and writes files of this computer and calls tools (a64): the owner of this computer only
     ("/api/compare", OWNER),
@@ -652,6 +655,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/grpo", OWNER), // trains a small model from rule-based rewards on this computer (a56)
     ("/api/machines", OWNER),
     ("/api/autostart", OWNER),
+    ("/api/files-store", OWNER), // the list of the files kept for `/v1/files`, with their names (a70)
     ("/api/ui-lang", OWNER),
     ("/api/instance", OWNER),
     ("/api/instance/enter", OWNER), // the one-time code of the browser of this computer (a63): never from the network, which has the PIN
@@ -687,6 +691,9 @@ fn planted_open(path: &str) -> bool {
     (under("/api/videogen") && crate::videogen::plant(20))
         || ((under("/api/audiogen") || path == "/v1/audio/speech") && crate::audiogen_api::lan_open())
         || (under("/v1/videos") && crate::videogen::first_frame::plant(6))
+        || (path == "/metrics" && crate::metrics::plant(2))
+        || (under("/v1/files") && crate::metrics::plant(17))
+        || (under("/api/files-store") && crate::metrics::plant(25))
         || (path == "/api/chats/import" && plant_a25(2))
         || (under("/api/sheets") && (plant_a25(1) || (plant_a25(3) && path != "/api/sheets/open")))
         || (under("/api/named-models") && crate::named_models::plant(6))
@@ -703,7 +710,7 @@ fn classify(path: &str, method: &Method) -> Kind {
     if path == "/api/lan/pair" && method == Method::POST {
         return Kind::Pair;
     }
-    if !(path == "/api" || path.starts_with("/api/") || path == "/v1" || path.starts_with("/v1/")) {
+    if !(path == "/api" || path.starts_with("/api/") || path == "/v1" || path.starts_with("/v1/") || path.trim_end_matches('/') == "/metrics") {
         return Kind::Page; // the page, its scripts and images
     }
     if planted_open(path) {
@@ -1102,7 +1109,7 @@ mod tests {
         assert_eq!(classify("/api/compare/video/result", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/comparex", &Method::GET), Kind::Manage);
         // the LoRA trainer reads the conversations and takes the whole computer: never from the network (A24-LORAP1); the older adapter routes keep their rule
-        for p in ["/api/lora/models", "/api/lora/data/preview", "/api/lora/estimate", "/api/lora/train/start", "/api/lora/train/status", "/api/lora/train/pause", "/api/lora/train/resume", "/api/lora/train/stop", "/api/lora/checkpoints", "/api/lora/checkpoints/delete", "/api/lora/adapters", "/api/lora/adapters/delete", "/api/lora/adapters/export", "/api/lora/adapters/use", "/api/lora/compare"] {
+        for p in ["/api/lora/models", "/api/lora/data/preview", "/api/lora/estimate", "/api/lora/train/start", "/api/lora/train/status", "/api/lora/train/pause", "/api/lora/train/resume", "/api/lora/train/stop", "/api/lora/checkpoints", "/api/lora/checkpoints/delete", "/api/lora/adapters", "/api/lora/adapters/delete", "/api/lora/adapters/export", "/api/lora/adapters/use", "/api/lora/compare", "/api/lora/join", "/api/lora/join/plan", "/api/lora/join/status", "/api/lora/join/cancel"] {
             assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
         }
         // the older adapter routes are owner-only too since 0.8.7 (they change what the model loads)
@@ -1259,6 +1266,18 @@ mod tests {
         assert_eq!(classify("/api/chats", &Method::GET), Kind::Api, "the neighbours keep their class");
     }
 
+    /// The numbers of the use of this computer and the files kept for `/v1` are the owner's (a70). (`BURITI_PLANT_A70_API=2`, `17` and `25` open them.)
+    #[test]
+    fn a70_api_metrics_and_files_are_owner_only() {
+        for p in ["/metrics", "/metrics/", "/v1/files", "/v1/files/file-0123456789abcdef01234567", "/v1/files/file-0123456789abcdef01234567/content", "/api/files-store", "/api/files-store/file-0123456789abcdef01234567"] {
+            for m in [Method::GET, Method::POST, Method::DELETE] {
+                assert_eq!(classify(p, &m), Kind::Manage, "{m} {p}");
+            }
+        }
+        assert_eq!(classify("/v1/filesx", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/metrics.js", &Method::GET), Kind::Page, "the page keeps its files");
+    }
+
     /// NET-05: a developer who adds a route must classify it. The sources are scanned for `.route("...")` and every path has to be covered
     /// by a row of `ROUTE_CLASSES` (open or owner-only, but written down). The router nests the API routes under `/api` and the OpenAI
     /// ones under `/v1`; the Ollama ones are written in full, so each literal is tried in all three spellings.
@@ -1284,7 +1303,7 @@ mod tests {
     #[test]
     fn the_route_table_is_well_formed() {
         for (i, (p, _)) in ROUTE_CLASSES.iter().enumerate() {
-            assert!(p.starts_with("/api/") || p.starts_with("/v1/"), "{p}");
+            assert!(p.starts_with("/api/") || p.starts_with("/v1/") || *p == "/metrics", "{p}");
             assert!(!p.ends_with('/') && !p.contains("//") && !p.contains('{'), "{p}");
             for (q, _) in &ROUTE_CLASSES[i + 1..] {
                 assert_ne!(p, q, "a row twice: {p}");

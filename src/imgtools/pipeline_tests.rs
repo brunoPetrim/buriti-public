@@ -147,7 +147,9 @@ fn a56_imgtools_removebg_alpha_follows_the_mask_at_the_size_of_the_picture() {
             let a = r.alpha[y * 8 + x];
             assert_eq!(a, if x < 4 { 255 } else { 0 }, "({x},{y})"); // the left half is foreground: opaque, not inverted
             let p = &r.rgba[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4];
-            assert_eq!(&p[0..3], &im.data[(y * 8 + x) * 3..(y * 8 + x) * 3 + 3], "the colours are untouched");
+            // a70: under full transparency the colour is erased, so the removed background cannot be brought back
+            let want = if a == 0 { &[0u8; 3][..] } else { &im.data[(y * 8 + x) * 3..(y * 8 + x) * 3 + 3] };
+            assert_eq!(&p[0..3], want, "the colours of what is kept are untouched");
             assert_eq!(p[3], a);
         }
     }
@@ -329,7 +331,7 @@ fn png_of(w: usize, h: usize, f: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
 }
 
 fn work(kind: Kind, bytes: Vec<u8>, dir: &std::path::Path) -> Work {
-    Work { kind, bytes: std::sync::Arc::new(bytes), stem: "pic".into(), out_dir: dir.to_path_buf(), model_file: PathBuf::from("unused.onnx"), scale: 4, tile: None, keep_mask: false, budget: 1 << 30 }
+    Work { kind, model: "u2netp", bytes: std::sync::Arc::new(bytes), stem: "pic".into(), out_dir: dir.to_path_buf(), model_file: PathBuf::from("unused.onnx"), scale: 4, tile: None, keep_mask: false, budget: 1 << 30 }
 }
 
 fn read_png(p: &std::path::Path) -> (png::OutputInfo, Vec<u8>) {

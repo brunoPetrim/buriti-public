@@ -95,6 +95,8 @@ pub struct Tokenizer {
     vision_marks: Option<[u32; 3]>,
     /// DeepSeek-V2 ("deepseek-llm" pre-tokenizer, `deepseek2/pretok.rs`)
     ds_llm: bool,
+    /// pre-tokenizer `hunyuan-dense` (Hy-MT3): the three cascaded expressions of `joyai-llm` (`dsv41_prompt::pieces`)
+    joyai_pre: bool,
     /// Gemma 4 (`tokenizer.ggml.model = "gemma4"`): BPE with `▁` for spaces over raw UTF-8, cut only at newline runs (see `gemma4_encode`)
     gemma4: bool,
     /// Set ONLY for a model folder whose `tokenizer.json` the metadata converter refuses: encoding, the bytes of a token and the first-space
@@ -114,6 +116,9 @@ struct Spm {
     byte_ids: [Option<u32>; 256],
     /// coloca um "▁" antes do texto (o prefixo de espaço do SentencePiece)
     add_space_prefix: bool,
+    /// `tokenizer.ggml.metaspace.prepend_scheme` = "first" (Nanbeige4.3): the mark goes only at the start of the input, never after a special
+    /// token, and not when the text already starts with a space (llama.cpp b13683, and the `tokenizer.json` of the model)
+    first_only: bool,
 }
 
 /// Formato de chat do modelo e os ids dos tokens especiais que ele usa.
@@ -1020,6 +1025,9 @@ impl Tokenizer {
             // NVIDIA Nemotron-H (a34, experimental): no hand-written chat format. The template of the file (ChatML-shaped, with `<think>`, `enable_thinking` and
             // Qwen3-Coder style XML tool calls) is rendered by the generic Jinja path; refusing here sends the file there (the pre-tokenizer is `pixtral` = tekken)
             return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
+        } else if arch == super::model::hunyuan::ARCH && !generic {
+            // Tencent Hy-MT3 (a70, experimental): the same path, no hand-written format; the Jinja of the file has no tools and no thinking switch
+            return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
         } else if generic && !to_id.contains_key("<|im_end|>") {
             // A33 generic fallback: a BPE file with no ChatML tokens. A placeholder chat format; the prompt comes from `chat_generic`.
             let eos_id = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
@@ -1051,7 +1059,7 @@ impl Tokenizer {
         if generic {
             // generic mode: only pre-tokenizers the own engine implements; anything else keeps the original refusal
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
-            if model == "gpt2" && !matches!(pre, "qwen2" | "llama-bpe" | "dbrx" | "gpt-4o" | "tekken" | "tekken-num3" | "pixtral" | "" | "default") {
+            if model == "gpt2" && !matches!(pre, "qwen2" | "llama-bpe" | "dbrx" | "gpt-4o" | "tekken" | "tekken-num3" | "pixtral" | "hunyuan-dense" | "" | "default") {
                 return Err(format!("generic chat: the pre-tokenizer '{pre}' is not one the own engine implements"));
             }
         } else {
@@ -1133,7 +1141,8 @@ impl Tokenizer {
                 *slot = to_id.get(&format!("<0x{b:02X}>")).copied().or_else(|| if b < 128 { to_id.get(&(b as u8 as char).to_string()).copied() } else { None });
             }
             let add_space_prefix = g.meta.get("tokenizer.ggml.add_space_prefix").and_then(|v| v.as_bool()).unwrap_or(true);
-            Some(Spm { scores, byte_ids, add_space_prefix })
+            let scheme = g.meta.get("tokenizer.ggml.metaspace.prepend_scheme").and_then(|v| v.as_str());
+            Some(Spm { scores, byte_ids, add_space_prefix, first_only: scheme == Some("first") && nanbeige_plant() != 10 })
         } else {
             None
         };
@@ -1207,7 +1216,7 @@ impl Tokenizer {
             None
         };
         let think_marks = if arch == "nemochonk" { to_id.get("[THINK]").copied().zip(to_id.get("[/THINK]").copied()) } else { None };
-        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
+        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, joyai_pre: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("hunyuan-dense") && !super::model::hunyuan::plant(5), laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
@@ -1499,6 +1508,16 @@ impl Tokenizer {
         self.encode_text(text, true)
     }
 
+    /// The tokens of a text that goes on after other text (no word-start mark is added), for the drafts of `forced_draft.rs`.
+    pub(crate) fn encode_after(&self, text: &str) -> Vec<u32> {
+        self.encode_text(text, false)
+    }
+
+    /// The special tokens with their stored text, the longest first.
+    pub(crate) fn special_texts(&self) -> &[(String, u32)] {
+        &self.specials
+    }
+
     /// `prev_special`: o que vem antes deste texto é o início da sequência ou um token especial. No
     /// SentencePiece, TODO trecho de texto nessa posição (início, depois do BOS, depois de `[INST]`,
     /// depois de um token definido pelo usuário...) recebe o prefixo de espaço ("▁"), como no llama.cpp.
@@ -1507,15 +1526,17 @@ impl Tokenizer {
             return j.encode(text); // the folder's own tokenizer.json; text typed by a user is never parsed for special tokens
         }
         let mut out = Vec::new();
+        let first_only = self.spm.as_ref().is_some_and(|s| s.first_only);
         let mut prev = prev_special;
         for f in self.partition(text) {
             match f {
                 Frag::Token(id) => {
                     out.push(id);
-                    prev = true;
+                    prev = !first_only;
                 }
                 Frag::Raw(s) => {
-                    self.encode_raw(&s, prev, &mut out);
+                    let marked = first_only && nanbeige_plant() != 11 && s.starts_with([' ', '\u{2581}']);
+                    self.encode_raw(&s, prev && !marked, &mut out);
                     prev = false;
                 }
             }
@@ -1580,7 +1601,7 @@ impl Tokenizer {
             }
             return;
         }
-        if matches!(self.chat, Chat::Dsv41 { .. }) {
+        if self.joyai_pre || matches!(self.chat, Chat::Dsv41 { .. }) {
             for (i, k) in dsv41_prompt::pieces(&chars) {
                 let piece: String = chars[i..k].iter().collect();
                 self.bpe(&piece, out);
@@ -1968,13 +1989,15 @@ impl Tokenizer {
     }
 
     fn encode_segments(&self, segs: &[Seg]) -> Vec<u32> {
-        let mut out = Vec::new();
+        let mut out: Vec<u32> = Vec::new();
+        let first_only = self.spm.as_ref().is_some_and(|s| s.first_only);
         let mut prev_special = true; // o início da sequência conta como "depois de um token especial"
         for s in segs {
             match s {
                 Seg::Special(id) => {
                     out.push(*id);
-                    prev_special = true;
+                    // "first": only the BOS of the sequence leaves the text after it at the start of the input
+                    prev_special = !first_only || (out.len() == 1 && self.bos() == Some(*id));
                 }
                 Seg::Text(t) => {
                     out.extend(self.encode_text(t, prev_special));

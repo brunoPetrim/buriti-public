@@ -663,11 +663,13 @@ struct Held {
     /// the stream reached its end / carried an error of the engine (for the run log's result)
     ended: bool,
     errored: bool,
+    /// counted as waiting until the first word (`metrics.rs`)
+    wait: Option<crate::metrics::Waiting>,
 }
 
 impl Held {
-    fn new(inner: ByteStream, busy: Busy, model: String, asked: Instant, run: Option<crate::runlog::Run>) -> Self {
-        Self { inner, _busy: busy, stats: Some(AnswerStats::new(model, asked, Instant::now())), run, ended: false, errored: false }
+    fn new(inner: ByteStream, busy: Busy, model: String, asked: Instant, run: Option<crate::runlog::Run>, wait: crate::metrics::Waiting) -> Self {
+        Self { inner, _busy: busy, stats: Some(AnswerStats::new(model, asked, Instant::now())), run, ended: false, errored: false, wait: Some(wait) }
     }
 }
 
@@ -677,18 +679,29 @@ fn has_error_marker(bytes: &[u8]) -> bool {
     has(b"\"buriti_error\"") || has(b"data: {\"error\"")
 }
 
+/// The end mark of the stream. The doors that build one JSON answer stop reading there and never see the end of the stream itself. A line start is
+/// needed: the same words inside an answer are JSON text, where a line break is always escaped.
+fn has_end_marker(bytes: &[u8]) -> bool {
+    let mark = b"data: [DONE]";
+    bytes.starts_with(mark) || bytes.windows(mark.len() + 1).any(|w| w[0] == b'\n' && &w[1..] == mark)
+}
+
 impl Stream for Held {
     type Item = <ByteStream as Stream>::Item;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let r = self.inner.as_mut().poll_next(cx);
         if let (Poll::Ready(Some(Ok(b))), Some(st)) = (&r, self.stats.as_mut()) {
             st.seen(b, Instant::now());
+            if st.word.is_some() && !crate::metrics::plant(5) {
+                self.wait = None;
+            }
         }
-        if self.run.is_some() {
+        if self.stats.is_some() {
             match &r {
                 Poll::Ready(None) => self.ended = true,
                 Poll::Ready(Some(Err(_))) => self.errored = true,
                 Poll::Ready(Some(Ok(b))) if has_error_marker(b) => self.errored = true,
+                Poll::Ready(Some(Ok(b))) if has_end_marker(b) && !crate::metrics::plant(26) => self.ended = true,
                 _ => {}
             }
         }
@@ -700,6 +713,22 @@ impl Drop for Held {
     fn drop(&mut self) {
         let Some(st) = self.stats.take() else { return };
         let speed = answer_speed(st.first, st.last, st.chunks, st.tokens);
+        let outcome = if self.errored {
+            "error"
+        } else if self.ended {
+            "ok"
+        } else {
+            "cancelled"
+        };
+        crate::metrics::answer(&crate::metrics::Answer {
+            outcome,
+            prompt: st.prompt,
+            cached: st.cached.unwrap_or(0),
+            output: speed.map_or(st.tokens, |s| s.0),
+            tps: speed.map(|s| s.1),
+            first_ms: st.first_word_ms(),
+            total_ms: st.last.saturating_duration_since(st.asked).as_millis() as u64,
+        });
         if let Some((n, tps)) = speed {
             crate::devpanel::answer(&st.model, st.prompt, n, tps, st.last.saturating_duration_since(st.started).as_millis() as u64, st.first_word_ms());
         }
@@ -712,13 +741,7 @@ impl Drop for Held {
             // the prompt did not have to be read because the previous request had it
             run.extra.extend(wait_numbers(&st));
             run.total_ms = Some(st.last.saturating_duration_since(st.asked).as_millis() as u64);
-            run.outcome = if self.errored {
-                "error"
-            } else if self.ended {
-                "ok"
-            } else {
-                "cancelled"
-            };
+            run.outcome = outcome;
             if self.errored {
                 run.error_code = "err_engine_stream".to_string();
             }
@@ -839,27 +862,29 @@ impl Engine for IdleEngine {
 
     async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String> {
         let asked = Instant::now();
+        let wait = crate::metrics::waiting();
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.chat(req).await?;
         let run = if crate::runlog::enabled() { Some(self.run_template().await) } else { None };
-        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run)))
+        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run, wait)))
     }
 
     async fn complete(&self, req: CompletionRequest) -> Result<ByteStream, String> {
         let asked = Instant::now();
+        let wait = crate::metrics::waiting();
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.complete(req).await?;
         let run = if crate::runlog::enabled() { Some(self.run_template().await) } else { None };
-        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run)))
+        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run, wait)))
     }
 
     async fn transcribe(&self, job: crate::engine::TranscribeJob) -> Result<ByteStream, String> {
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.transcribe(job).await?;
-        Ok(Box::pin(Held { inner, _busy: busy, stats: None, run: None, ended: false, errored: false }))
+        Ok(Box::pin(Held { inner, _busy: busy, stats: None, run: None, ended: false, errored: false, wait: None }))
     }
 
     async fn embed(&self, job: crate::embeddings::EmbedJob) -> Result<crate::embeddings::EmbedOutput, String> {

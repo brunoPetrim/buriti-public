@@ -170,6 +170,10 @@ impl Toolbox for Real {
         v
     }
 
+    fn has_file(&self, name: &str) -> bool {
+        self.folder.as_ref().is_some_and(|f| f.has(name))
+    }
+
     async fn call(&self, name: &str, args: &Value, approved: bool, stop: Arc<AtomicBool>) -> Result<String, String> {
         match name {
             "search_documents" => {

@@ -72,6 +72,17 @@ pub enum Op {
     /// `tg` and `mask` hold u32 values (as f32 bit patterns in the mirror's store)
     Ce { logits: usize, tg: usize, mask: usize, loss: usize, dl: usize, np: usize, v: usize, n_counted: u32 },
     Adam { w: usize, g: usize, m: usize, v: usize, n: usize, hp: mirror::AdamP },
+    // --- the fused program (A70-GPUTRAIN, `fused.rs`); sizes and rank are multiples of 4 ---
+    /// `Y[t, n] = X W^T (+ bias) (+ scale H BT)`, `W [n, k]`; `r = 0`: no LoRA part (`h` and `bt` are only bound)
+    Proj { x: usize, w: usize, h: usize, bt: usize, bias: Option<usize>, y: usize, t: usize, n: usize, k: usize, r: usize, scale: f32 },
+    /// `DX[t, n] (+)= DY W + DH A`, `W [k, n]`
+    Back { dy: usize, w: usize, dh: usize, a: usize, dx: usize, t: usize, n: usize, k: usize, r: usize, acc: bool },
+    /// `H[t, r] = alpha X A^T`, `A [r, k]`
+    Rank { x: usize, a: usize, h: usize, t: usize, r: usize, k: usize, alpha: f32 },
+    /// `G[r, n] += alpha H^T D`
+    Grad { h: usize, d: usize, g: usize, t: usize, r: usize, n: usize, alpha: f32 },
+    /// `c = a + b`
+    Add3 { a: usize, b: usize, c: usize, n: usize },
 }
 
 /// How a kernel is dispatched.
@@ -83,6 +94,8 @@ pub enum Work {
     Rows(usize),
     /// 16 x 16 output tiles of an `m x n` product
     Tiles { m: usize, n: usize },
+    /// a grid of `ceil(n / nb)` by `ceil(m / mb)` workgroups
+    Blocks { m: usize, mb: usize, n: usize, nb: usize },
 }
 
 impl Op {
@@ -102,6 +115,11 @@ impl Op {
             Op::Ew { .. } => "ew",
             Op::Ce { .. } => "ce",
             Op::Adam { .. } => "adam",
+            Op::Proj { .. } => "proj",
+            Op::Back { .. } => "back",
+            Op::Rank { .. } => "rank",
+            Op::Grad { .. } => "grad",
+            Op::Add3 { .. } => "add3",
         }
     }
 
@@ -122,6 +140,12 @@ impl Op {
             Op::Ew { a, c, .. } => vec![a, c],
             Op::Ce { logits, tg, mask, loss, dl, .. } => vec![logits, tg, mask, loss, dl],
             Op::Adam { w, g, m, v, .. } => vec![w, g, m, v],
+            // without a bias the weights are bound in its place (every binding needs a buffer; both are read-only)
+            Op::Proj { x, w, h, bt, bias, y, .. } => vec![x, w, h, bt, bias.unwrap_or(w), y],
+            Op::Back { dy, w, dh, a, dx, .. } => vec![dy, w, dh, a, dx],
+            Op::Rank { x, a, h, .. } => vec![x, a, h],
+            Op::Grad { h, d, g, .. } => vec![h, d, g],
+            Op::Add3 { a, b, c, .. } => vec![a, b, c],
         }
     }
 
@@ -141,6 +165,11 @@ impl Op {
             Op::Ew { op, n, alpha, .. } => vec![op, n as u32, alpha.to_bits()],
             Op::Ce { np, v, n_counted, .. } => vec![np as u32, v as u32, n_counted],
             Op::Adam { n, hp, .. } => vec![n as u32, hp.lr.to_bits(), hp.b1.to_bits(), hp.b2.to_bits(), hp.eps.to_bits(), hp.wd.to_bits(), hp.bc1.to_bits(), hp.bc2.to_bits(), hp.gscale.to_bits()],
+            Op::Proj { bias, t, n, k, r, scale, .. } => vec![t as u32, n as u32, k as u32, r as u32, scale.to_bits(), bias.is_some() as u32],
+            Op::Back { t, n, k, r, acc, .. } => vec![t as u32, n as u32, k as u32, r as u32, acc as u32],
+            Op::Rank { t, r, k, alpha, .. } => vec![t as u32, r as u32, k as u32, alpha.to_bits()],
+            Op::Grad { t, r, n, alpha, .. } => vec![t as u32, r as u32, n as u32, alpha.to_bits()],
+            Op::Add3 { n, .. } => vec![n as u32],
         }
     }
 
@@ -155,7 +184,30 @@ impl Op {
             Op::AttnD { t, nh, .. } => Work::Elems(t * nh),
             Op::SwigluFwd { n, .. } | Op::SwigluBwd { n, .. } | Op::Ew { n, .. } | Op::Adam { n, .. } => Work::Elems(n),
             Op::Ce { np, .. } => Work::Rows(np),
+            Op::Proj { t, n, .. } | Op::Back { t, n, .. } => Work::Blocks { m: t, mb: 64, n, nb: 64 },
+            Op::Rank { t, r, .. } => Work::Blocks { m: t, mb: 4, n: r, nb: 4 },
+            Op::Grad { r, n, .. } => Work::Elems((r / 4) * (n / 4)),
+            Op::Add3 { n, .. } => Work::Elems(n),
         }
+    }
+
+    /// Rough cost in multiply-adds, only to bound the time of one submission (`fused::chunks`). The attention kernels read their operands one by one,
+    /// so their work counts eight times.
+    pub fn cost(&self) -> u64 {
+        let c = match *self {
+            Op::Mm { m, n, k, .. } => m * n * k,
+            Op::Proj { t, n, k, r, .. } | Op::Back { t, n, k, r, .. } => t * n * (k + r),
+            Op::Rank { t, r, k, .. } => t * r * k,
+            Op::Grad { t, r, n, .. } => t * r * n,
+            Op::AttnFwd { t, nh, hd, .. } | Op::AttnBwdQ { t, nh, hd, .. } => 8 * 3 * t * t.div_ceil(2) * nh * hd,
+            Op::AttnBwdKv { t, nh, hd, .. } => 8 * 4 * t * t.div_ceil(2) * nh * hd,
+            Op::RmsFwd { n, rows, .. } | Op::RmsBwd { n, rows, .. } => 2 * n * rows,
+            Op::Rope { t, nheads, hd, .. } | Op::AttnD { t, nh: nheads, hd, .. } => t * nheads * hd,
+            Op::Bias { total, .. } => total,
+            Op::Ce { np, v, .. } => 3 * np * v,
+            Op::SwigluFwd { n, .. } | Op::SwigluBwd { n, .. } | Op::Ew { n, .. } | Op::Adam { n, .. } | Op::Add3 { n, .. } => n,
+        };
+        c as u64
     }
 }
 
@@ -205,6 +257,8 @@ pub struct Scratch {
     pub a: usize,
     pub down: usize,
     pub h: usize,
+    /// `x A^T` of each of the seven matrices, kept for the backward (the fused program)
+    pub hs: [usize; 7],
     pub dh: usize,
     pub d_a: usize,
     pub d_g: usize,
@@ -238,6 +292,8 @@ pub struct Layout {
     pub n_persist: usize,
     pub layers: Vec<LayerIds>,
     pub s: Scratch,
+    /// which program runs: the one of `fused.rs` or the plain one of this file
+    pub fused: bool,
 }
 
 fn add(sizes: &mut Vec<usize>, n: usize) -> usize {
@@ -301,6 +357,7 @@ impl Layout {
             a: add(&mut sz, t * ff),
             down: add(&mut sz, t * d),
             h: add(&mut sz, t * r),
+            hs: [(); 7].map(|_| add(&mut sz, t * r)),
             dh: add(&mut sz, t * r),
             d_a: add(&mut sz, t * ff),
             d_g: add(&mut sz, t * ff),
@@ -320,7 +377,25 @@ impl Layout {
             dyb: add(&mut sz, t * d),
             xs: (0..=nl).map(|_| add(&mut sz, t * d)).collect(),
         };
-        Layout { dims: c.clone(), nl, t_cap, sizes: sz, n_persist, layers, s }
+        Layout { dims: c.clone(), nl, t_cap, sizes: sz, n_persist, layers, s, fused: false }
+    }
+
+    /// The same buffers with the program chosen (`fused` needs `fused::fusable`).
+    pub fn with_program(dims: &Dims, nl: usize, t_cap: usize, fused: bool) -> Layout {
+        Layout { fused, ..Layout::new(dims, nl, t_cap) }
+    }
+
+    /// The gradient buffers and their sizes, in the order of `flatten_params`.
+    pub fn grads(&self) -> Vec<(usize, usize)> {
+        let mut o = Vec::with_capacity(self.nl * 14);
+        for l in &self.layers {
+            for i in 0..7 {
+                let (inn, out) = self.dims.io(i);
+                o.push((l.ga[i], self.dims.r * inn));
+                o.push((l.gbt[i], self.dims.r * out));
+            }
+        }
+        o
     }
 
     /// Floats of the persistent part and of the scratch part.
@@ -342,10 +417,10 @@ impl Layout {
 /// Id of the one-float buffer that is bound as the (unused) source of a zeroing op: a buffer must not be bound twice when one binding writes it.
 pub const DUMMY: usize = 0;
 
-fn zero(c: usize, n: usize) -> Op {
+pub(super) fn zero(c: usize, n: usize) -> Op {
     Op::Ew { op: 0, a: DUMMY, c, n, alpha: 0.0 }
 }
-fn copy(a: usize, c: usize, n: usize) -> Op {
+pub(super) fn copy(a: usize, c: usize, n: usize) -> Op {
     Op::Ew { op: 1, a, c, n, alpha: 0.0 }
 }
 fn addto(a: usize, c: usize, n: usize) -> Op {
@@ -477,13 +552,34 @@ pub fn layer_bwd(lay: &Layout, li: usize, xin: usize, dy: usize, dx: usize, t: u
 
 /// Zeroes every gradient buffer (the start of a batch).
 pub fn zero_grads(lay: &Layout) -> Vec<Op> {
-    let mut o = Vec::new();
-    for l in &lay.layers {
-        for i in 0..7 {
-            let (inn, out) = lay.dims.io(i);
-            o.push(zero(l.ga[i], lay.dims.r * inn));
-            o.push(zero(l.gbt[i], lay.dims.r * out));
-        }
+    zero_ops(&lay.grads())
+}
+
+/// One zeroing step for each `(buffer, floats)`.
+pub fn zero_ops(parts: &[(usize, usize)]) -> Vec<Op> {
+    parts.iter().map(|&(id, n)| zero(id, n)).collect()
+}
+
+/// The forward of all layers over `t` rows, one list of steps per layer.
+pub fn forward_program(lay: &Layout, t: usize) -> Vec<Vec<Op>> {
+    if lay.fused {
+        return super::fused::forward_program(lay, t);
+    }
+    (0..lay.nl).map(|li| layer_fwd(lay, li, lay.s.xs[li], lay.s.xs[li + 1], t)).collect()
+}
+
+/// The backward of all layers, from the gradient of the last output in `dya`: for each layer the forward again (its tape) and the backward.
+pub fn backward_program(lay: &Layout, t: usize) -> Vec<Vec<Op>> {
+    if lay.fused {
+        return super::fused::backward_program(lay, t);
+    }
+    let s = &lay.s;
+    let (mut cur, mut oth) = (s.dya, s.dyb);
+    let mut o = Vec::with_capacity(2 * lay.nl);
+    for li in (0..lay.nl).rev() {
+        o.push(layer_fwd(lay, li, s.xs[li], s.xtmp, t));
+        o.push(layer_bwd(lay, li, s.xs[li], cur, oth, t));
+        std::mem::swap(&mut cur, &mut oth);
     }
     o
 }
@@ -589,6 +685,33 @@ pub fn exec_one(op: &Op, st: &mut [Vec<f32>]) {
             st[w] = wo;
             st[m] = mo;
             st[v] = vo;
+        }
+        Op::Proj { x, w, h, bt, bias, y, t, n, k, r, scale } => {
+            let mut yo = std::mem::take(&mut st[y]);
+            mirror::proj(&st[x], &st[w], &st[h], &st[bt], bias.map(|b| &st[b][..]), &mut yo, t, n, k, r, scale);
+            st[y] = yo;
+        }
+        Op::Back { dy, w, dh, a, dx, t, n, k, r, acc } => {
+            let mut dxo = std::mem::take(&mut st[dx]);
+            mirror::back(&st[dy], &st[w], &st[dh], &st[a], &mut dxo, t, n, k, r, acc);
+            st[dx] = dxo;
+        }
+        Op::Rank { x, a, h, t, r, k, alpha } => {
+            let mut ho = std::mem::take(&mut st[h]);
+            mirror::rank(&st[x], &st[a], &mut ho, t, r, k, alpha);
+            st[h] = ho;
+        }
+        Op::Grad { h, d, g, t, r, n, alpha } => {
+            let mut go = std::mem::take(&mut st[g]);
+            mirror::mm(2, &st[h], &st[d], &mut go, r, n, t, alpha, true);
+            st[g] = go;
+        }
+        Op::Add3 { a, b, c, n } => {
+            let mut co = std::mem::take(&mut st[c]);
+            for i in 0..n {
+                co[i] = st[a][i] + st[b][i];
+            }
+            st[c] = co;
         }
     }
 }

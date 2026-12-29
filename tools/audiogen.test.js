@@ -482,7 +482,7 @@ test("on a phone the top-bar buttons are the menu #morepanel, so Create audio is
 });
 
 test("the screen #s-aud and the Models sub-tab follow the pattern of the other generation screens", () => {
-  assert.match(INDEX, /<section id="s-aud" aria-labelledby="t-aud">\s*<h2 class="sr" data-i18n="aud_screen_tab"><\/h2>\s*<div id="aud-screen"><\/div>\s*<\/section>/);
+  assert.match(INDEX, /<section id="s-aud" aria-labelledby="t-aud">\s*<h2 class="sr" data-i18n="aud_screen_tab"><\/h2>\s*<div id="aud-screen"><\/div>\s*<div id="diar-screen" role="group" data-i18n-aria="diar_heading"><\/div>\s*<\/section>/);
   assert.match(INDEX, /id="mt-aud"[^>]*role="tab"|role="tab" id="mt-aud"/);
   assert.match(INDEX, /id="mt-aud"[^>]*aria-controls="mp-aud"[^>]*data-i18n="aud_tab"/);
   assert.match(INDEX, /<div id="mp-aud" role="tabpanel" aria-labelledby="mt-aud" hidden><\/div>/);

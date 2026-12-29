@@ -160,10 +160,14 @@ fn kv_layout_of(path: &Path) -> Option<(u64, String, u64)> {
 }
 
 /// Pure: the KV bytes per token a slot of the ENGINE really takes. The own engine on the processor with `kv_type = "q8_0"` keeps 8-bit
-/// blocks (34/64 of f16) when the model can use them (`kvq8::eligible_arch`, the rule the engine applies); everything else is f16
+/// blocks (34/64 of f16; `"q4_0"`: 4-bit blocks, 18/64) when the model can use them (`kvq8::eligible_arch`, the rule the engine applies); everything else is f16
 /// (llama.cpp, the own engine on the GPU, an unknown or excluded model).
 pub fn kv_plan_bytes(f16_bytes: u64, arch: &str, head_dim: u64, own_engine_on_cpu: bool, kv_type: &str) -> u64 {
-    crate::native::kvq8::plan_bytes(f16_bytes, own_engine_on_cpu && crate::native::kvq8::is_q8(kv_type) && crate::native::kvq8::eligible_arch(arch, head_dim))
+    if own_engine_on_cpu && crate::native::kvq8::eligible_arch(arch, head_dim) {
+        crate::native::kvq4::KvKind::parse(kv_type).plan_bytes(f16_bytes)
+    } else {
+        f16_bytes
+    }
 }
 
 /// `kv_bytes_per_token_of` for the saved settings (what `plan_handler` and the plans must use).
@@ -372,11 +376,14 @@ mod tests {
     fn slot_kv_bytes_follow_the_8_bit_cache_rule() {
         let f16 = 64 * 1024u64;
         // (architecture, head_dim, own engine on the CPU, kv_type, expected)
-        let table: [(&str, u64, bool, &str, u64); 13] = [
+        let table: [(&str, u64, bool, &str, u64); 16] = [
             ("llama", 64, true, "f16", f16),
             ("llama", 64, true, "q8_0", f16 * 34 / 64),
             ("llama", 64, true, " Q8_0 ", f16 * 34 / 64),
-            ("llama", 64, true, "q4_0", f16),
+            ("llama", 64, true, "q4_0", f16 * 18 / 64),
+            ("llama", 64, false, "q4_0", f16),
+            ("phi3", 80, true, "q4_0", f16),
+            ("llama", 64, true, "q4_1", f16),
             ("llama", 64, false, "q8_0", f16),     // llama.cpp or the GPU
             ("gemma3", 256, true, "q8_0", f16 * 34 / 64),
             ("phi3", 80, true, "q8_0", f16),       // not a multiple of 32

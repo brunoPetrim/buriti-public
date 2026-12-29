@@ -69,7 +69,7 @@ fn content(role: &str, c: &Value) -> Result<Value, String> {
             Some("input_text" | "output_text") => out.push(json!({ "type": "text", "text": text_of(p.get("text").unwrap_or(&Value::Null), "text")? })),
             Some("input_image") if role == "user" => {
                 if p.get("file_id").is_some_and(|v| !v.is_null()) {
-                    return Err("`input_image.file_id` is not supported (there is no file storage); send `image_url` with a data URL.".into());
+                    return Err("`input_image.file_id` could not be read here; send `image_url` with a data URL.".into());
                 }
                 let url = text_of(p.get("image_url").unwrap_or(&Value::Null), "input_image.image_url")?;
                 let mut iu = json!({ "url": url });
@@ -78,7 +78,9 @@ fn content(role: &str, c: &Value) -> Result<Value, String> {
                 }
                 out.push(json!({ "type": "image_url", "image_url": iu }));
             }
-            other => return Err(format!("Content part `{}` is not supported here (input_text, output_text and, in user messages, input_image).", other.unwrap_or("without a type"))),
+            // a sound file cited by its id (`v1_files.rs`) arrives in this shape
+            Some("input_audio") if role == "user" => out.push(json!({ "type": "input_audio", "input_audio": p.get("input_audio").cloned().unwrap_or(Value::Null) })),
+            other => return Err(format!("Content part `{}` is not supported here (input_text, output_text and, in user messages, input_image, input_audio and input_file).", other.unwrap_or("without a type"))),
         }
     }
     Ok(Value::Array(out))
@@ -187,6 +189,8 @@ pub fn convert(body: &Value, raw: &str) -> Result<Converted, String> {
             "model" | "input" | "instructions" | "max_output_tokens" | "temperature" | "top_p" | "stream" | "tools" | "tool_choice" | "parallel_tool_calls" | "text" | "metadata" => true,
             // Buriti extension (not in the OpenAI API; a client sends it through its `extra_body`): how long the model stays loaded
             "keep_alive" => true,
+            // a70: the LoRA adapters of this request (`lora_pick.rs`)
+            "lora" | "adapter" => true,
             // A21: `reasoning: {"effort": "low"|"medium"|"high"}` (gpt-oss reads it, the other models ignore it); `summary` and the rest stay refused
             "reasoning" => v.as_object().is_some_and(|o| o.iter().all(|(k, x)| x.is_null() || k == "effort")),
             // identifiers: no effect on the answer
@@ -276,6 +280,7 @@ pub fn convert(body: &Value, raw: &str) -> Result<Converted, String> {
         crate::idle::parse_keep_alive(body)?;
         chat["keep_alive"] = body["keep_alive"].clone();
     }
+    crate::lora_pick::carry(body, &mut chat);
     let mut text_echo = json!({ "format": { "type": "text" } });
     if let Some(t) = get("text") {
         let o = t.as_object().ok_or("`text` must be an object.")?;
@@ -580,6 +585,9 @@ pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, r
     };
     if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
         return bad(e);
+    }
+    if let Err(e) = crate::v1_files::resolve(&st, &headers, &mut body, crate::v1_files::Door::Responses).await {
+        return e.answer(false);
     }
     let conv = match convert(&body, text) {
         Ok(c) => c,

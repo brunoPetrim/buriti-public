@@ -148,6 +148,8 @@ impl Trainer for Fake {
                 eta_s: Some((self.steps - step) * self.step_ms / 1000),
                 checkpoint: every,
                 valid_fresh: every,
+                best_epoch: if step >= 5 { 1 } else { 0 },
+                best_loss: if step >= 5 { Some(3.05) } else { None },
             });
         }
         std::fs::create_dir_all(&spec.out_dir).unwrap();
@@ -155,7 +157,7 @@ impl Trainer for Fake {
             Some(arch) => crate::native::model::lora_tests::write_adapter(&crate::native::model::lora_tests::make_adapter(4, 8.0, 8, 0.3, &[crate::native::model::lora_tests::F32], false), arch, &spec.out_dir.join("adapter.gguf")),
             None => std::fs::write(spec.out_dir.join("adapter.gguf"), b"GGUF-fake-adapter").unwrap(),
         }
-        Ok(RunEnd::Done { steps: self.steps, loss_train: Some(2.5), loss_valid: Some(2.6), examples: spec.train.len() })
+        Ok(RunEnd::Done { steps: self.steps, loss_train: Some(2.5), loss_valid: Some(2.6), examples: spec.train.len(), kept: Kept { epoch: 1, epochs_run: 1, loss_last: Some(2.9), stopped_early: false } })
     }
     fn export_peft(&self, _a: &Path, _b: &Path) -> Result<Vec<u8>, String> {
         Ok(b"PK-fake-zip".to_vec())
@@ -208,6 +210,8 @@ fn a_finished_training_stores_the_adapter_with_its_settings_and_no_data() {
     assert!(st["loss_train"].as_f64().unwrap() < 3.0);
     assert!(!st["curve"].as_array().unwrap().is_empty());
     assert!(st["curve"].as_array().unwrap().iter().any(|p| p["valid"].is_f64()), "the validation points are on the curve");
+    assert_eq!((st["kept_epoch"].as_u64(), st["epochs_run"].as_u64(), st["stopped_early"].as_bool()), (Some(1), Some(1), Some(false)), "the status says which epoch is in the file");
+    assert_eq!((st["best_epoch"].as_u64(), st["best_loss"].as_f64()), (Some(1), Some(3.05)));
     assert!(!is_busy(port), "a finished job is not busy");
     // the store: adapter.gguf and meta.json (settings, base hash, name), no data anywhere in the adapter folder
     let list = list_adapters(&home);
@@ -218,6 +222,8 @@ fn a_finished_training_stores_the_adapter_with_its_settings_and_no_data() {
     assert_eq!(m["base_name"], "qwen-test.gguf");
     assert_eq!(m["base_sha256"].as_str(), Some("ab".repeat(32).as_str()), "the hash of the base model is recorded");
     assert_eq!(m["settings"]["rank"], 4);
+    assert_eq!((m["kept_epoch"].as_u64(), m["loss_valid"].as_f64(), m["loss_valid_last"].as_f64(), m["stopped_early"].as_bool()), (Some(1), Some(2.6), Some(2.9), Some(false)), "{m}");
+    assert_eq!(m["settings"]["early_stop"], 3, "the early stop is on by default");
     assert_eq!(m["size_bytes"], 17);
     assert!(adapter_file(&home, &j.adapter_id).is_some());
     let dir = adapters_dir(&home).join(&j.adapter_id);
@@ -452,7 +458,7 @@ fn the_modes_and_the_advanced_box_make_the_settings() {
     assert!(f.rank < b.rank && b.rank < q.rank && f.epochs <= b.epochs && b.epochs < q.epochs && f.ctx < b.ctx && b.ctx < q.ctx);
     assert_eq!((b.rank, b.epochs, b.ctx, b.batch), (8, 2, 512, 4));
     assert_eq!(b.alpha, 16.0, "alpha defaults to twice the rank");
-    let a = Advanced { rank: Some(16), alpha: None, lr: Some(1e-3), epochs: Some(5), ctx: Some(300), seed: Some(9), gpu: false };
+    let a = Advanced { rank: Some(16), alpha: None, lr: Some(1e-3), epochs: Some(5), ctx: Some(300), seed: Some(9), early_stop: None, gpu: false };
     let p = params_for("fast", &a).unwrap();
     assert_eq!((p.rank, p.alpha, p.lr, p.epochs, p.ctx, p.seed), (16, 32.0, 1e-3, 5, 300, 9));
     let e = params_for("turbo", &Advanced::default()).unwrap_err();
@@ -468,12 +474,21 @@ fn the_modes_and_the_advanced_box_make_the_settings() {
         (Advanced { epochs: Some(21), ..Default::default() }, "epochs"),
         (Advanced { ctx: Some(63), ..Default::default() }, "ctx"),
         (Advanced { ctx: Some(5000), ..Default::default() }, "ctx"),
+        (Advanced { early_stop: Some(21), ..Default::default() }, "early_stop"),
     ] {
         let e = params_for("balanced", &adv).unwrap_err();
         assert_eq!((e.code, e.args[0].as_str()), ("err_lora_param", what), "{adv:?}");
     }
     let v = Advanced::from_json(&serde_json::json!({ "rank": 12, "lr": 0.0003, "epochs": 4, "seed": 5 }));
-    assert_eq!((v.rank, v.epochs, v.seed, v.ctx), (Some(12), Some(4), Some(5), None));
+    assert_eq!((v.rank, v.epochs, v.seed, v.ctx, v.early_stop), (Some(12), Some(4), Some(5), None, None));
+    let off = params_for("quality", &Advanced::from_json(&serde_json::json!({ "early_stop": 0 }))).unwrap();
+    assert_eq!(off.early_stop, 0, "0 switches it off");
+    assert_eq!(params_from_json(&params_json(&off)), Some(off));
+    // on by default, and too patient to touch any of the three modes
+    for m in MODES {
+        let q = params_for(m, &Advanced::default()).unwrap();
+        assert!(q.early_stop > 0 && q.epochs <= 1 + q.early_stop, "{m}: {q:?}");
+    }
     assert_eq!(params_from_json(&params_json(&p)), Some(p));
 }
 
@@ -483,7 +498,7 @@ fn the_estimate_follows_the_measured_run_and_refuses_what_does_not_fit() {
     let mut ins = inspect_like_qwen05(1);
     ins.tokens = 303;
     ins.counted = 65;
-    let p = Params { rank: 8, alpha: 16.0, lr: 5e-4, epochs: 1, ctx: 512, batch: 2, seed: 7 };
+    let p = Params { rank: 8, alpha: 16.0, lr: 5e-4, epochs: 1, ctx: 512, batch: 2, seed: 7, early_stop: 0 };
     let s = run_seconds(&ins, &p, 0.0, false);
     assert!((s - 34.9).abs() < 4.0, "the estimate for the measured run is {s:.1} s, the run took 34.9 s");
     // proportional to the epochs, to the positions, and a third more with checkpointed layers

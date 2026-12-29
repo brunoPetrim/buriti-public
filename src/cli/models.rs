@@ -304,7 +304,7 @@ pub async fn show(ctx: &mut Ctx, a: Args) -> CliResult {
     let cat = c.get("/api/catalog").await.unwrap_or(Value::Null);
     let entry = cat["entries"].as_array().and_then(|e| e.iter().find(|e| e["file"].as_str() == Some(name.as_str()))).cloned().unwrap_or(Value::Null);
     if ctx.json {
-        ctx.say_json(&json!({ "name": name, "size": m["size"], "parts": m["parts"], "source": m["source"], "fit": m["fit"], "quantized": m["quantized"], "selected": selected, "catalog": if entry.is_null() { Value::Null } else { entry } }));
+        ctx.say_json(&json!({ "name": name, "size": m["size"], "parts": m["parts"], "source": m["source"], "fit": m["fit"], "quantized": m["quantized"], "joined": m["joined"], "selected": selected, "catalog": if entry.is_null() { Value::Null } else { entry } }));
         return Ok(());
     }
     let mut rows: Vec<Vec<String>> = vec![
@@ -319,6 +319,9 @@ pub async fn show(ctx: &mut Ctx, a: Args) -> CliResult {
     }
     if let Some(q) = super::quantize_cmd::provenance_text(&m["quantized"]) {
         rows.push(vec!["quantized".into(), q]);
+    }
+    if let Some(j) = super::lora_join_cmd::joined_text(&m["joined"]) {
+        rows.push(vec!["joined".into(), j]);
     }
     if !entry.is_null() {
         for (label, key) in [("catalog id", "id"), ("catalog name", "name"), ("provider", "provider"), ("license", "license")] {

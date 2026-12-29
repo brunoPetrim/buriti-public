@@ -9,6 +9,10 @@
 //! CPU trainer and keeps the vocabulary out of video memory. A cross-entropy kernel and an AdamW kernel are written, mirrored and tested as well (`ce.wgsl`,
 //! `adam.wgsl`) for the next step (the head and the optimizer on the GPU); the training loop does not call them yet.
 //!
+//! Since A70-GPUTRAIN the matrix products use the tile of the prefill kernel and the steps are joined (`fused.rs`), and a pass is submitted without waiting
+//! between its parts (`gpu_queue.rs`). The new kernels are proved and timed on the card when a run starts (`pick.rs`); the plain program of `ops.rs` stays as
+//! the fallback and `BURITI_LORA_GPU_PLAIN=1` brings the old path back whole (`clock.rs`, with the time breakdown).
+//!
 //! The same program is run by two executors (`Backend`): the CPU mirrors (`MirrorBackend`, in the normal test suite, compared with the CPU trainer) and
 //! the GPU (`GpuBackend`). Entry point for the trainer: `try_batch_grad`, called at the top of `batch_grad` of `lora_train.rs`; it answers `NotUsed` (the
 //! CPU path runs, as before) unless the user asked for the GPU (`BURITI_LORA_GPU=1` in the training child process, or `set_requested`), the model and the
@@ -21,6 +25,10 @@ use super::*;
 use self::ops::{Dims, Layout, Op};
 use std::sync::Mutex;
 
+#[path = "clock.rs"]
+pub mod clock;
+#[path = "fused.rs"]
+pub mod fused;
 #[path = "mirror.rs"]
 pub mod mirror;
 #[path = "ops.rs"]
@@ -30,9 +38,18 @@ pub mod plan;
 #[cfg(feature = "gpu")]
 #[path = "gpu_exec.rs"]
 pub mod gpu_exec;
+#[cfg(feature = "gpu")]
+#[path = "gpu_queue.rs"]
+pub mod gpu_queue;
+#[cfg(feature = "gpu")]
+#[path = "pick.rs"]
+pub mod pick;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests_fused.rs"]
+mod tests_fused;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The switch and the reason
@@ -83,6 +100,32 @@ pub trait Backend {
     fn run(&mut self, ops: &[Op]) -> Result<(), String>;
     fn upload(&mut self, id: usize, data: &[f32]) -> Result<(), String>;
     fn read(&mut self, id: usize, n: usize) -> Result<Vec<f32>, String>;
+
+    /// A whole pass: the lists run in order. `key` names the pass (its kernels and buffers are the same every time, only sizes change).
+    fn run_program(&mut self, key: usize, lists: &[Vec<Op>]) -> Result<(), String> {
+        let _ = key;
+        lists.iter().try_for_each(|l| self.run(l))
+    }
+    /// Sets whole buffers to zero.
+    fn clear(&mut self, ids: &[(usize, usize)]) -> Result<(), String> {
+        self.run(&ops::zero_ops(ids))
+    }
+    /// The first floats of several buffers, one after the other.
+    fn read_many(&mut self, parts: &[(usize, usize)]) -> Result<Vec<f32>, String> {
+        let mut out = Vec::with_capacity(parts.iter().map(|p| p.1).sum());
+        for &(id, n) in parts {
+            out.extend(self.read(id, n)?);
+        }
+        Ok(out)
+    }
+    /// Runs the CPU's own part of the batch.
+    fn while_cpu(&mut self, work: &mut dyn FnMut()) {
+        work()
+    }
+    /// The batch is over: its timers can be read.
+    fn end_batch(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// The CPU executor: every buffer is a `Vec<f32>`, every op runs its mirror.
@@ -122,6 +165,16 @@ impl Backend for MirrorBackend {
 pub struct GpuBackend {
     pub ctx: gpu_exec::GpuCtx,
     pub store: gpu_exec::GpuStore,
+    queue: gpu_queue::Queue,
+    /// submissions are not waited for one by one (`clock::Mode::queued`)
+    queued: bool,
+}
+
+#[cfg(feature = "gpu")]
+impl GpuBackend {
+    pub fn new(ctx: gpu_exec::GpuCtx, store: gpu_exec::GpuStore, queued: bool) -> GpuBackend {
+        GpuBackend { ctx, store, queue: Default::default(), queued }
+    }
 }
 
 #[cfg(feature = "gpu")]
@@ -130,10 +183,44 @@ impl Backend for GpuBackend {
         self.ctx.run_ops(ops, &self.store)
     }
     fn upload(&mut self, id: usize, data: &[f32]) -> Result<(), String> {
-        self.ctx.upload(&self.store, id, data)
+        clock::span(|t| &mut t.upload, || self.ctx.upload(&self.store, id, data))
     }
     fn read(&mut self, id: usize, n: usize) -> Result<Vec<f32>, String> {
-        self.ctx.read(&self.store, id, n)
+        let r = self.ctx.read(&self.store, id, n)?;
+        self.queue.settled();
+        Ok(r)
+    }
+    fn run_program(&mut self, key: usize, lists: &[Vec<Op>]) -> Result<(), String> {
+        if !self.queued {
+            return lists.iter().try_for_each(|l| self.ctx.run_ops(l, &self.store));
+        }
+        self.queue.run(&self.ctx, &self.store, key, &lists.concat())
+    }
+    fn clear(&mut self, ids: &[(usize, usize)]) -> Result<(), String> {
+        if !self.queued {
+            return self.ctx.run_ops(&ops::zero_ops(ids), &self.store);
+        }
+        self.queue.clear(&self.ctx, &self.store, ids)
+    }
+    fn read_many(&mut self, parts: &[(usize, usize)]) -> Result<Vec<f32>, String> {
+        if !self.queued {
+            let mut out = Vec::with_capacity(parts.iter().map(|p| p.1).sum());
+            for &(id, n) in parts {
+                out.extend(self.ctx.read(&self.store, id, n)?);
+            }
+            return Ok(out);
+        }
+        self.queue.read_many(&self.ctx, &self.store, parts)
+    }
+    fn while_cpu(&mut self, work: &mut dyn FnMut()) {
+        if self.queued {
+            self.queue.while_cpu(&self.ctx.dev, work)
+        } else {
+            work()
+        }
+    }
+    fn end_batch(&mut self) -> Result<(), String> {
+        self.queue.read_timers(&self.ctx)
     }
 }
 
@@ -146,9 +233,34 @@ fn dims_of(m: &TModel) -> Dims {
     Dims { d: c.d, nh: c.nh, nkv: c.nkv, hd: c.hd, ff: c.ff, eps: c.eps, rope_norm: c.rope_norm, qk_norm: c.qk_norm, bias: c.bias, r: rank_of(&m.lora), scale: m.scale }
 }
 
+/// The program is the layer of Qwen2, Qwen3 and Llama. The trainer knows more architectures (`ArchX`), and on those the program would return wrong
+/// gradients without any error, so they are refused here and train on the CPU. The RoPE frequencies are not a reason: they arrive in the table.
+fn covered(c: &Cfg) -> Result<(), String> {
+    let x = &c.x;
+    let base = 1.0 / (c.hd as f32).sqrt();
+    let extra = [
+        (x.gelu, "a GELU feed-forward"),
+        (x.post_norms, "norms after the blocks"),
+        (x.embed_scale != 1.0, "a scaled embedding"),
+        (x.residual_scale != 1.0, "scaled residuals"),
+        (x.logit_scale != 0.0 && x.logit_scale != 1.0, "scaled logits"),
+        ((c.att_scale() - base).abs() > 1e-6 * base, "its own attention scale"),
+        (x.window > 0, "a sliding window"),
+        (x.nope_every > 0, "layers without RoPE"),
+        (c.n_rot() != c.hd, "a partial RoPE"),
+        (!x.rope_inv_local.is_empty(), "two RoPE tables"),
+        (x.fused_qkv || x.fused_gate_up, "joined matrices"),
+    ];
+    match extra.iter().find(|e| e.0) {
+        Some((_, what)) if !fused::plant70(8) => Err(format!("the model has {what}, which the GPU trainer does not compute")),
+        _ => Ok(()),
+    }
+}
+
 /// The model has what the program needs: an adapter pair of one rank on every matrix, frozen matrices of the shapes the config says, the norm
 /// vectors and biases the config switches on.
 fn check_model(m: &TModel) -> Result<(), String> {
+    covered(&m.c)?;
     if m.layers.is_empty() || m.layers.len() != m.lora.len() {
         return Err("the model has no layers, or no adapter for some layer".to_string());
     }
@@ -246,6 +358,10 @@ fn upload_params(be: &mut dyn Backend, lay: &Layout, m: &TModel) -> Result<(), S
     Ok(())
 }
 
+/// Names of the two passes for `Backend::run_program`.
+const PASS_FWD: usize = 0;
+const PASS_BWD: usize = 1;
+
 /// One example: forward over its `t_run` tokens (layer inputs kept), the CPU head, then the backward layer by layer (each layer recomputed from its
 /// kept input). The gradient entering the backward is scaled by the example's weight `w` (counted / total counted of the batch), so the adapter
 /// gradients accumulate already weighted. Returns the example's mean loss.
@@ -253,7 +369,6 @@ fn run_example(be: &mut dyn Backend, lay: &Layout, m: &TModel, e: &Example, w: f
     let c = &m.c;
     let d = c.d;
     let t = e.plan.t_run;
-    let nl = lay.nl;
     if t == 0 || t > lay.t_cap || t > e.tokens.len() {
         return Err(format!("an example of {t} tokens does not fit the sequence capacity {}", lay.t_cap));
     }
@@ -267,36 +382,37 @@ fn run_example(be: &mut dyn Backend, lay: &Layout, m: &TModel, e: &Example, w: f
         m.emb.dequant_rows(id, id + 1, &mut x[ti * d..(ti + 1) * d]);
     }
     be.upload(s.xs[0], &x)?;
-    for li in 0..nl {
-        be.run(&ops::layer_fwd(lay, li, s.xs[li], s.xs[li + 1], t))?;
-    }
-    let xf = be.read(s.xs[nl], t * d)?;
-    let mut hn = vec![0f32; t * d];
-    let mut rs = vec![0f32; t];
-    rmsnorm_fwd(&xf, &m.out_norm, d, c.eps, &mut hn, &mut rs);
-    let mut dh = vec![0f32; t * d];
-    let out = head_masked(cx, hc, &m.head, &hn, t, &e.plan.pos, &e.plan.target, &mut dh, 0);
-    let wf = w as f32;
-    for v in dh.iter_mut() {
-        *v *= wf;
-    }
+    be.run_program(PASS_FWD, &ops::forward_program(lay, t))?;
+    let xf = be.read(s.xs[lay.nl], t * d)?;
     let mut dy = vec![0f32; t * d];
-    rmsnorm_bwd(&xf, &m.out_norm, &rs, &dh, d, &mut dy, 0);
+    let mut loss = 0f64;
+    let mut head = || {
+        let mut hn = vec![0f32; t * d];
+        let mut rs = vec![0f32; t];
+        rmsnorm_fwd(&xf, &m.out_norm, d, c.eps, &mut hn, &mut rs);
+        let mut dh = vec![0f32; t * d];
+        let out = head_masked(cx, hc, &m.head, &hn, t, &e.plan.pos, &e.plan.target, &mut dh, 0);
+        let wf = w as f32;
+        for v in dh.iter_mut() {
+            *v *= wf;
+        }
+        rmsnorm_bwd(&xf, &m.out_norm, &rs, &dh, d, &mut dy, 0);
+        loss = out.loss;
+    };
+    clock::span(|t| &mut t.head, || be.while_cpu(&mut head));
     be.upload(s.dya, &dy)?;
-    let (mut cur, mut oth) = (s.dya, s.dyb);
-    for li in (0..nl).rev() {
-        be.run(&ops::layer_fwd(lay, li, s.xs[li], s.xtmp, t))?;
-        be.run(&ops::layer_bwd(lay, li, s.xs[li], cur, oth, t))?;
-        std::mem::swap(&mut cur, &mut oth);
-    }
-    Ok(out.loss)
+    be.run_program(PASS_BWD, &ops::backward_program(lay, t))?;
+    Ok(loss)
 }
 
 /// The batch gradient (the same contract as `batch_grad`: the gradient of the mean cross-entropy over all counted tokens of the batch, in the order of
 /// `flatten_params`) computed through a backend. The static data (`upload_static`) must be on the backend already.
 pub(super) fn batch_flow(be: &mut dyn Backend, lay: &Layout, m: &TModel, exs: &[&Example], hc: &HeadCfg, cx: Cx, cancel: &AtomicBool) -> Result<Outcome, String> {
+    clock::reset();
+    let t0 = Instant::now();
     upload_params(be, lay, m)?;
-    be.run(&ops::zero_grads(lay))?;
+    let grads = lay.grads();
+    be.clear(&grads)?;
     let total: usize = exs.iter().map(|e| e.counted).sum();
     if total == 0 {
         return Err("the batch has no counted tokens".to_string());
@@ -309,12 +425,16 @@ pub(super) fn batch_flow(be: &mut dyn Backend, lay: &Layout, m: &TModel, exs: &[
         let w = e.counted as f64 / total as f64;
         loss += w * run_example(be, lay, m, e, w, cx, hc)?;
     }
-    let mut grad: Vec<f32> = Vec::with_capacity(param_count(&m.lora));
-    for (li, ll) in m.lora.iter().enumerate() {
-        for i in 0..7 {
-            let lo = ll.m[i].as_ref().ok_or("the adapter has no pair on a matrix")?;
-            grad.extend(be.read(lay.layers[li].ga[i], lo.a.len())?);
-            grad.extend(be.read(lay.layers[li].gbt[i], lo.bt.len())?);
+    let grad = be.read_many(&grads)?;
+    if grad.len() != param_count(&m.lora) {
+        return Err(format!("the card returned {} gradient values for {} parameters", grad.len(), param_count(&m.lora)));
+    }
+    let total_s = t0.elapsed().as_secs_f64();
+    clock::note(|t| t.total = total_s);
+    be.end_batch()?;
+    if clock::level() > 0 {
+        for l in clock::last().lines() {
+            eprintln!("[lora-gpu] {l}");
         }
     }
     Ok(Outcome::Done(BatchOut { loss, grad, counted: total, examples: exs.len() }))
@@ -328,7 +448,7 @@ pub(super) fn batch_flow(be: &mut dyn Backend, lay: &Layout, m: &TModel, exs: &[
 struct Trainer {
     be: GpuBackend,
     lay: Layout,
-    key: (u64, usize, Dims),
+    key: (u64, usize, Dims, clock::Mode),
 }
 
 #[cfg(feature = "gpu")]
@@ -369,18 +489,24 @@ fn run_gpu(cx: Cx, m: &TModel, exs: &[&Example], cfg: &TrainCfg, cancel: &Atomic
     plan::eligible(&dims)?;
     let nl = m.layers.len();
     let t_need = exs.iter().map(|e| e.plan.t_run).max().unwrap_or(0);
-    let key = (model_fingerprint(m), nl, dims.clone());
+    let mode = clock::mode();
+    let key = (model_fingerprint(m), nl, dims.clone(), mode);
     let mut guard = TRAINER.lock().map_err(|_| "the GPU trainer state is poisoned".to_string())?;
     if guard.as_ref().map(|t| t.key != key).unwrap_or(false) {
         *guard = None;
     }
     if guard.is_none() {
         let selector = std::env::var("BURITI_LORA_GPU_DEVICE").unwrap_or_else(|_| "best".to_string());
-        let ctx = gpu_exec::GpuCtx::open(&selector)?;
+        let mut ctx = gpu_exec::GpuCtx::open(&selector)?;
         let pl = plan::plan(&dims, nl, t_need, plan::budget_bytes(), ctx.dev.caps.max_storage_buffer_binding_size)?;
-        let lay = Layout::new(&dims, nl, pl.t_cap);
+        let fused = mode.fused && {
+            let c = pick::choose(&mut ctx, &dims);
+            eprintln!("[lora-gpu] {}", c.text);
+            c.fused
+        };
+        let lay = Layout::with_program(&dims, nl, pl.t_cap, fused);
         let store = ctx.new_store(&lay.sizes, lay.n_persist)?;
-        let mut be = GpuBackend { ctx, store };
+        let mut be = GpuBackend::new(ctx, store, mode.queued);
         upload_static(&mut be, &lay, m)?;
         eprintln!("[lora-gpu] training on {} ({} MB planned, sequences up to {} tokens)", be.ctx.dev.name(), pl.bytes >> 20, pl.t_cap);
         *guard = Some(Trainer { be, lay, key });
@@ -388,7 +514,8 @@ fn run_gpu(cx: Cx, m: &TModel, exs: &[&Example], cfg: &TrainCfg, cancel: &Atomic
     let tr = guard.as_mut().ok_or("the GPU trainer is not ready")?;
     if t_need > tr.lay.t_cap {
         let pl = plan::plan(&tr.lay.dims, nl, t_need, plan::budget_bytes(), tr.be.ctx.dev.caps.max_storage_buffer_binding_size)?;
-        let lay = Layout::new(&tr.lay.dims, nl, pl.t_cap);
+        let lay = Layout::with_program(&tr.lay.dims, nl, pl.t_cap, tr.lay.fused);
+        tr.be.queue.forget();
         tr.be.ctx.renew_scratch(&mut tr.be.store, &lay.sizes)?;
         tr.lay = lay;
         upload_rope(&mut tr.be, &tr.lay, m)?;

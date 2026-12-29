@@ -227,6 +227,92 @@ fn a44_peft_phi3_fused_matrices_are_cut_into_their_parts() {
     assert!(bits_eq(&ad.mat(0, Q).unwrap().a, &items[0].a), "the parts share A");
 }
 
+fn join_spec(base: &Path, adapter: &Path, scale: f32, out: &Path) -> crate::quantize::join::Spec {
+    use crate::quantize::join::{Piece, Spec, Target};
+    Spec {
+        base: base.into(),
+        adapters: vec![Piece { path: adapter.into(), scale, label: "ad".into() }],
+        output: out.into(),
+        target: Target::Same,
+        imatrix: None,
+        imatrix_name: String::new(),
+        base_sha256: String::new(),
+        threads: 2,
+        slab_elems: 0,
+    }
+}
+
+fn join_files(s: &crate::quantize::join::Spec) -> crate::quantize::join::Report {
+    crate::quantize::join::run(s, &std::sync::atomic::AtomicBool::new(false), &mut |_, _| {}).unwrap_or_else(|e| panic!("join: {e}"))
+}
+
+/// The parts of a fused matrix go back to their own rows (`BURITI_PLANT_A70_JOIN=2` swaps k and v). The base is all zeros, so the joined tensor
+/// IS the change: `scale * B A` of the whole fused matrix as the person's file has it.
+#[test]
+fn a70_join_writes_the_fused_matrices_of_phi3_row_by_row() {
+    let f = Files::new("a70-phi3");
+    let (base, out) = (f.path("b.gguf"), f.path("o.gguf"));
+    mini_base(
+        &base,
+        "phi3",
+        1,
+        &[("attention.head_count", 2), ("attention.head_count_kv", 1), ("attention.key_length", 4), ("embedding_length", E as u32)],
+        &[("blk.{l}.attn_qkv.weight", vec![E, 16]), ("blk.{l}.attn_output.weight", vec![8, E]), ("blk.{l}.ffn_up.weight", vec![E, 24]), ("blk.{l}.ffn_down.weight", vec![12, E])],
+    );
+    let mut s = 31;
+    let items = vec![
+        pt("model.layers.0.self_attn.qkv_proj", 4, E, 16, &mut s, 0.5),
+        pt("model.layers.0.self_attn.o_proj", 4, 8, E, &mut s, 0.5),
+        pt("model.layers.0.mlp.gate_up_proj", 4, E, 24, &mut s, 0.5),
+        pt("model.layers.0.mlp.down_proj", 4, 12, E, &mut s, 0.5),
+    ];
+    let p = write_peft(&f.dir, &cfg_json(8.0, ""), &items);
+    let r = join_files(&join_spec(&base, &p, 0.5, &out));
+    assert_eq!((r.changed, r.copied), (4, 0));
+    let g = lora::open_base(&out).unwrap();
+    for (name, it) in ["attn_qkv", "attn_output", "ffn_up", "ffn_down"].iter().zip(&items) {
+        let t = &g.tensors[&format!("blk.0.{name}.weight")];
+        assert_eq!(t.dims, [it.inn, it.out], "{name}");
+        for row in 0..it.out {
+            for col in 0..it.inn {
+                let want: f64 = (0..4).map(|k| it.b[row * 4 + k] as f64 * it.a[k * it.inn + col] as f64).sum::<f64>() * 0.5 * 8.0 / 4.0;
+                let at = t.offset + (row * it.inn + col) * 4;
+                let got = f32::from_le_bytes(g.mmap[at..at + 4].try_into().unwrap());
+                assert!((got as f64 - want).abs() < 1e-5, "{name} row {row} column {col}: {got}, wanted {want}");
+            }
+        }
+    }
+}
+
+/// A MoE model: the router and every expert land in their own rows of the merged tensors. An expert with no adapter keeps its bytes.
+#[test]
+fn a70_join_of_experts_and_router_equals_the_model_with_the_adapter() {
+    let f = Files::new("a70-moe");
+    let (plain, out) = (f.path("plain.gguf"), f.path("o.gguf"));
+    write_moe_with(&spec(), &plain, &mut |_, _, _| {});
+    // expert 5 is left out
+    let items: Vec<It> = moe_items(33, 4, 0.25, 8.0, None).into_iter().filter(|i| i.ex != Some(5)).collect();
+    let p = peft_of(&f.dir, &cfg_json(8.0, ""), &items);
+    join_files(&join_spec(&plain, &p, 0.75, &out));
+    let toks = prompt();
+    let mut m = Model::load_with(&plain, false).unwrap();
+    let before = logits_of(&m, &toks);
+    assert!(m.attach_lora(&[(p, 0.75)]).is_empty());
+    let want = logits_of(&m, &toks);
+    drop(m);
+    let got = logits_of(&Model::load_with(&out, false).unwrap(), &toks);
+    let (d, effect) = (max_diff(&got, &want), max_diff(&before, &want));
+    assert!(effect > 0.05, "the adapter changes nothing ({effect})");
+    assert!(d < 5e-3, "the joined model and the adapter differ by {d} (the adapter moved the logits by {effect})");
+    let (a, b) = (lora::open_base(&plain).unwrap(), lora::open_base(&out).unwrap());
+    let name = "blk.1.ffn_up_exps.weight";
+    let (ta, tb) = (&a.tensors[name], &b.tensors[name]);
+    let one = ta.dims[0] * ta.dims[1] * 4;
+    let of = |g: &crate::native::gguf::Gguf, o: usize, e: usize| g.mmap[o + e * one..o + (e + 1) * one].to_vec();
+    assert!(of(&a, ta.offset, 5) == of(&b, tb.offset, 5), "expert 5 has no adapter and changed");
+    assert!(of(&a, ta.offset, 4) != of(&b, tb.offset, 4), "expert 4 has an adapter and did not change");
+}
+
 // ------------------------------------------------------------------------------------------------------------------
 // refusals
 // ------------------------------------------------------------------------------------------------------------------

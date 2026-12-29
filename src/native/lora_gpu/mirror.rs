@@ -57,6 +57,82 @@ pub fn mm(mode: u32, a: &[f32], b: &[f32], c: &mut [f32], m: usize, n: usize, k:
     }
 }
 
+/// Lanes of `rank.wgsl`.
+const RANK_LANES: usize = 64;
+
+fn dot4(a: &[f32], b: &[f32]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+}
+
+/// `Y = X W^T (+ bias) (+ scale H BT)` in the order of `proj.wgsl`: K in groups of four, then the bias, then the LoRA sum (r ascending).
+#[allow(clippy::too_many_arguments)]
+pub fn proj(x: &[f32], w: &[f32], h: &[f32], bt: &[f32], bias: Option<&[f32]>, y: &mut [f32], t: usize, n: usize, k: usize, r: usize, scale: f32) {
+    assert!(n % 4 == 0 && k % 4 == 0 && r % 4 == 0, "proj: {n} x {k}, rank {r}");
+    for ti in 0..t {
+        for o in 0..n {
+            let mut s = 0f32;
+            for (wv, xv) in w[o * k..(o + 1) * k].chunks_exact(4).zip(x[ti * k..(ti + 1) * k].chunks_exact(4)) {
+                s += dot4(wv, xv);
+            }
+            if let Some(b) = bias {
+                s += b[o];
+            }
+            if r > 0 {
+                let mut l = 0f32;
+                for q in 0..r {
+                    l += h[ti * r + q] * bt[q * n + o];
+                }
+                s += scale * l;
+            }
+            y[ti * n + o] = s;
+        }
+    }
+}
+
+/// `DX (+)= DY W + DH A` in the order of `back.wgsl` (both sums ascending).
+#[allow(clippy::too_many_arguments)]
+pub fn back(dy: &[f32], w: &[f32], dh: &[f32], a: &[f32], dx: &mut [f32], t: usize, n: usize, k: usize, r: usize, acc: bool) {
+    assert!(n % 4 == 0 && r % 4 == 0, "back: {n} columns, rank {r}");
+    for ti in 0..t {
+        for i in 0..n {
+            let mut s = 0f32;
+            for o in 0..k {
+                s += dy[ti * k + o] * w[o * n + i];
+            }
+            let mut l = 0f32;
+            for q in 0..r {
+                l += dh[ti * r + q] * a[q * n + i];
+            }
+            let v = s + l;
+            let at = ti * n + i;
+            dx[at] = if acc { dx[at] + v } else { v };
+        }
+    }
+}
+
+/// `H = alpha X A^T` in the order of `rank.wgsl`: 64 lanes, lane `l` adds the groups of four `l, l + 64, ...`, then a halving tree.
+pub fn rank(x: &[f32], a: &[f32], h: &mut [f32], t: usize, r: usize, k: usize, alpha: f32) {
+    assert!(k % 4 == 0 && r % 4 == 0, "rank: {k} columns, rank {r}");
+    for ti in 0..t {
+        let xr = &x[ti * k..(ti + 1) * k];
+        for q in 0..r {
+            let ar = &a[q * k..(q + 1) * k];
+            let mut parts = [0f32; RANK_LANES];
+            for (i, (av, xv)) in ar.chunks_exact(4).zip(xr.chunks_exact(4)).enumerate() {
+                parts[i % RANK_LANES] += dot4(av, xv);
+            }
+            let mut s = RANK_LANES / 2;
+            while s > 0 {
+                for l in 0..s {
+                    parts[l] += parts[l + s];
+                }
+                s >>= 1;
+            }
+            h[ti * r + q] = alpha * parts[0];
+        }
+    }
+}
+
 /// The reduction of the RMSNorm kernels: 256 lanes, lane `l` adds the elements `l, l + 256, ...` in order, then a halving tree.
 fn lane_tree(parts: &mut [f32; LANES]) -> f32 {
     let mut s = LANES / 2;

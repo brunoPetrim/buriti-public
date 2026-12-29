@@ -14,8 +14,12 @@
 //!   32, 16 and 8 bytes (only whole stages that still fit, so 16 + 8 here), and a stage of `c` bytes at `j` gives the elements
 //!   `n * c + m` (trit `n` of byte `j + m`) of its own run of `5 * c` elements; then `qh[h]` trit `n` is element `120 + 2 * n + h`.
 //!
-//! UNVERIFIED ASSUMPTION (no real file was read when this module was written): the position of `d` in the block. `Q1_0` and `Q2_0`
-//! are taken to start with `d` (as `Q4_0`, `Q8_0`) and `PTQ1_0` to end with it (as `TQ1_0`: `qs`, `qh`, `d`). The three offsets are
+//! - `PQ2_0` (142, only in the PrismML fork of llama.cpp, branch `prism`, `ggml-common.h` `block_pq2_0`): 128 weights, 34 bytes: `d`, `qs[32]`; the codes of
+//!   `Q2_0`, one scale for 128 weights.
+//!
+//! The position of `d` was an assumption when this module was written; it is now checked on real files: the `Q2_0`, `PQ2_0` and `PTQ1_0` files of Ternary
+//! Bonsai 2 2B hold the same weights, and read with these layouts they are equal (a70, 755 rows of 151 tensors). `Q1_0` and `Q2_0` were
+//! taken to start with `d` (as `Q4_0`, `Q8_0`) and `PTQ1_0` to end with it (as `TQ1_0`: `qs`, `qh`, `d`). The three offsets are
 //! the constants `*_D` below and the ignored test `real_file_layout_sanity` of `lowbit_tests.rs` checks them against a real file.
 //!
 //! The activation of all three formats is the same int8 `Act` with blocks of 32 as `Q8_0` (the `vec_dot_type` of ggml is Q8_0),
@@ -35,6 +39,7 @@ mod avx2;
 const KQ1: u8 = 0;
 const KQ2: u8 = 1;
 const KPTQ: u8 = 2;
+const KPQ2: u8 = 3;
 
 /// Byte offset of the f16 scale and of the quants in a block.
 const Q1_D: usize = 0;
@@ -50,7 +55,7 @@ const POW3: [u8; 6] = [1, 3, 9, 27, 81, 243];
 
 #[inline(always)]
 pub(super) fn is_lowbit(d: Dtype) -> bool {
-    matches!(d, Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0)
+    matches!(d, Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0)
 }
 
 /// Activation block size of the format (the `Act` of Q8_0: blocks of 32); planted tests may break it.
@@ -58,6 +63,7 @@ pub(super) fn act_block(d: Dtype) -> usize {
     let wrong = match d {
         Dtype::Q2_0 => plant_q2(8),
         Dtype::Q1_0 => plant_q1(7),
+        Dtype::PQ2_0 => false,
         _ => plant_ptq(9),
     };
     if wrong {
@@ -108,6 +114,7 @@ const fn dims<const K: u8>() -> (usize, usize) {
     match K {
         KQ1 => (128, 18),
         KQ2 => (64, 18),
+        KPQ2 => (128, 34),
         _ => (128, 28),
     }
 }
@@ -126,6 +133,14 @@ fn scale<const K: u8>(blk: &[u8]) -> f32 {
         KQ2 => {
             if plant_q2(3) {
                 16
+            } else {
+                Q2_D
+            }
+        }
+        // planted 12: the scale read from the end of the block
+        KPQ2 => {
+            if super::hadamard::plant() == 12 {
+                32
             } else {
                 Q2_D
             }
@@ -152,7 +167,7 @@ fn trit(v: u32) -> i8 {
     }
 }
 
-/// The weights of one block in element order as small integers: -1/+1 (Q1_0), -1..2 (Q2_0), -1/0/+1 (PTQ1_0). Only the first
+/// The weights of one block in element order as small integers: -1/+1 (Q1_0), -1..2 (Q2_0, PQ2_0), -1/0/+1 (PTQ1_0). Only the first
 /// `dims::<K>().0` entries are written.
 #[inline(always)]
 fn decode<const K: u8>(blk: &[u8], out: &mut [i8; 128]) {
@@ -178,6 +193,13 @@ fn decode<const K: u8>(blk: &[u8], out: &mut [i8; 128]) {
                     let sh = if rev { 2 * (3 - c) } else { 2 * c };
                     let code = ((byte >> sh) & 3) as i8;
                     out[b * 4 + c] = if raw { code } else { code - 1 };
+                }
+            }
+        }
+        KPQ2 => {
+            for (o, byte) in out.chunks_exact_mut(4).zip(&blk[Q2_QS..Q2_QS + 32]) {
+                for (c, v) in o.iter_mut().enumerate() {
+                    *v = ((byte >> (2 * c)) & 3) as i8 - 1;
                 }
             }
         }
@@ -245,6 +267,13 @@ pub(super) fn dequant_block(dtype: Dtype, blk: &[u8], out: &mut [f32]) {
                 out[j] = full[j] as f32 * d;
             }
         }
+        Dtype::PQ2_0 => {
+            decode::<KPQ2>(blk, &mut full);
+            let d = scale::<KPQ2>(blk);
+            for j in 0..128 {
+                out[j] = full[j] as f32 * d;
+            }
+        }
         Dtype::PTQ1_0 => {
             decode::<KPTQ>(blk, &mut full);
             let d = scale::<KPTQ>(blk);
@@ -260,7 +289,7 @@ pub(super) fn dequant_block(dtype: Dtype, blk: &[u8], out: &mut [f32]) {
 #[inline(always)]
 fn dot_k<const N: usize, const K: u8>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let (be, bb) = dims::<K>();
-    let gpb = be / 32; // groups of 32 per block: 4, 2 or 4
+    let gpb = be / 32; // groups of 32 per block: 4 (2 in Q2_0)
     let nb = row.len() / bb;
     for x in &a {
         assert!(x.q.len() >= nb * be && x.d.len() >= nb * gpb, "the activation is shorter than the row");
@@ -268,6 +297,7 @@ fn dot_k<const N: usize, const K: u8>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let (p_grp, p_idx, p_ord, p_tamper) = match K {
         KQ2 => (plant_q2(4), plant_q2(5), plant_q2(7), plant_q2(6)),
         KQ1 => (plant_q1(4), plant_q1(5), plant_q1(6), plant_q1(8)),
+        KPQ2 => (false, false, false, false),
         _ => (plant_ptq(6), plant_ptq(7), plant_ptq(8), false),
     };
     let mut acc = [0f32; N];
@@ -310,7 +340,7 @@ pub(super) fn use_avx2() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let set = |k: &str| std::env::var(k).is_ok_and(|v| !matches!(v.trim(), "" | "0"));
-        let planted = cfg!(test) && ["BURITI_PLANT_A46_Q2", "BURITI_PLANT_A46_Q1", "BURITI_PLANT_A46_PTQ"].iter().any(|k| set(k));
+        let planted = cfg!(test) && (super::hadamard::plant() == 12 || ["BURITI_PLANT_A46_Q2", "BURITI_PLANT_A46_Q1", "BURITI_PLANT_A46_PTQ"].iter().any(|k| set(k)));
         !set("BURITI_NO_LOWBIT_AVX2") && !planted
     })
 }
@@ -326,6 +356,7 @@ pub(super) unsafe fn dot_avx2<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act
         Dtype::Q1_0 => avx2::dot::<N, KQ1>(row, a),
         Dtype::Q2_0 => avx2::dot::<N, KQ2>(row, a),
         Dtype::PTQ1_0 => avx2::dot::<N, KPTQ>(row, a),
+        Dtype::PQ2_0 => avx2::dot::<N, KPQ2>(row, a),
         _ => unreachable!("not a low-bit format"),
     }
 }
@@ -337,6 +368,7 @@ pub(super) fn dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f3
         Dtype::Q1_0 => dot_k::<N, KQ1>(row, a),
         Dtype::Q2_0 => dot_k::<N, KQ2>(row, a),
         Dtype::PTQ1_0 => dot_k::<N, KPTQ>(row, a),
+        Dtype::PQ2_0 => dot_k::<N, KPQ2>(row, a),
         _ => unreachable!("not a low-bit format"),
     }
 }

@@ -29,6 +29,7 @@ pub fn routes() -> Router<Shared> {
         .route("/lora/add", post(add))
         .route("/lora/remove", post(remove))
         .route("/lora/scale", post(scale))
+        .route("/lora/choices", get(crate::lora_pick::choices))
 }
 
 fn err400(e: impl ToString) -> ApiErr {
