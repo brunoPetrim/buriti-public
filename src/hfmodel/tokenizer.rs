@@ -2,7 +2,7 @@
 //! The engine's `Tokenizer::from_gguf` then builds everything; this file emits the same keys a converted GGUF has.
 //!
 //! Scope (DESIGN 3.2): byte-level BPE only (`byte_fallback` false). The pre-tokenizer is compared EXACTLY against a
-//! whitelist (the Qwen2/Qwen3 and Llama 3.x regexes); anything else is refused with `err_hf_pretok`. Never guessed.
+//! whitelist (the Qwen2/Qwen3 and Llama 3.x regexes, the o200k one and the two-step one of MiniCPM5); anything else is refused with `err_hf_pretok`. Never guessed.
 //! Since round a34 the loader (`arch.rs`) asks `tokwire::tokenizer_meta_or_json`: this converter first and unchanged, and only for
 //! its two refusals (`err_hf_tokenizer_kind`, `err_hf_pretok`) the generic reader (`tokjson`). `convert.rs` still calls this file alone.
 
@@ -32,6 +32,15 @@ pub const REGEX_LLAMA3: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?
 /// The o200k-style regex of Phi-4-mini (`gpt-4o` pre-tokenizer). Its `tokenizer.json` splits with `invert` + `Removed`
 /// (keep the matches), not `Isolated` like the two above.
 pub const REGEX_O200K: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
+/// MiniCPM5 splits TWICE before the byte level: first the digits in groups of up to 3, then this expression on every piece (the Llama 3 one with
+/// `\p{N}+`). llama.cpp: `LLAMA_VOCAB_PRE_TYPE_MINICPM5` (`src/llama-vocab.cpp` at b13683), pre-tokenizer name `minicpm5`.
+pub const REGEX_MINICPM5_DIGITS: &str = r"\p{N}{1,3}";
+pub const REGEX_MINICPM5_REST: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}+| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+/// Qwen3.5 (a71): the Qwen2 regex with `\p{M}` next to `\p{L}` (`qwen35` pre-tokenizer).
+pub const REGEX_QWEN35: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+/// Ministral 3 (a71): Mistral's tekken regex (`tekken` pre-tokenizer).
+pub const REGEX_TEKKEN: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
 // GGUF token types
 const T_NORMAL: i64 = 1;
@@ -156,7 +165,8 @@ pub(crate) fn tokenizer_meta_with(dir: &Path, arch: &str, cfg_vocab_size: usize,
     // 6. add_bos_token is ALWAYS written (`from_gguf` would default to true, which is wrong for Qwen)
     let add_bos = match tc.as_ref().and_then(|c| c.get("add_bos_token")).and_then(|b| b.as_bool()) {
         Some(b) => b,
-        None => tj.get("post_processor").is_some_and(template_adds_special),
+        // llama.cpp starts every tekken text with BOS whatever the file says (`llama-vocab.cpp` b13683 lines 2957 to 2962)
+        None => (pre == "tekken" && !super::arch::qwen35_dir::plant(12)) || tj.get("post_processor").is_some_and(template_adds_special),
     };
 
     // 7. chat template
@@ -424,7 +434,7 @@ fn kind_err(what: &str) -> String {
 
 fn pretok_err(desc: &str) -> String {
     let h = short_hash(desc);
-    coded("err_hf_pretok", &[&h], format!("unsupported pre-tokenizer or normalizer (hash {h}); only the Qwen2/Qwen3, Llama 3 and the SentencePiece-style (Mistral, Gemma 3, Phi-3) ones are supported"))
+    coded("err_hf_pretok", &[&h], format!("unsupported pre-tokenizer or normalizer (hash {h}); only the Qwen2/Qwen3, Qwen3.5, Llama 3, MiniCPM5, tekken (Ministral 3) and the SentencePiece-style (Mistral, Gemma 3, Phi-3) ones are supported"))
 }
 
 /// FNV-1a 64 of the text, 8 hex digits (names an unknown pre-tokenizer in the message without quoting a long regex).
@@ -480,6 +490,7 @@ fn pre_of(tj: &Json, arch: &str) -> Result<&'static str, String> {
     let shape_err = || pretok_err(&format!("pre_tokenizer:{p}"));
     let parts = match (p.get("type").and_then(|t| t.as_str()), p.get("pretokenizers").and_then(|a| a.as_array())) {
         (Some("Sequence"), Some(a)) if a.len() == 2 => a,
+        (Some("Sequence"), Some(a)) if a.len() == 3 && arch == "llama" && is_minicpm5(a) => return Ok(if super::arch::plant71(6) { "llama-bpe" } else { "minicpm5" }),
         _ => return Err(shape_err()),
     };
     let (split, bytelevel) = (&parts[0], &parts[1]);
@@ -493,18 +504,21 @@ fn pre_of(tj: &Json, arch: &str) -> Result<&'static str, String> {
         (Some("Split"), Some(r), Some("Removed"), Some(true)) if r == REGEX_O200K => r,
         _ => return Err(shape_err()),
     };
-    let bl_ok = bytelevel.get("type").and_then(|t| t.as_str()) == Some("ByteLevel")
-        && bytelevel.get("use_regex").and_then(|b| b.as_bool()) == Some(false)
-        && bytelevel.get("add_prefix_space").and_then(|b| b.as_bool()) == Some(false);
-    if !bl_ok {
+    if !plain_byte_level(bytelevel) {
         return Err(shape_err());
     }
     let pre = if regex == REGEX_QWEN2 {
         "qwen2"
+    } else if regex == REGEX_LLAMA3 && arch == "smollm3" && !super::arch::plant71(5) {
+        "smaug-bpe" // the name llama.cpp gives to the same expression in the SmolLM3 files, and the one the engine asks for
     } else if regex == REGEX_LLAMA3 {
         "llama-bpe"
     } else if regex == REGEX_O200K {
         "gpt-4o"
+    } else if regex == REGEX_QWEN35 {
+        if super::arch::qwen35_dir::plant(11) { "qwen2" } else { "qwen35" }
+    } else if regex == REGEX_TEKKEN {
+        "tekken"
     } else {
         return Err(pretok_err(&format!("regex:{regex}")));
     };
@@ -512,13 +526,37 @@ fn pre_of(tj: &Json, arch: &str) -> Result<&'static str, String> {
     let consistent = match arch {
         "qwen2" | "qwen3" | "qwen3moe" => pre == "qwen2",
         "llama" => pre == "llama-bpe",
-        "phi3" => true,
-        _ => pre != "gpt-4o",
+        "smollm3" => regex == REGEX_LLAMA3,
+        "qwen35" => regex == REGEX_QWEN35,
+        "mistral3" => pre == "tekken",
+        "phi3" => !matches!(pre, "qwen35" | "tekken"),
+        _ => !matches!(pre, "gpt-4o" | "qwen35" | "tekken"),
     };
     if !consistent {
         return Err(pretok_err(&format!("arch:{arch}+regex:{regex}")));
     }
     Ok(pre)
+}
+
+/// `ByteLevel` that only maps bytes to characters (no expression of its own, no space in front).
+fn plain_byte_level(p: &Json) -> bool {
+    p.get("type").and_then(|t| t.as_str()) == Some("ByteLevel")
+        && p.get("use_regex").and_then(|b| b.as_bool()) == Some(false)
+        && p.get("add_prefix_space").and_then(|b| b.as_bool()) == Some(false)
+}
+
+/// The exact three steps of the MiniCPM5 `tokenizer.json`: digits in groups of 3, the second expression, the byte level.
+fn is_minicpm5(parts: &[Json]) -> bool {
+    let split = |p: &Json, regex: &str| {
+        p.get("type").and_then(|t| t.as_str()) == Some("Split")
+            && p.pointer("/pattern/Regex").and_then(|r| r.as_str()) == Some(regex)
+            && p.get("behavior").and_then(|b| b.as_str()) == Some("Isolated")
+            && p.get("invert").and_then(|i| i.as_bool()) == Some(false)
+    };
+    match parts {
+        [a, b, c] => split(a, REGEX_MINICPM5_DIGITS) && (split(b, REGEX_MINICPM5_REST) || super::arch::plant71(7)) && plain_byte_level(c),
+        _ => false,
+    }
 }
 
 /// llama.cpp `does_token_look_special` (convert_hf_to_gguf.py).

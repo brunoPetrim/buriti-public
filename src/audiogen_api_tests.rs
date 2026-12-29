@@ -277,7 +277,7 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 #[test]
 fn a40_ttsapi_the_catalog_is_well_formed() {
     // Supertonic 3 has its own licence, languages and sample rate: its entry is checked by a43_supertonic_entry_matches_the_engine
-    let real: Vec<&catalog::AudEntry> = catalog::CATALOG.iter().chain(catalog::LANG_ENTRIES.iter()).filter(|e| !e.id.starts_with("supertonic")).collect();
+    let real: Vec<&catalog::AudEntry> = catalog::CATALOG.iter().chain(catalog::LANG_ENTRIES.iter()).chain(catalog::KOKORO_ENTRIES.iter()).filter(|e| !e.id.starts_with("supertonic")).collect();
     assert!(real.len() >= 4, "three Kitten models and Canora");
     let mut ids = std::collections::HashSet::new();
     for e in &real {
@@ -285,8 +285,9 @@ fn a40_ttsapi_the_catalog_is_well_formed() {
         assert!(!e.id.is_empty() && e.id.len() <= 100 && !e.id.contains("..") && e.id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-')), "{} is not a plain folder id", e.id);
         assert!(e.license.contains("Apache"), "{}: the four models of the first version are Apache 2.0", e.id);
         assert!(!e.license_url.is_empty() && !e.license_note.is_empty() && !e.credits.is_empty(), "{}: licence, note and credits", e.id);
-        // a70: only the Portuguese voices were heard and accepted by a speaker of the language
-        assert_eq!(e.experimental, e.langs != ["pt-BR"], "{}: experimental until a speaker of the language listened to it", e.id);
+        // a70: only the Portuguese voices were heard and accepted by a speaker of the language (a71: Kokoro was not heard in any language yet)
+        let kokoro = e.id.starts_with("kokoro-82m-");
+        assert_eq!(e.experimental, kokoro || e.langs != ["pt-BR"], "{}: experimental until a speaker of the language listened to it", e.id);
         assert_eq!(e.langs.len(), 1, "{}: one language per entry", e.id);
         let code = e.id.rsplit('-').next().unwrap_or("");
         let want = match code {
@@ -304,11 +305,14 @@ fn a40_ttsapi_the_catalog_is_well_formed() {
                 assert!(names.insert(f.name.to_ascii_lowercase()), "{}: a file twice: {}", e.id, f.name);
                 assert!(f.sha256.len() == 64 && f.sha256.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)), "{}: {} needs a SHA-256", e.id, f.name);
                 assert!(f.size > 0 && !f.name.contains(['/', '\\', ':']) && !f.name.starts_with('.'), "{}: {}", e.id, f.name);
-                assert!(f.url.starts_with("https://huggingface.co/KittenML/") || f.url.starts_with("https://huggingface.co/empiriolabsai/canora-portuguese/"), "{}: {}", e.id, f.url);
+                let own = kokoro && ["onnx-community/Kokoro-82M-v1.0-ONNX-timestamped/", "hexgrad/Kokoro-82M/"].iter().any(|r| f.url.starts_with(&format!("https://huggingface.co/{r}")));
+                assert!(own || f.url.starts_with("https://huggingface.co/KittenML/") || f.url.starts_with("https://huggingface.co/empiriolabsai/canora-portuguese/"), "{}: {}", e.id, f.url);
                 assert!(f.url.contains("/resolve/") && !f.url.contains("/resolve/main/"), "{}: the revision is pinned: {}", e.id, f.url);
             }
             let needs: Vec<String> = if e.id == "canora-portuguese" {
                 ["model_fp16.onnx", "beatriz.bin", "rafael.bin", "config.json", "NOTICE", "LICENSE"].iter().map(|s| s.to_string()).collect()
+            } else if kokoro {
+                vec!["model_fp16.onnx".into(), "config.json".into()] // the voices: a71_kokoro_the_catalog_offers_what_the_loader_reads
             } else {
                 vec![format!("voices_{code}.npz"), "vocab.json".into(), "config.json".into()]
             };
@@ -330,7 +334,8 @@ fn a40_ttsapi_the_catalog_is_well_formed() {
     assert_eq!(real.iter().filter(|e| e.id.starts_with("kitten-tts-2-nano-")).count(), 8);
     assert_eq!(real.iter().filter(|e| e.id.starts_with("kitten-tts-2-pico-")).count(), 8);
     assert_eq!(real.iter().filter(|e| e.id.starts_with("kitten-tts-2-mini-")).count(), 16);
-    // Mandarin is not offered: the Kitten models have no Mandarin voices
+    assert_eq!(real.iter().filter(|e| e.id.starts_with("kokoro-82m-")).count(), 7);
+    // Mandarin is not offered: the Kitten models have no Mandarin voices and Buriti has no Mandarin text front end for the ones of Kokoro
     assert!(!real.iter().any(|e| e.langs.iter().any(|l| l.starts_with("zh"))));
 }
 
@@ -381,7 +386,7 @@ fn a43_supertonic_entry_matches_the_engine() {
 
 #[test]
 fn a40_ttsapi_the_download_plan_has_a_hash_for_every_file_and_follows_the_fake_server() {
-    for e in catalog::CATALOG.iter().chain(catalog::LANG_ENTRIES.iter()).filter(|e| e.available) {
+    for e in catalog::CATALOG.iter().chain(catalog::LANG_ENTRIES.iter()).chain(catalog::KOKORO_ENTRIES.iter()).filter(|e| e.available) {
         let specs = api::specs_of(e, None);
         assert_eq!(specs.len(), e.files.len());
         for s in &specs {
@@ -389,7 +394,7 @@ fn a40_ttsapi_the_download_plan_has_a_hash_for_every_file_and_follows_the_fake_s
             assert!(s.url.starts_with("https://huggingface.co/"), "{}", s.url);
         }
         let fake = api::specs_of(e, Some("http://127.0.0.1:9999/"));
-        assert!(fake.iter().all(|s| s.url.starts_with("http://127.0.0.1:9999/KittenML/") || s.url.starts_with("http://127.0.0.1:9999/empiriolabsai/") || s.url.starts_with("http://127.0.0.1:9999/Supertone/")), "the test origin replaces the Hub: {:?}", fake.iter().map(|s| s.url.clone()).collect::<Vec<_>>());
+        assert!(fake.iter().all(|s| s.url.starts_with("http://127.0.0.1:9999/KittenML/") || s.url.starts_with("http://127.0.0.1:9999/empiriolabsai/") || s.url.starts_with("http://127.0.0.1:9999/Supertone/") || s.url.starts_with("http://127.0.0.1:9999/onnx-community/") || s.url.starts_with("http://127.0.0.1:9999/hexgrad/")), "the test origin replaces the Hub: {:?}", fake.iter().map(|s| s.url.clone()).collect::<Vec<_>>());
     }
 }
 

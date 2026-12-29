@@ -75,8 +75,8 @@ pub struct Settings {
     /// chat model ("" = off). The output stays identical to normal decoding; see `native/draft.rs`.
     pub draft_model: String,
     /// Who transcribes `/v1/audio/transcriptions` (D122): "auto" (as before: the loaded audio model), "voxtral" (the same,
-    /// said explicitly), "whisper" (whisper.cpp, its own package and model) or "cohere" (Cohere Transcribe 2 Nano, its own
-    /// model, experimental).
+    /// said explicitly), "whisper" (whisper.cpp, its own package and model) "cohere" (Cohere Transcribe 2 Nano, its own
+    /// model, experimental), "qwen3-asr-0.6b" or "qwen3-asr-1.7b" (Qwen3-ASR, its own model, experimental).
     pub transcribe_engine: String,
     /// Id of the Whisper model (`whisper::models`); "" = the first one installed.
     pub whisper_model: String,
@@ -290,7 +290,7 @@ impl Settings {
         }
         // transcription engine and Whisper model (D122): unknown values fall back to the default, never to an error
         self.transcribe_engine = self.transcribe_engine.trim().to_ascii_lowercase();
-        if !["voxtral", "whisper", crate::whisper::cohere::ENGINE].contains(&self.transcribe_engine.as_str()) {
+        if !["voxtral", "whisper", crate::whisper::cohere::ENGINE].contains(&self.transcribe_engine.as_str()) && crate::whisper::qwen_asr::find(&self.transcribe_engine).is_none() {
             self.transcribe_engine = "auto".into();
         }
         self.whisper_model = self.whisper_model.trim().to_ascii_lowercase();
@@ -847,9 +847,10 @@ mod tests {
         assert_eq!(ok("whisper", " Small ").whisper_model, "small");
         assert_eq!(ok("VOXTRAL", "").transcribe_engine, "voxtral");
         assert_eq!(ok("Cohere", "").transcribe_engine, "cohere");
+        assert_eq!(ok("Qwen3-ASR-1.7B", "").transcribe_engine, "qwen3-asr-1.7b");
         assert!(!old.cohere_clean);
         assert_eq!(ok("auto", "").transcribe_engine, "auto");
-        for bad in ["", "ollama", "whisper;rm", "../whisper"] {
+        for bad in ["", "ollama", "qwen3-asr-4b", "whisper;rm", "../whisper"] {
             assert_eq!(ok(bad, "").transcribe_engine, "auto", "{bad}");
         }
         for bad in ["huge", "../tiny", "ggml-tiny.bin", "C:\\x"] {

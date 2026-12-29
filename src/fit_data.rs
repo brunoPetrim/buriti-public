@@ -128,6 +128,7 @@ pub const ROWS: &[Row] = &[
     moe(r("olmoe-1b-7b", "olmoe", 16, 16, 128, 4096, "header")),
     moe(r("granite-3.1-3b-moe", "granitemoe", 32, 8, 64, 131072, "header")),
     r("granite-4.2-3b", "granite", 40, 8, 64, 131072, "header"),
+    r("granite-4.2-8b", "granite", 40, 8, 128, 131072, "header"),
     r("smollm3-3b", "smollm3", 36, 4, 128, 65536, "header"),
     // A28: 22 weight sets run twice, so 44 layers keep a KV cache (header: block_count 22, num_loops 2, 8 kv heads of 128)
     r("nanbeige4.3-3b", "nanbeige", 44, 8, 128, 524288, "header"),
@@ -175,6 +176,16 @@ pub const ROWS: &[Row] = &[
     r("starcoder2-3b", "starcoder2", 30, 2, 128, 16384, "header"),
     r("starcoder2-15b-instruct", "starcoder2", 40, 4, 128, 16384, "header"),
     swa(r("gemma3-1b", "gemma3", 26, 1, 256, 32768, "header"), 22, 512),
+    // a71: every 6th of the 18 layers is global
+    swa(r("gemma3-270m", "gemma3", 18, 1, 256, 32768, "header"), 15, 512),
+    // Mistral Small 4 (a71): multi-head latent attention, one compressed row of 256 + 64 (the rotary part) f16 per layer and token, as fit.rs reads it from the header
+    moe(r("mellum2.1-12b-a2.5b", "mellum", 28, 4, 128, 131072, "header")),
+    // a71 (GGUF header): 42 layers = 21 Mamba-2 + 17 feed-forward + 4 attention (8 kv heads of 128); per Mamba layer 7680 x 128 of state and (7680 + 2 x 8 x 128) x 3 of
+    // convolution history, f32: 21 x 4,048,896 bytes
+    hybrid(r("nemotron-3-nano-4b", "nemotron_h", 42, 8, 128, 1048576, "header"), 4, 85_026_816),
+    gemma4(r("sea-lion-v5-e2b", "gemma4", 35, 1, 512, 131072, "header"), 3072, 6144, 512),
+    moe(r("minicpm5-15b-a2.5b", "minicpm5_moe", 28, 2, 128, 524288, "header")),
+    moe(gemma4(r("mistral-small-4-119b-iq1m", "mistral4", 36, 1, 320, 1048576, "header"), 36 * (256 + 64), 0, 0)),
     swa(r("gemma3-4b", "gemma3", 34, 4, 256, 131072, "header"), 29, 1024),
     // from the public config.json of the model's repository (read 2026-12-02)
     swa(r("gemma2-2b", "gemma2", 26, 4, 256, 8192, "config"), 13, 4096),
@@ -286,7 +297,19 @@ pub fn row_for_mlx(id: &str) -> Option<Arch> {
         "llama-3.2-3b-instruct-4bit" => "llama3.2-3b",
         "meta-llama-3.1-8b-instruct-4bit" => "llama3.1-8b",
         "mistral-7b-instruct-v0.3-4bit" => "mistral-7b-v0.3",
-        "gemma-3-1b-it-4bit" | "gemma-3-1b-it-8bit" => "gemma3-1b",
+        "gemma-3-1b-it-4bit" | "gemma-3-1b-it-8bit" | "gemma-3-1b-it-qat-4bit" => "gemma3-1b",
+        "gemma-3-4b-it-qat-4bit" => "gemma3-4b",
+        "gemma-3-270m-it-4bit" => "gemma3-270m",
+        "phi-3.5-mini-instruct-4bit" => "phi-3.5-mini",
+        "phi-4-mini-instruct-4bit" => "phi-4-mini",
+        "smollm3-3b-4bit" => "smollm3-3b",
+        "minicpm5-2b-mlx-4bit" => "minicpm5-2b",
+        "qwen3.5-0.8b-4bit" => "qwen3.5-0.8b",
+        "qwen3.5-4b-4bit" => "qwen3.5-4b",
+        "qwen3.5-9b-4bit" => "qwen3.5-9b",
+        "ministral-3-3b-instruct-2512-4bit" => "ministral-3-3b",
+        // no row of its own in the table: the numbers of its config.json (36 layers, 8 KV heads, head 128)
+        "deepseek-r1-0528-qwen3-8b-4bit" => return Some(Arch::dense("qwen3", 36, 8, 128, 131072)),
         // no GGUF catalog entry: Qwen3-4B-Instruct-2507 (36 layers, 8 KV heads, head 128, 262144 trained context) and Qwen3-14B (40, 8, 128, 40960)
         "qwen3-4b-instruct-2507-4bit" => return Some(Arch::dense("qwen3", 36, 8, 128, 262144)),
         "qwen3-14b-4bit" => return Some(Arch::dense("qwen3", 40, 8, 128, 40960)),

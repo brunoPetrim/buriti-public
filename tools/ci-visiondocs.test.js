@@ -1,5 +1,6 @@
 // node --test tools/ci-visiondocs.test.js   (pure functions of tools/ci-visiondocs.js and the corpus; no program is started)
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

@@ -1,5 +1,6 @@
 // node --test tools/ci-network.test.js  (D162): the `network` and `firstrun` sections of the CI report, through the real buildReport of tools/ci-report.js.
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

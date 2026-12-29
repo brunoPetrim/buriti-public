@@ -1,5 +1,6 @@
 // Tests of tools/ci-helpme.js (no network beyond a fake Help-us server on 127.0.0.1, no program, no model).
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const http = require("http");

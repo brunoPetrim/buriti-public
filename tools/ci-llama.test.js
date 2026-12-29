@@ -1,6 +1,7 @@
 // Tests of tools/ci-llama.js: the manifest, the verified download, the tar refusals, the binary gate, the driving of llama-server and llama-bench
 // against FAKES (no llama.cpp is downloaded or run here). Run: node --test tools/ci-llama.test.js
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

@@ -6,9 +6,10 @@
 //! Planted defects: `BURITI_PLANT_A64_MT=<n>` (or the test-side cell); every number is caught here or in `text_tests.rs`.
 
 use super::{
-    engine::{answer, role, TranslationEngine},
-    langs, plant, run,
-    t5::{bucket, is_seq2seq_file, T5},
+    engine::{answer, is_seq2seq_file, role, TranslationEngine},
+    langs, plant,
+    run::{self, Seq2Seq},
+    t5::{bucket, T5},
     tok::MtTok,
     PLANT,
 };

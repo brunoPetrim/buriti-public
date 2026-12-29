@@ -467,6 +467,73 @@ jobs:
           . "$REAL_DATA/fetch.sh"
           rm -rf "$REAL_DATA/q4" "$REAL_DATA/q8" "$REAL_DATA/bf16" "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf" "$REAL_DATA"/*.ok
           note_data "disk after group 1" info "$(free_gb) GB free"
+      # ================= group 1d: MLX folders of a71 (Qwen3.5 0.8B and 4B, Ministral 3 3B), one at a time: downloaded, asked one question, deleted
+      - name: "Real MLX folder qwen3.5-0.8b-4bit: download (hashes from src/catalog_mlx.rs), load, one greedy answer, delete"
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 2 "qwen3.5-0.8b-4bit" || exit 0
+          get_folder "qwen3.5-0.8b-4bit" "$REAL_DATA/a71" mlx-community/Qwen3.5-0.8B-4bit da28692b5f139cb0ec58a356b437486b7dac7462 <<'HASHES'
+          chat_template.jinja 273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80
+          config.json ba7770da23eae5ebd6827571f086e331956b33f4442a9e876fb4aa10969a6772
+          model.safetensors f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e
+          model.safetensors.index.json 6e48f2fa5d6f033a6d77bf833abfa9698ca24d1715ecea4c67447bcfaee44650
+          tokenizer.json 87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4
+          tokenizer_config.json e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182
+          HASHES
+          if [ ! -f "$REAL_DATA/a71.ok" ]; then echo "SKIPPED: the folder is not verified on disk."; exit 0; fi
+          export BURITI_TEST_A71_DIR="$REAL_DATA/a71"
+          rc=0
+          node tools/ci-report.js run mlx_a71_qwen3_5_0_8b_4bit -- cargo test --locked hfmodel::arch::a71_dir_tests::a71_real_folder_answers -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/a71" "$REAL_DATA/a71.ok"
+          exit $rc
+      - name: "Real MLX folder ministral-3-3b-instruct-2512-4bit: download (hashes from src/catalog_mlx.rs), load, one greedy answer, delete"
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 4 "ministral-3-3b-instruct-2512-4bit" || exit 0
+          get_folder "ministral-3-3b-instruct-2512-4bit" "$REAL_DATA/a71" mlx-community/Ministral-3-3B-Instruct-2512-4bit a962dcb09eee4169c890e544c9eb938f1113fdee <<'HASHES'
+          chat_template.jinja c101a09b4ff42e8ed714cb67cd7144176e169b7d7be45d62e1e13326a5d7afd7
+          config.json cdd4bfa0a702d0241faaa3b80d15d481d7f8abf2659fba0958b1e7f24a28055f
+          model.safetensors 69a68c0a961a64bb1145a697a83cf6cec45220d425c77a6c0a3568924078c3b4
+          model.safetensors.index.json 22e571d413d8aa4e5f81f5ae678aa8b4f5b1d67598a67c08b31182075592ec93
+          tokenizer.json 286acad9b0e27fce778ac429763536accf618ccb6ed72963b6f94685e531c5c7
+          tokenizer_config.json 54b6ee53caf87c338527472386b6adcc4253bf48b93cc9c27fe1d25db4ff36fc
+          HASHES
+          if [ ! -f "$REAL_DATA/a71.ok" ]; then echo "SKIPPED: the folder is not verified on disk."; exit 0; fi
+          export BURITI_TEST_A71_DIR="$REAL_DATA/a71"
+          rc=0
+          node tools/ci-report.js run mlx_a71_ministral_3_3b_instruct_2512_4bit -- cargo test --locked hfmodel::arch::a71_dir_tests::a71_real_folder_answers -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/a71" "$REAL_DATA/a71.ok"
+          exit $rc
+      - name: "Real MLX folder qwen3.5-4b-4bit: download (hashes from src/catalog_mlx.rs), load, one greedy answer, delete"
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 5 "qwen3.5-4b-4bit" || exit 0
+          get_folder "qwen3.5-4b-4bit" "$REAL_DATA/a71" mlx-community/Qwen3.5-4B-4bit 0e7ffd5c629ef7719d4cbc04069232580bfa9d9c <<'HASHES'
+          chat_template.jinja a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715
+          config.json f3efc81b2ea8d96a45301037d3ccccbcccdef44a961845c87f286aaddbc6eaaa
+          model.safetensors 5fb9acd0246866381cf8c5c354c6db1019f6498eec4ccb4f5edcc71ffeacb2db
+          model.safetensors.index.json 52e534c41f7b97708329c85f762e5882bf48bd5955a422c6ae74eba321e6048a
+          tokenizer.json 87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4
+          tokenizer_config.json e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182
+          HASHES
+          if [ ! -f "$REAL_DATA/a71.ok" ]; then echo "SKIPPED: the folder is not verified on disk."; exit 0; fi
+          export BURITI_TEST_A71_DIR="$REAL_DATA/a71"
+          rc=0
+          node tools/ci-report.js run mlx_a71_qwen3_5_4b_4bit -- cargo test --locked hfmodel::arch::a71_dir_tests::a71_real_folder_answers -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/a71" "$REAL_DATA/a71.ok"
+          exit $rc
       # ================= group 1b: Qwen3-1.7B 8-bit MLX folder (1.8 GB): loaded by the own engine and asked a short prompt (D159)
       - name: Download the Qwen3-1.7B 8-bit MLX folder (pinned revision, hashes from src/catalog_mlx.rs, entry qwen3-1.7b-8bit)
         if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
@@ -575,6 +642,177 @@ jobs:
           node tools/ci-report.js run mlx_gemma_dwq_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1 || rc=$?
           rm -rf "$REAL_DATA/mlx_gemma_dwq" "$REAL_DATA/mlx_gemma_dwq".ok
           note_data "disk after gemma-3-1b-it-4bit-dwq" info "$(free_gb) GB free"
+          exit $rc
+      - name: MLX gemma-3-4b-it-qat-4bit (3.0 GB of weights), download, load, short prompt, speed, delete
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 6 "gemma-3-4b-it-qat-4bit" || exit 0
+          get_folder "gemma-3-4b-it-qat-4bit" "$REAL_DATA/mlx_g4qat" mlx-community/gemma-3-4b-it-qat-4bit 3d9ef289111449933c22761961f16a5df237ce2a <<'HASHES' || { rm -rf "$REAL_DATA/mlx_g4qat"; exit 1; }
+          config.json ee036bd0fae8bb5791217540f33e0b85f6fd56db37218100ddea01c442fcee24
+          model.safetensors b4bb1430e6090d163d33822dbad1c3e6cb16276f0c8f55cf27a6a240640bfa61
+          model.safetensors.index.json 77f4b67de084c31c7bcd373b039908108eee6c6181607e6d53da730e5f0bc659
+          tokenizer.json 4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795
+          tokenizer_config.json bfe25c2735e395407beb78456ea9a6984a1f00d8c16fa04a8b75f2a614cf53e1
+          HASHES
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/mlx_g4qat"
+          rc=0
+          node tools/ci-report.js run mlx_g4qat_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          node tools/ci-report.js run mlx_g4qat_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/mlx_g4qat" "$REAL_DATA/mlx_g4qat".ok
+          note_data "disk after gemma-3-4b-it-qat-4bit" info "$(free_gb) GB free"
+          exit $rc
+      - name: MLX Phi-4-mini-instruct-4bit (2.2 GB of weights), download, load, short prompt, speed, delete
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 5 "phi-4-mini-instruct-4bit" || exit 0
+          get_folder "phi-4-mini-instruct-4bit" "$REAL_DATA/mlx_phi4mini" mlx-community/Phi-4-mini-instruct-4bit ac1c269cb4222a4e136a3d09edad301056c1f36a <<'HASHES' || { rm -rf "$REAL_DATA/mlx_phi4mini"; exit 1; }
+          config.json 431eafdf55dc6d4a76dc3e9f22b0d06eac42d9ac6dc7cbd7ff8ca1e38f18cdb1
+          model.safetensors 9dcfcdc0a579494283f2d2317ad686123782ce461d1111690ede7c904ff3f87b
+          model.safetensors.index.json 958e2e0939857e9fb398e9e3d5344a84e345b00da2e4e7c396024d6a91bc1ab7
+          tokenizer.json 382cc235b56c725945e149cc25f191da667c836655efd0857b004320e90e91ea
+          tokenizer_config.json 76c79ba1828e98a574123dd5de047587219ed8c1ab20702d340bc10a7a32b6bd
+          HASHES
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/mlx_phi4mini"
+          rc=0
+          node tools/ci-report.js run mlx_phi4mini_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          node tools/ci-report.js run mlx_phi4mini_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/mlx_phi4mini" "$REAL_DATA/mlx_phi4mini".ok
+          note_data "disk after phi-4-mini-instruct-4bit" info "$(free_gb) GB free"
+          exit $rc
+      - name: MLX SmolLM3-3B-4bit (1.7 GB of weights), download, load, short prompt, speed, delete
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 4 "smollm3-3b-4bit" || exit 0
+          get_folder "smollm3-3b-4bit" "$REAL_DATA/mlx_smollm3" mlx-community/SmolLM3-3B-4bit d3a7e0594d6642dbcfb7d149bed8b0bdf49f95ce <<'HASHES' || { rm -rf "$REAL_DATA/mlx_smollm3"; exit 1; }
+          chat_template.jinja 0dab472abbdc499c8d82acae3ad6e8404f672d2d50d9df582181daf062f66eb7
+          config.json 6d0046fc9fc07c74601b25107b8ff96077dc9c63941492f2856743eabc2a3d99
+          model.safetensors d501e6193d7eb84e10d3c377007d1fc4b4b2fa08799dd10fa4f6a75033334a70
+          model.safetensors.index.json 64148ac05ad909f2fc69ec126ef9efe38545512a41914bdba17d1dc29437c19d
+          tokenizer.json 7b6a500b662a34eb3f0374db856ba4ad7de4c81040571d78dc0d357238930005
+          tokenizer_config.json 59a64b39f05ee0acf7479bbccf99a44d9e481c1a4a494eb03838ae3c35eb29be
+          HASHES
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/mlx_smollm3"
+          rc=0
+          node tools/ci-report.js run mlx_smollm3_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          node tools/ci-report.js run mlx_smollm3_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/mlx_smollm3" "$REAL_DATA/mlx_smollm3".ok
+          note_data "disk after smollm3-3b-4bit" info "$(free_gb) GB free"
+          exit $rc
+      - name: MLX gemma-3-270m-it-4bit (0.2 GB of weights), download, load, short prompt, speed, delete
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 2 "gemma-3-270m-it-4bit" || exit 0
+          get_folder "gemma-3-270m-it-4bit" "$REAL_DATA/mlx_g270" mlx-community/gemma-3-270m-it-4bit ff1143e3a10547c9f2129e94ca37059b096b23f4 <<'HASHES' || { rm -rf "$REAL_DATA/mlx_g270"; exit 1; }
+          chat_template.jinja 7de1c58e208eda46e9c7f86397df37ec49883aeece39fb961e0a6b24088dd3c4
+          config.json 8fa17cb1689800679eeb5b19ab2d2ef5d425e16cf9f36f59925f130ed976ea38
+          model.safetensors bf8b442cff5dd7c9ac6b5695310d5b66a4d0a4c3780f5c774fb90cd0c352bd9d
+          model.safetensors.index.json 3ef9f6408eebccbe14976dd8db24d75d848f01c4430aa8b5924d97782a0930fb
+          tokenizer.json 4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795
+          tokenizer_config.json db4e9d507644beaaf7e3da1ad8184057e9f661adeb67f9473c8b6ad45141f303
+          HASHES
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/mlx_g270"
+          rc=0
+          node tools/ci-report.js run mlx_g270_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          node tools/ci-report.js run mlx_g270_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/mlx_g270" "$REAL_DATA/mlx_g270".ok
+          note_data "disk after gemma-3-270m-it-4bit" info "$(free_gb) GB free"
+          exit $rc
+      - name: MLX gemma-3-1b-it-qat-4bit (0.7 GB of weights), download, load, short prompt, speed, delete
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 2 "gemma-3-1b-it-qat-4bit" || exit 0
+          get_folder "gemma-3-1b-it-qat-4bit" "$REAL_DATA/mlx_g1qat" mlx-community/gemma-3-1b-it-qat-4bit 15fed4eafb456c6fcb2a1165f19ac609670ed14b <<'HASHES' || { rm -rf "$REAL_DATA/mlx_g1qat"; exit 1; }
+          config.json eb080baebedaa32151a71988721a64f0be067fc6cd7e20ca16ba11231f822533
+          model.safetensors b6010f6b03a83f973ca8708eb5784d5b0f80c0e7e9143dbb4c95d0eefe39c837
+          model.safetensors.index.json b479eca1f14de16218fc5f45aa270d008944cd3f261f78e90f9b718c8857faef
+          tokenizer.json 4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795
+          tokenizer_config.json be9d72bdf5021aa82d67c3cc60cb0f8ddcc759d4d3f05eb129b9fcc345fc94b7
+          HASHES
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/mlx_g1qat"
+          rc=0
+          node tools/ci-report.js run mlx_g1qat_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          node tools/ci-report.js run mlx_g1qat_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/mlx_g1qat" "$REAL_DATA/mlx_g1qat".ok
+          note_data "disk after gemma-3-1b-it-qat-4bit" info "$(free_gb) GB free"
+          exit $rc
+      - name: MLX MiniCPM5-2B-mlx-4Bit (1.4 GB of weights), download, load, short prompt, speed, delete
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 4 "minicpm5-2b-mlx-4bit" || exit 0
+          get_folder "minicpm5-2b-mlx-4bit" "$REAL_DATA/mlx_minicpm" mlx-community/MiniCPM5-2B-mlx-4Bit 86ad5182c5a8532a4681ab972011d34c3b89477a <<'HASHES' || { rm -rf "$REAL_DATA/mlx_minicpm"; exit 1; }
+          chat_template.jinja cc945752db555d60949b16989df4ccfeb52a313d6b4b5c5229dd786e2e9fcf1c
+          config.json deb9ca33e863cbc84a9ab7209cd924fc05505dc33270c807d47f1b78fbd53a50
+          model.safetensors 10162e41ac75b135f716a0bd01e04a3f030bae1f31e278acc9ec286a97f5609c
+          model.safetensors.index.json ccf202e0a06fe3c7eb8f354cfb29412a5e64956ad895413d4d9267ae4b3a6045
+          tokenizer.json 3e065a558a034185fe299917b398685c1facd0169a9eea1e629eb30c171fed81
+          tokenizer_config.json 53ebae74bf014903b1ad5ec943749ee59b61e0756e80fc2b7ee09df3d84a2b42
+          HASHES
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/mlx_minicpm"
+          rc=0
+          node tools/ci-report.js run mlx_minicpm_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          node tools/ci-report.js run mlx_minicpm_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/mlx_minicpm" "$REAL_DATA/mlx_minicpm".ok
+          note_data "disk after minicpm5-2b-mlx-4bit" info "$(free_gb) GB free"
+          exit $rc
+      - name: MLX Phi-3.5-mini-instruct-4bit (2.1 GB of weights), download, load, short prompt, speed, delete
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 5 "phi-3.5-mini-instruct-4bit" || exit 0
+          get_folder "phi-3.5-mini-instruct-4bit" "$REAL_DATA/mlx_phi35" mlx-community/Phi-3.5-mini-instruct-4bit 7b2052fd882fe017300d4d42a4eb06a27b816af4 <<'HASHES' || { rm -rf "$REAL_DATA/mlx_phi35"; exit 1; }
+          config.json 6db0d08266c26038265c3a523917ff89214c4fd5893adbbb2cbca3128b9fa1d0
+          model.safetensors 37e64496aa28fa5d5e4f29561f435defcbf6f7c8387f360c0aed45d37b93dfd7
+          model.safetensors.index.json 4ef199a5c6c29fa54d84d3710bfad4b5424b75bbd68872f9e1e12234bd3fd9c3
+          tokenizer.json d0f067e1e15cd0a36ebef3668024882cb67a80b86fb4b7b4b128481f0d474db7
+          tokenizer_config.json cf1de23ab67807aed30e5145164c405c8c92890ca546112dd010de510fac3d1f
+          HASHES
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/mlx_phi35"
+          rc=0
+          node tools/ci-report.js run mlx_phi35_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          node tools/ci-report.js run mlx_phi35_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/mlx_phi35" "$REAL_DATA/mlx_phi35".ok
+          note_data "disk after phi-3.5-mini-instruct-4bit" info "$(free_gb) GB free"
           exit $rc
       - name: MLX Qwen3-1.7B-4bit-DWQ-053125 (1.0 GB of weights), download, load, short prompt, speed, delete
         if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))

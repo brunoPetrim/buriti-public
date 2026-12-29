@@ -29,6 +29,7 @@
 pub mod cohere;
 pub mod models;
 pub mod native;
+pub mod qwen_asr;
 
 use std::{
     ffi::OsString,
@@ -404,7 +405,7 @@ impl Drop for Busy<'_> {
 
 /// Is an error one the user fixes in Settings (not installed, no model) rather than a failure of the server?
 pub fn is_setup_error(e: &str) -> bool {
-    matches!(crate::errcode::code_of(e).as_deref(), Some("err_whisper_unsupported" | "err_whisper_not_installed" | "err_whisper_no_model" | "err_whisper_model_missing" | "err_whisper_native_load" | "err_cohere_missing" | "err_cohere_load" | "err_cohere_align"))
+    matches!(crate::errcode::code_of(e).as_deref(), Some("err_whisper_unsupported" | "err_whisper_not_installed" | "err_whisper_no_model" | "err_whisper_model_missing" | "err_whisper_native_load" | "err_cohere_missing" | "err_cohere_load" | "err_cohere_align" | "err_qasr_missing" | "err_qasr_load"))
 }
 
 impl Whisper {
@@ -471,6 +472,9 @@ impl Whisper {
         if s.transcribe_engine == cohere::ENGINE {
             return self.transcribe_cohere(s, job).await;
         }
+        if let Some(m) = qwen_asr::find(&s.transcribe_engine) {
+            return self.transcribe_qwen(m, s, job).await;
+        }
         let mode = native::clean_mode(&s.whisper_engine);
         if mode == "server" {
             return self.transcribe_server(s, job).await;
@@ -507,7 +511,7 @@ impl Whisper {
         let loader = self.loader.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let p = path.to_path_buf();
         let started = Instant::now();
-        let backend = tokio::task::spawn_blocking(move || loader(&p)).await.map_err(|_| native::failed_error("the model loader stopped unexpectedly"))?.map_err(|e| if id == cohere::ID { cohere::load_error(&e) } else { native::load_error(&e) })?;
+        let backend = tokio::task::spawn_blocking(move || loader(&p)).await.map_err(|_| native::failed_error("the model loader stopped unexpectedly"))?.map_err(|e| if id == cohere::ID { cohere::load_error(&e) } else if qwen_asr::find(id).is_some() { qwen_asr::load_error(&e) } else { native::load_error(&e) })?;
         eprintln!("[whisper] built-in engine ready (model {id}, {} s to load)", started.elapsed().as_secs());
         *self.native.lock().unwrap_or_else(|e| e.into_inner()) = Some(NativeSlot { model_id: id.to_string(), backend: backend.clone() });
         self.start_watcher();

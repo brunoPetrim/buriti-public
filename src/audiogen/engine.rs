@@ -151,7 +151,7 @@ pub(crate) struct AudioModel {
     infos: Vec<VoiceInfo>,
     front: Box<dyn FrontEnd>,
     sample_rate: u32,
-    /// Canora (a Kokoro fine-tune): the style row is chosen by the number of phonemes, the audio is not trimmed
+    /// Canora (a Kokoro fine-tune) and Kokoro: the style row is chosen by the number of phonemes, the audio is not trimmed
     canora: bool,
 }
 
@@ -286,6 +286,9 @@ impl AudioModel {
         if AudioModel::is_canora_folder(dir) {
             return AudioModel::load_canora(dir);
         }
+        if super::kokoro::is_folder(dir) {
+            return super::kokoro::load(dir, "");
+        }
         let (onnx, lang) = find_files(dir)?;
         AudioModel::load_files(dir, &onnx, &lang)
     }
@@ -295,6 +298,9 @@ impl AudioModel {
     pub(crate) fn load_lang(dir: &Path, lang: &str) -> Result<AudioModel, String> {
         if AudioModel::is_canora_folder(dir) {
             return AudioModel::load_canora(dir);
+        }
+        if super::kokoro::is_folder(dir) {
+            return super::kokoro::load(dir, lang);
         }
         let code: String = lang.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase();
         let onnx = find_onnx(dir)?;
@@ -335,6 +341,12 @@ impl AudioModel {
     pub(crate) fn from_parts(name: String, runner: Box<dyn Runner>, vocab: Vocab, voices: VoiceSet, infos: Vec<VoiceInfo>, front: Box<dyn FrontEnd>, sample_rate: u32) -> AudioModel {
         let infos = if infos.is_empty() { voice_infos(&voices, &[]) } else { infos };
         AudioModel { name, runner, vocab, voices, infos, front, sample_rate, canora: false }
+    }
+
+    /// The rules of Kokoro and Canora: the style row by the number of phonemes, the pauses of the graph kept.
+    pub(crate) fn with_kokoro_rules(mut self) -> AudioModel {
+        self.canora = true;
+        self
     }
 
     /// Loads Canora Portuguese from its folder: `model_fp16.onnx`, `config.json` (it carries the vocabulary), `beatriz.bin` and `rafael.bin` (the voices as raw

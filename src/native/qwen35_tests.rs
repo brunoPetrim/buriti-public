@@ -809,6 +809,46 @@ fn qkvz_fused_with_wrong_rows_is_refused() {
     assert!(logits_of(NEXT, &f, 3, "qkvz-bad", 0).is_none(), "an ssm_in with the wrong number of rows must be refused");
 }
 
+/// The merged Qwen3.5 tensors of the current llama.cpp converter (`_SHARED_INPUT_MERGES` in conversion/qwen.py at b13683: `torch.cat([first, second], dim=0)`).
+fn merge_shared_inputs(sp: Spec, w: &mut Vec<T>) {
+    for i in (0..sp.n_layer).filter(|&i| is_lin(sp, i)) {
+        for (first, second, merged) in [("attn_qkv", "attn_gate", "attn_qkv_gate"), ("ssm_beta", "ssm_alpha", "ssm_beta_alpha")] {
+            let name = |x: &str| format!("blk.{i}.{x}.weight");
+            let tail = get(&w[..], &name(second)).to_vec();
+            w.retain(|t| t.name != name(second));
+            let t = w.iter_mut().find(|t| t.name == name(first)).unwrap();
+            t.name = name(merged);
+            t.data.extend_from_slice(&tail);
+            t.dims = vec![sp.n_embd, t.data.len() / sp.n_embd];
+        }
+    }
+}
+
+/// A file with the merged tensors gives the logits of the split file bit by bit, the two orders are checked by planted defects, and a wrong
+/// number of rows is refused.
+#[test]
+fn a71_qkvz_merged_qwen35_tensors_equal_the_split_ones() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (sp, seed) in [(SMALL, 23u64), (OTHER, 29), (MOE35, 31)] {
+        let w = make_weights(sp, seed);
+        let mut f = make_weights(sp, seed);
+        merge_shared_inputs(sp, &mut f);
+        assert!(f.iter().any(|t| t.name == "blk.0.attn_qkv_gate.weight") && !f.iter().any(|t| t.name == "blk.0.ssm_alpha.weight"), "the builder did not merge");
+        let (s1, b1) = logits_of(sp, &w, seed, "merged-split", 0).expect("the split file must load");
+        let (s2, b2) = logits_of(sp, &f, seed, "merged-one", 0).expect("the merged file must load");
+        assert!(same_bits(&s1, &s2) && same_bits(&b1, &b2), "the merged tensors give other logits");
+        for id in [394u32, 395] {
+            let (bad, _) = logits_of(sp, &f, seed, "merged-plant", id).expect("the merged file must load");
+            assert!(!same_bits(&bad, &s1), "planted {id} was NOT detected");
+        }
+        let t = f.iter_mut().find(|t| t.name == "blk.0.attn_qkv_gate.weight").unwrap();
+        t.dims[1] -= 1;
+        let n = t.dims[0] * t.dims[1];
+        t.data.truncate(n);
+        assert!(logits_of(sp, &f, seed, "merged-bad", 0).is_none(), "a merged tensor with a row missing must be refused");
+    }
+}
+
 /// Principle 1: the batch prefill is identical to token by token: logits, KV bytes and the state bytes.
 fn strict_batch_check(sp: Spec, ntok: usize) -> (bool, bool, bool) {
     let (m, _w, path) = load_model(sp, 21, "batch");

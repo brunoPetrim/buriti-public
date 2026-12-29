@@ -65,9 +65,9 @@ impl SpeechBackend for CohereAsr {
 }
 
 /// A loaded model with the style of one request.
-struct Styled {
-    model: Arc<dyn SpeechBackend>,
-    style: Style,
+pub(super) struct Styled {
+    pub(super) model: Arc<dyn SpeechBackend>,
+    pub(super) style: Style,
 }
 
 impl SpeechBackend for Styled {
@@ -76,13 +76,21 @@ impl SpeechBackend for Styled {
     }
 }
 
+/// The folder of a speech model that is not a Whisper one.
+pub(super) fn folder(models: &Path, id: &str) -> PathBuf {
+    models.join(ROOT).join(id)
+}
+
+pub(super) fn has_files(models: &Path, id: &str, files: &[(&str, &str, u64, &str)]) -> bool {
+    files.iter().all(|f| folder(models, id).join(f.0).is_file())
+}
+
 pub fn folder_of(models: &Path) -> PathBuf {
-    models.join(ROOT).join(ID)
+    folder(models, ID)
 }
 
 pub fn installed(models: &Path) -> bool {
-    let dir = folder_of(models);
-    FILES.iter().all(|f| dir.join(f.0).is_file())
+    has_files(models, ID, &FILES)
 }
 
 /// The state for the Settings screen.
@@ -92,12 +100,16 @@ pub fn info(models: &Path) -> Value {
 
 /// Starts the download (every file checked against its SHA-256).
 pub fn start_download(st: &crate::server::Shared) -> Result<(), String> {
+    download_files(st, ID, JOB_ID, &FILES)
+}
+
+pub(super) fn download_files(st: &crate::server::Shared, id: &str, job: &str, files: &[(&str, &str, u64, &str)]) -> Result<(), String> {
     let models = &st.paths.models;
-    if folder_of(models).exists() && !installed(models) {
-        let _ = std::fs::remove_dir_all(folder_of(models)); // an incomplete copy is not an installed model
+    if folder(models, id).exists() && !has_files(models, id, files) {
+        let _ = std::fs::remove_dir_all(folder(models, id)); // an incomplete copy is not an installed model
     }
     let base = crate::hf::test_origin().map(|u| u.origin().ascii_serialization());
-    let files = FILES
+    let files = files
         .iter()
         .map(|&(name, url, size, sha)| {
             let url = match (&base, url.strip_prefix(crate::hf::PUBLIC_BASE)) {
@@ -107,7 +119,7 @@ pub fn start_download(st: &crate::server::Shared) -> Result<(), String> {
             PartSpec { url, name: name.to_string(), size, sha256: sha.to_string() }
         })
         .collect();
-    st.downloads.start_folder_root("speech", ROOT, st.paths.clone(), JOB_ID.to_string(), ID.to_string(), files, None)
+    st.downloads.start_folder_root("speech", ROOT, st.paths.clone(), job.to_string(), id.to_string(), files, None)
 }
 
 /// A request for something the model does not do is refused, never ignored.
@@ -151,6 +163,9 @@ impl Whisper {
     pub fn ready_model(&self, s: &Settings) -> Option<&'static str> {
         if s.transcribe_engine == ENGINE {
             return installed(&self.paths.models).then_some(ID);
+        }
+        if let Some(m) = super::qwen_asr::find(&s.transcribe_engine) {
+            return m.installed(&self.paths.models).then_some(m.id);
         }
         self.resolve_model(s).ok().map(|(m, _)| m.id)
     }

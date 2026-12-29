@@ -52,6 +52,7 @@ fn every_loader_releases_as_it_repacks() {
         ("glm_dsa", include_str!("glm/glm_dsa.rs")),
         ("glm_next", include_str!("glm/glm_next.rs")),
         ("laguna", include_str!("laguna/lag.rs")),
+        ("minicpm5_moe", include_str!("laguna/mc5.rs")),
         ("qwen35", include_str!("qwen35.rs")),
         ("qwen4exp", include_str!("qwen4exp/q4x.rs")),
         ("starcoder2", include_str!("starcoder2.rs")),

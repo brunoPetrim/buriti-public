@@ -1,6 +1,7 @@
 // Tests of tools/ci-compare-summary.js with SYNTHETIC fixtures (blocks made by the real tools/ci-report.js from a made-up compare.json).
 // Run: node --test tools/ci-compare-summary.test.js
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

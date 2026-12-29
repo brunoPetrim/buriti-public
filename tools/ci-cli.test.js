@@ -3,6 +3,7 @@
 // no secret printed raw), the section `cli` of the CI report through the real buildReport, and the static rules of validate-cli.yml.
 // What this CANNOT prove: that the pseudo-terminal driver runs (Python has no `pty` on Windows; the first CI run is that test).
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

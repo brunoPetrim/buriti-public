@@ -22,11 +22,20 @@ pub const DOWNLOAD_MAX_BYTES: u64 = 2_700_000_000;
 pub const DOWNLOAD_HARD_MAX_BYTES: u64 = 7_000_000_000;
 pub const DOWNLOAD_LIST_MAX: usize = 20;
 const MLX_LIST_MAX: usize = 8;
+/// MLX folders that wait for a run on a Mac before the experimental mark is removed (owner, 2026-12-29): offered first and above the size cut, when they fit.
+pub const MLX_WANTED: &[&str] = &["phi-3.5-mini-instruct-4bit", "gemma-3-4b-it-qat-4bit"];
+/// The wanted folders keep their places when the list is cut; the smallest of the others fill the rest.
+fn cut_mlx(mut v: Vec<&'static crate::catalog_mlx::MlxEntry>) -> Vec<&'static crate::catalog_mlx::MlxEntry> {
+    v.sort_by_key(|e| (!MLX_WANTED.contains(&e.id), e.total_size()));
+    v.truncate(MLX_LIST_MAX);
+    v.sort_by_key(|e| e.total_size());
+    v
+}
 
 /// Models added recently to the catalog that the battery always offers (when they run on the own engine and the memory check does not
 /// say "does not fit"), even when they are above the size cut of a small computer. Data only: add the id of a new model here.
-pub const RECENT_IDS: &[&str] = &["qwen3.5-4b", "jan-v3.5-4b", "minicpm5-1b", "minicpm5-2b", "lfm2.5-1.2b", "lfm3-1.7b", "qwen2.5-coder-0.5b", "qwen3-4b-2507", "hy-mt3-1.8b", "ternary-bonsai-2-2b", "ternary-bonsai-2-9b"];
-/// The same for models whose catalog id this file does not know yet: a lower-case piece of the catalog NAME (SEA-LION 4B text, Granite 4.2 3B,
+pub const RECENT_IDS: &[&str] = &["qwen3.5-4b", "jan-v3.5-4b", "minicpm5-1b", "minicpm5-2b", "lfm2.5-1.2b", "lfm3-1.7b", "qwen2.5-coder-0.5b", "qwen3-4b-2507", "hy-mt3-1.8b", "ternary-bonsai-2-2b", "ternary-bonsai-2-9b", "gemma3-270m"];
+/// The same for models whose catalog id this file does not know yet: a lower-case piece of the catalog NAME (SEA-LION 4B text, Granite 4.2 3B and 8B,
 /// SmolLM3 3B, Ornith 9B, GigaChat 3.1 10B).
 pub const RECENT_NAME_HINTS: &[&str] = &["sea-lion", "granite 4.2", "smollm3", "ornith", "gigachat"];
 
@@ -205,18 +214,16 @@ pub async fn mlx_downloadable(st: &Shared) -> Vec<&'static crate::catalog_mlx::M
     }
     let fc = fit_api::context(st, &Overrides { engine: Some("native".into()), processor: Some("cpu".into()), ..Default::default() }).await;
     let cap = size_cap_bytes(machine::basic(st).ram_mb);
-    let mut v: Vec<&'static crate::catalog_mlx::MlxEntry> = crate::catalog_mlx::MLX_CATALOG
+    let v: Vec<&'static crate::catalog_mlx::MlxEntry> = crate::catalog_mlx::MLX_CATALOG
         .iter()
-        .filter(|e| e.total_size() <= cap && !crate::mlx_api::is_installed(&st.paths.models, e))
+        .filter(|e| (e.total_size() <= cap || MLX_WANTED.contains(&e.id)) && !crate::mlx_api::is_installed(&st.paths.models, e))
         .filter(|e| {
             let spec = crate::fit::ModelSpec { weights_bytes: e.weights_size(), companion_bytes: 0, arch: crate::fit_data::row_for_mlx(e.id) };
             let fit = fc.eval(&spec, &st.paths).to_json();
             fit["verdict"].as_str() != Some("no_fit")
         })
         .collect();
-    v.sort_by_key(|e| e.total_size());
-    v.truncate(MLX_LIST_MAX);
-    v
+    cut_mlx(v)
 }
 
 /// Most that "everything" downloads, in MB (the bigger models are never part of it).
@@ -339,6 +346,19 @@ pub async fn build(st: &Shared, lang: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The folders the owner waits for are in the catalog and stay in the list when smaller ones would fill it.
+    #[test]
+    fn a71_helpme_the_wanted_mlx_folders_are_offered() {
+        let all: Vec<_> = crate::catalog_mlx::MLX_CATALOG.iter().collect();
+        assert!(all.len() > MLX_LIST_MAX);
+        let v = cut_mlx(all);
+        assert_eq!(v.len(), MLX_LIST_MAX);
+        for id in MLX_WANTED {
+            assert!(v.iter().any(|e| e.id == *id), "{id}");
+        }
+        assert!(v.windows(2).all(|w| w[0].total_size() <= w[1].total_size()));
+    }
 
     #[test]
     fn everything_takes_one_of_each_family_first_and_keeps_the_budget() {

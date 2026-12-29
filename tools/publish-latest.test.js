@@ -1,4 +1,5 @@
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 // Tests of tools/publish-latest.js and of the rules of .github/workflows/publish-latest.yml (text only; nothing is run on a runner).
 const test = require("node:test");
 const assert = require("node:assert");

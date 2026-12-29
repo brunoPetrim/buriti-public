@@ -1,5 +1,6 @@
 // node --test tools/ci-targets.test.js
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

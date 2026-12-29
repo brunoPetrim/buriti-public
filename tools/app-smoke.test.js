@@ -3,6 +3,7 @@
 // Teeth: each planted bug of the fake program must make exactly the step that watches for it fail, and the token and the API key
 // must never reach the written report.
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("assert");
 const http = require("http");

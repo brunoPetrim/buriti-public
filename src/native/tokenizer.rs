@@ -40,6 +40,8 @@ pub struct Tokenizer {
     add_bos: bool,
     /// pré-tokenizador "gpt-4o" (o200k) em vez do do Qwen/Llama 3
     gpt4o: bool,
+    /// Mellum 2.1 (`model/mellum.rs`)
+    mellum: bool,
     /// pré-tokenizador "starcoder" (StarCoder2): cada dígito sozinho + o padrão do GPT-2 (ver `next_pretoken_starcoder`)
     starcoder: bool,
     /// pré-tokenizador "olmo": o padrão do GPT-2, com os números inteiros (D88)
@@ -649,6 +651,8 @@ impl Tokenizer {
         }
 
         let arch = g.meta.get("general.architecture").and_then(|v| v.as_str()).unwrap_or("");
+        // MiniCPM5 15B-A2.5B (a71): the vocabulary, the pre-tokenizer and the chat template of the dense MiniCPM5 files, whose architecture is "llama"
+        let arch = if arch == "minicpm5_moe" { "llama" } else { arch };
         let find = |s: &str| to_id.get(s).copied().ok_or_else(|| format!("missing token: {s} (the model chat format is not recognised)"));
         let tmpl = g.meta.get("tokenizer.chat_template").and_then(|v| v.as_str()).unwrap_or("");
         let meta_id = |k: &str| g.meta.get(k).and_then(|v| v.as_u64()).map(|x| x as u32);
@@ -1028,6 +1032,19 @@ impl Tokenizer {
         } else if arch == super::model::hunyuan::ARCH && !generic {
             // Tencent Hy-MT3 (a70, experimental): the same path, no hand-written format; the Jinja of the file has no tools and no thinking switch
             return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
+        } else if model == "gpt2" && arch == super::model::mellum::ARCH && !generic {
+            // Mellum 2.1 (a71, experimental): ChatML with Hermes JSON calls and an `enable_thinking` switch; another template goes to the generic path
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != super::model::mellum::PRE {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Mellum (only 'mellum2')")));
+            }
+            if !super::model::mellum::is_known_template(tmpl) {
+                return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
+            }
+            let im_end = find("<|im_end|>")?;
+            let mut eos = vec![im_end];
+            eos.extend(to_id.get("<|endoftext|>").copied());
+            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: true, sys: None }, 1, eos)
         } else if generic && !to_id.contains_key("<|im_end|>") {
             // A33 generic fallback: a BPE file with no ChatML tokens. A placeholder chat format; the prompt comes from `chat_generic`.
             let eos_id = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
@@ -1059,7 +1076,7 @@ impl Tokenizer {
         if generic {
             // generic mode: only pre-tokenizers the own engine implements; anything else keeps the original refusal
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
-            if model == "gpt2" && !matches!(pre, "qwen2" | "llama-bpe" | "dbrx" | "gpt-4o" | "tekken" | "tekken-num3" | "pixtral" | "hunyuan-dense" | "" | "default") {
+            if model == "gpt2" && !matches!(pre, "qwen2" | "llama-bpe" | "dbrx" | "gpt-4o" | "tekken" | "tekken-num3" | "pixtral" | "hunyuan-dense" | super::model::mellum::PRE | "" | "default") {
                 return Err(format!("generic chat: the pre-tokenizer '{pre}' is not one the own engine implements"));
             }
         } else {
@@ -1109,7 +1126,8 @@ impl Tokenizer {
         } else {
             None
         };
-        let is_smollm = matches!(chat, Chat::SmolVlm { .. });
+        // the "every digit alone, then the GPT-2 expression" split: SmolLM2, and Mellum 2.1 (its files say add_bos_token = false)
+        let is_smollm = matches!(chat, Chat::SmolVlm { .. }) || (arch == super::model::mellum::ARCH && !super::model::mellum::plant(7));
         // the plain GPT-2 pre-tokenizer is shared by Granite Docling, Granite 4 and GigaChat (the name is historical)
         let is_gigachat = matches!(chat, Chat::GigaChat { .. });
         let is_docling = matches!(chat, Chat::Docling { .. } | Chat::Granite4 { .. } | Chat::GigaChat { .. });
@@ -1216,12 +1234,17 @@ impl Tokenizer {
             None
         };
         let think_marks = if arch == "nemochonk" { to_id.get("[THINK]").copied().zip(to_id.get("[/THINK]").copied()) } else { None };
-        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, joyai_pre: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("hunyuan-dense") && !super::model::hunyuan::plant(5), laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
+        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, joyai_pre: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("hunyuan-dense") && !super::model::hunyuan::plant(5), laguna: arch == "laguna", mellum: arch == super::model::mellum::ARCH, gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
+    }
+
+    /// Mellum 2.1 with the hand-written chat (`model/mellum.rs`): the only ChatML model with the digit-by-digit split.
+    fn is_mellum_chat(&self) -> bool {
+        self.mellum && self.generic.is_none()
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
     pub(crate) fn thinking_switch(&self) -> bool {
-        (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Dsv41 { .. } | Chat::Laguna { .. } | Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm3 { .. } | Chat::Nanbeige { .. } | Chat::Bailing3 { .. })
+        self.is_mellum_chat() || (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Dsv41 { .. } | Chat::Laguna { .. } | Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm3 { .. } | Chat::Nanbeige { .. } | Chat::Bailing3 { .. })
     }
 
     /// The id of the token with exactly this text.
@@ -2117,6 +2140,8 @@ impl Tokenizer {
                         };
                         // planted 9: one newline after the closing tag instead of two (changes every framed turn)
                         Some(format!("<think>\n{}\n</think>{}{}", reasoning.trim(), if self.preserve_default && a45_effort_plant(9) { "\n" } else { "\n\n" }, answer.trim()))
+                    } else if self.is_mellum_chat() && m.role == "assistant" && mi > last_query {
+                        super::model::mellum::history_with_reasoning(&m.content)
                     } else {
                         None
                     };
@@ -2145,7 +2170,7 @@ impl Tokenizer {
                 segs.push(Seg::Special(im_start));
                 // Qwen3.5: llama.cpp renders the template with thinking enabled, so the prompt ends with an open `<think>` line (the ids
                 // were compared with llama-server; the template alone, without `enable_thinking`, would close an empty block instead)
-                push_text(&mut segs, if self.empty_think_gen { qwen35_generation_prompt(true, false) } else { qwen35_generation_prompt(self.qwen35, thinking) });
+                push_text(&mut segs, if self.is_mellum_chat() { super::model::mellum::generation_prompt(thinking) } else if self.empty_think_gen { qwen35_generation_prompt(true, false) } else { qwen35_generation_prompt(self.qwen35, thinking) });
             }
             Chat::Llama3 { bos, start_header, end_header, eot } => {
                 // template oficial do Llama 3.1/3.2: o bloco de sistema sempre existe (com a data de
@@ -6069,6 +6094,10 @@ mod tests_fam3;
 #[cfg(test)]
 #[path = "tokenizer_gemma4_tests.rs"]
 mod gemma4_tool_tests;
+// a71: Mellum 2.1 and MiniCPM5 15B-A2.5B, prompts against the Jinja of their files, and the pre-tokenizer of Mellum
+#[cfg(test)]
+#[path = "a71_chat_tests.rs"]
+mod a71_chat_tests;
 // A24 (item 28): the tool prompts of LFM2.5, LFM2 / LFM2-MoE and LFM3 through the tokenizer
 #[cfg(test)]
 #[path = "lfm_tools_tests.rs"]

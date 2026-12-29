@@ -259,6 +259,9 @@
     // the program screen (web/interp.js, ROADMAP 88): for what one query cannot say; it starts with the table that is open here
     const prog = h("button", { class: "btn sec sm", type: "button", id: "sheet-program", "data-i18n": "ipr_btn", "aria-describedby": "sheet-program-hint" }, t("ipr_btn"));
     prog.onclick = () => { if (window.interpOpen) window.interpOpen(S.info); };
+    // the forecast window (web/forecast.js, ROADMAP 95), for the table that is open here
+    const fore = h("button", { class: "btn sec sm", type: "button", id: "sheet-forecast", "data-i18n": "fc_btn", "aria-describedby": "sheet-forecast-hint" }, t("fc_btn"));
+    fore.onclick = () => { if (window.forecastOpen) window.forecastOpen(S.info); };
     resBox = h("div", { id: "sheet-result" });
     panel = h("div", { id: "sheet-panel", role: "group", "aria-labelledby": "sheet-title", hidden: "" },
       h("div", { class: "sh-top" }, h("h3", { id: "sheet-title", "data-i18n": "sheet_title" }, t("sheet_title")), close),
@@ -266,7 +269,8 @@
       h("div", { class: "sh-row" }, pick, fileInput, nameEl, sheetSel, headLbl),
       errEl, smallEl, schemaBox,
       h("div", { class: "sh-ask" }, qEl, askBtn),
-      whyEl, h("div", { class: "sh-row" }, prog, h("span", { class: "hint", id: "sheet-program-hint", "data-i18n": "ipr_btn_hint" }, t("ipr_btn_hint"))), resBox);
+      whyEl, h("div", { class: "sh-row" }, prog, h("span", { class: "hint", id: "sheet-program-hint", "data-i18n": "ipr_btn_hint" }, t("ipr_btn_hint"))),
+      h("div", { class: "sh-row" }, fore, h("span", { class: "hint", id: "sheet-forecast-hint", "data-i18n": "fc_btn_hint" }, t("fc_btn_hint"))), resBox);
     form.insertBefore(panel, row);
     return true;
   }

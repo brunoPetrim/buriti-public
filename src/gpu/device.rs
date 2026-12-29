@@ -751,6 +751,25 @@ impl GpuDevice {
         enc.finish()
     }
 
+    /// Records several prepared sequences in one compute pass and copies the first `each` bytes of every buffer of `outs` into `staging`, one after the
+    /// other (the measurement of the split by expert, a71).
+    #[cfg(test)]
+    pub(crate) fn encode_sets(&self, sets: &[&Prepared], outs: &[&GpuBuffer], staging: &wgpu::Buffer, each: u64) -> wgpu::CommandBuffer {
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sets") });
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("sets"), timestamp_writes: None });
+            for (pipe, bind, g) in sets.iter().flat_map(|p| &p.items) {
+                pass.set_pipeline(pipe);
+                pass.set_bind_group(0, bind, &[]);
+                pass.dispatch_workgroups(g[0], g[1], g[2]);
+            }
+        }
+        for (i, b) in outs.iter().enumerate() {
+            enc.copy_buffer_to_buffer(&b.buffer, 0, staging, i as u64 * each, each);
+        }
+        enc.finish()
+    }
+
     /// Submits a copy of `len` bytes from `a` to `b` and does not wait for it (`awake.rs`).
     pub fn submit_copy(&self, a: &GpuBuffer, b: &GpuBuffer, len: u64) {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("awake") });
@@ -814,6 +833,13 @@ pub struct Prepared {
 impl Prepared {
     pub fn len(&self) -> usize {
         self.items.len()
+    }
+
+    /// `a` and then `b` as one sequence.
+    #[cfg(test)]
+    pub(crate) fn join(mut a: Prepared, b: Prepared) -> Prepared {
+        a.items.extend(b.items);
+        a
     }
 }
 

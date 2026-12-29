@@ -161,6 +161,7 @@ impl Tokenizer {
             ignore_merges: false,
             minicpm5_pre: false,
             laguna: false,
+            mellum: false,
             vision_marks: None,
             ds_llm: false,
             joyai_pre: false,

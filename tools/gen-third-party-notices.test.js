@@ -1,5 +1,6 @@
 // node --test tools/gen-third-party-notices.test.js   (no cargo: a fake registry and a fake Cargo.lock in a temp folder)
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

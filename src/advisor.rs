@@ -218,7 +218,7 @@ const IMAGE_ONLY: &[&str] = &["glm-ocr", "granite-docling-258m", "smolvlm-500m",
 /// reasoning models without a thinking switch in the catalog
 const STRONG_REASONING: &[&str] = &["phi-4", "phi-4-mini", "phi-3.5-mini", "phi-3.1-mini"];
 /// quantizations of two or three bits (and fewer): they fit, and answer clearly worse
-const LOW_BITS: &[&str] = &["-iq1s", "-iq2", "-q1", "-q2", "-q3"];
+const LOW_BITS: &[&str] = &["-iq1s", "-iq1m", "-iq2", "-q1", "-q2", "-q3"];
 
 /// Never suggested: non-commercial licences. Licences with other limits stay: the screen shows the limit (owner, 2026-12-20).
 fn left_out(e: &CatalogEntry) -> bool {

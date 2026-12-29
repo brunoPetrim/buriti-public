@@ -103,6 +103,7 @@ pub use ru::{g2p_ru, g2p_text_ru, normalize_ru, try_normalize_ru};
 pub use ru_rules::ph_ru;
 pub use ru_symbols::to_model_symbols_ru;
 mod ja;
+mod ja_kokoro; // the symbols of Kokoro (a71)
 mod ja_lex;
 mod ja_norm;
 mod ja_numbers;
@@ -113,6 +114,7 @@ mod ja_symbols;
 mod ja_tests;
 
 pub use ja::{g2p as g2p_ja, g2p_text as g2p_text_ja, normalize as normalize_ja, try_normalize as try_normalize_ja};
+pub use ja_kokoro::to_model_symbols_ja_kokoro;
 pub use ja_symbols::to_model_symbols_ja;
 mod de;
 mod de_lex;

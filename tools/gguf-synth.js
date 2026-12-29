@@ -260,11 +260,16 @@ function vocabLfm3() {
 
 const BOS_DS = '<\uff5cbegin\u2581of\u2581sentence\uff5c>', EOS_DS = '<\uff5cend\u2581of\u2581sentence\uff5c>';
 
+/** The chat template of a published file (the loaders of these two architectures accept no invented one). */
+const realTemplate = (n) => fs.readFileSync(path.join(__dirname, 'fixtures', 'templates', n + '.jinja'), 'utf8').replace(/\r\n/g, '\n');
+
 const VOCABS = { 'spm-phi3': vocabPhi3, lfm3: vocabLfm3, 
   'bpe-olmo': () => vocabBytes({ pre: 'olmo', ctrl: ['<|assistant|>', '<|user|>', '<|endoftext|>'], eos: '<|endoftext|>', template: OLMO }),
   'bpe-granite': () => vocabBytes({ pre: 'granite-docling', ctrl: ['<|im_start|>', '<|im_end|>', '<|endoftext|>'], eos: '<|endoftext|>', template: GRANITE }),
   tekken: () => vocabBytes({ pre: 'tekken', ctrl: ['<s>', '</s>', '[INST]', '[/INST]', '[SYSTEM_PROMPT]', '[/SYSTEM_PROMPT]'], bos: '<s>', eos: '</s>', template: TEKKEN }),
   deepseek: () => vocabBytes({ pre: 'deepseek-llm', ctrl: [BOS_DS, EOS_DS], bos: BOS_DS, eos: EOS_DS, template: DEEPSEEK }),
+  mellum: () => vocabBytes({ pre: 'mellum2', ctrl: ['<|endoftext|>', '<|im_start|>', '<|im_end|>', '<think>', '</think>'], bos: '<|endoftext|>', eos: '<|im_end|>', template: realTemplate('mellum2') }),
+  minicpm5: () => vocabBytes({ pre: 'minicpm5', ctrl: ['<s>', '</s>', '<|im_start|>', '<|im_end|>', '<think>', '</think>'], bos: '<s>', eos: '</s>', template: realTemplate('minicpm5') }),
   harmony: () => vocabBytes({ pre: 'gpt-4o', ctrl: ['<|start|>', '<|end|>', '<|message|>', '<|channel|>', '<|return|>', '<|call|>', '<|constrain|>', '<|endoftext|>'], eos: '<|return|>', template: HARMONY }),
   'bpe-llama': () => vocabBpe('bpe-llama'), 'bpe-qwen': () => vocabBpe('bpe-qwen'), 'spm-gemma': vocabSpm, gemma4: vocabGemma4, lfm2: vocabLfm2 };
 

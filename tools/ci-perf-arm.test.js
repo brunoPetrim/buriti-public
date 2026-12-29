@@ -1,6 +1,7 @@
 // Tests of tools/ci-perf-arm.js (the analysis and the report section of the manual perf-arm workflow). Run: node --test tools/ci-perf-arm.test.js
 // Nothing is downloaded or run: the numbers are synthetic and say so. Self-contained (the workflow runs it in the public repository).
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("assert");
 const fs = require("fs");

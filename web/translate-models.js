@@ -21,20 +21,21 @@ const TrSeq = (() => {
   const SAME = [["en", "en-GB"], ["pt-BR", "pt-PT"], ["es", "es-MX"]], SAME_PLAIN = [...SAME, ["fr", "fr-CA"]];
   return {
     EXTRA,
-    // the languages of the two selectors for the chosen model
-    langs(model, base) {
+    // the languages of a selector for the chosen model; an Opus-MT model (a71) reads other languages (`src_langs`, `side` = "src") than it writes
+    langs(model, base, side) {
       if (!model || !model.langs) return base;
-      const has = new Set(model.langs || []);
+      const has = new Set((side === "src" && model.src_langs) || model.langs || []);
       return [...base, ...EXTRA].filter((l) => has.has(l.code));
     },
     // the notes under the selectors: [{ key, code }], `code` = the language a note is about
     notes(model, src, tgt) {
       if (model.plain) return [{ key: "tr_hymt_note" }];
+      if (model.opus) return [{ key: "tr_opus_note" }, ...(model.opus.download < 100e6 ? [{ key: "tr_opus_tiny" }] : [])];
       const weak = (model.weak_langs || []).filter((c) => c === tgt || c === src);
       return [{ key: "tr_seq_note" }, ...weak.map((code) => ({ key: "tr_seq_weak", code }))];
     },
     sameLang(model, a, b) {
-      const one = model.plain ? SAME_PLAIN : model.seq2seq ? SAME : [];
+      const one = model.opus ? SAME_PLAIN : model.plain ? SAME_PLAIN : model.seq2seq ? SAME : [];
       return a === b || one.some((p) => p.includes(a) && p.includes(b));
     },
     // the progress line, or null when there is nothing to count (one sentence)

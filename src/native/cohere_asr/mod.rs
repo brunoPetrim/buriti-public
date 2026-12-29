@@ -402,7 +402,7 @@ impl CohereAsr {
 }
 
 /// The next token: the most likely one or, above temperature 0, a draw.
-fn pick(scores: &mut [f32], temperature: f32, rng: &mut Mt19937) -> u32 {
+pub(super) fn pick(scores: &mut [f32], temperature: f32, rng: &mut Mt19937) -> u32 {
     if temperature <= 0.0 {
         let mut best = 0;
         for (i, v) in scores.iter().enumerate() {

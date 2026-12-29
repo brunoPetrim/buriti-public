@@ -1,5 +1,6 @@
 // Tests of tools/ci-continue.js without the client, the program or the network:   node tools/ci-continue.test.js
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), crypto = require("crypto"), net = require("net");
 const C = require("./ci-continue.js");
 const cases = [];

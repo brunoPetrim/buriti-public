@@ -257,7 +257,8 @@ fn header_bytes(meta: &[(String, Value)], items: &[Item]) -> Result<(Vec<u8>, u6
 /// `general.file_type` of an all-float file (the converter's values: F32 0, F16 1, BF16 32); `None` for a mix.
 fn file_type_of(items: &[Item]) -> Option<u32> {
     let mut ty = None;
-    for it in items.iter().filter(|i| i.dims.len() == 2) {
+    // the Qwen3.5 convolution is a 2-D tensor that is always F32
+    for it in items.iter().filter(|i| i.dims.len() == 2 && !i.name.ends_with("ssm_conv1d.weight")) {
         let t = match it.dtype {
             Dtype::F32 => 0,
             Dtype::F16 => 1,
@@ -390,6 +391,13 @@ fn write_float(dir: &Path, output: &Path, float_as: Option<Dtype>, opts: &Conver
                 let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
                 w.write_all(&bytes).map_err(io_err)?;
                 done += bytes.len() as u64;
+            }
+            Kind::Cols { inner, order } => {
+                // like a row permutation: the whole tensor (one projection)
+                let mut out = vec![0u8; nbytes];
+                qwen35_dir::fill_cols(&p.st, inner, order, it.dtype, &mut out)?;
+                w.write_all(&out).map_err(io_err)?;
+                done += nbytes as u64;
             }
             Kind::Quant { .. } | Kind::Deq { .. } => return Err(bad_cfg("quantized tensor in a float conversion")),
         }

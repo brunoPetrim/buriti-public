@@ -8,6 +8,9 @@
 //! nothing is written to the history. A catalog entry with `translation: true` is accepted whatever its `native` flag says
 //! (the own engine does not look at it; the flag only tells the page which engine the CHAT may use).
 //!
+//! a71: the Opus-MT models (`translate_opus`) are encoder-decoders too, but each one has its own pairs of languages; they are not in the
+//! catalog of chat models: the window itself downloads them.
+//!
 //! `GET /api/translate/models` lists the translation models (catalog entries with the flag, plus installed files named
 //! `translategemma*` or `madlad400*`), whether each is installed, its size and its published per-language accuracy table
 //! (`translate_tiers`).
@@ -45,7 +48,7 @@ use crate::{
     errcode::coded,
     native::model::seq2seq,
     server::{active, Shared},
-    translate_hymt,
+    translate_hymt, translate_opus,
     translate_typed::{instruction, lang_name},
 };
 
@@ -97,6 +100,8 @@ pub struct TrModel {
     pub seq2seq: bool,
     /// Hy-MT3 (`translate_hymt`): a chat model with its own short instruction and its own list of languages
     pub hymt: bool,
+    /// an Opus-MT model (`translate_opus`), with its own languages on each side
+    pub opus: Option<&'static translate_opus::OpusModel>,
 }
 
 /// The catalog entries that are encoder-decoder models.
@@ -130,6 +135,7 @@ pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
             key: e.id.to_string(),
             seq2seq: is_seq2seq_id(e.id),
             hymt: translate_hymt::is_id(e.id),
+            opus: None,
         })
         .collect();
     if let Ok(rd) = std::fs::read_dir(models_dir) {
@@ -148,12 +154,14 @@ pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
                     key: if hymt { translate_hymt::ID } else if madlad { "madlad400-3b-mt" } else { "translategemma-4b" }.to_string(),
                     seq2seq: madlad,
                     hymt,
+                    opus: None,
                 })
             })
             .collect();
         extra.sort_by(|a, b| a.file.cmp(&b.file));
         out.extend(extra);
     }
+    out.extend(translate_opus::list(models_dir));
     out
 }
 
@@ -164,6 +172,9 @@ pub fn resolve(models_dir: &std::path::Path, requested: &str) -> Result<(TrModel
         return Err(coded("err_tr_model_not_allowed", &[requested], format!("{requested} is not a translation model.")));
     };
     let path = models_dir.join(&m.file);
+    if m.opus.is_some() && (!m.installed || !crate::config::is_gguf(&path)) {
+        return Err(coded("err_opus_not_installed", &[&m.name], format!("The translation model {} is not on this computer yet. Download it in the Translate window.", m.name)));
+    }
     if !m.installed || !path.is_file() || !crate::config::is_gguf(&path) {
         return Err(coded("err_tr_not_installed", &[&m.name], format!("The translation model {} is not installed. Download it in the Models tab.", m.name)));
     }
@@ -180,8 +191,11 @@ pub async fn models_handler(State(st): State<Shared>) -> Json<Value> {
             "tiers": crate::translate_tiers::table_json(&m.key), "tier_cutoff": if m.key == "translategemma-4b" { json!((f64::from(crate::translate_tiers::CUTOFF_4B) * 100.0).round() / 100.0) } else { Value::Null },
             // a64: what the page needs to know about the other kind (the languages it has; the ones probably learned without parallel text)
             "seq2seq": m.seq2seq, "plain": m.hymt,
-            "langs": if m.seq2seq { json!(seq2seq::langs::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else if m.hymt { json!(translate_hymt::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else { Value::Null },
-            "weak_langs": if m.seq2seq { json!(seq2seq::langs::NO_PARALLEL) } else { Value::Null } }))
+            "opus": m.opus.map(translate_opus::info),
+            // the languages it reads, when they are not the ones it writes (`langs`)
+            "src_langs": m.opus.map(|o| o.from),
+            "langs": if let Some(o) = m.opus { json!(o.to.iter().map(|l| l.0).collect::<Vec<_>>()) } else if m.seq2seq { json!(seq2seq::langs::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else if m.hymt { json!(translate_hymt::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else { Value::Null },
+            "weak_langs": if m.seq2seq && m.opus.is_none() { json!(seq2seq::langs::NO_PARALLEL) } else { Value::Null } }))
         .collect();
     Json(json!({ "models": items, "max_chars": MAX_CHARS }))
 }
@@ -251,6 +265,21 @@ fn engine_settings(chat: &Settings, path: &std::path::Path) -> Settings {
     }
 }
 
+/// Lets the file `path` go before it is deleted; a running translation keeps it (409).
+pub async fn release(st: &Shared, path: &std::path::Path) -> Result<(), ApiErr> {
+    let tr = translator(st);
+    if tr.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err((StatusCode::CONFLICT, coded("err_tr_busy", &[], "A translation is already running. Wait for it to finish or cancel it.")));
+    }
+    let _guard = BusyGuard(tr.busy.clone());
+    let mut loaded = tr.loaded.lock().await;
+    if loaded.as_deref() == Some(path) {
+        tr.engine.stop().await;
+        *loaded = None;
+    }
+    Ok(())
+}
+
 struct BusyGuard(Arc<AtomicBool>);
 
 impl Drop for BusyGuard {
@@ -280,10 +309,12 @@ pub async fn handler(State(st): State<Shared>, Json(body): Json<Value>) -> Resul
     let m2 = model.clone();
     let (tm, path) = tokio::task::spawn_blocking(move || resolve(&dir, &m2)).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.map_err(|e| {
         let code = crate::errcode::parse(&e).map(|(c, _, _)| c).unwrap_or_default();
-        (if code == "err_tr_not_installed" { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, e)
+        (if ["err_tr_not_installed", "err_opus_not_installed"].contains(&code.as_str()) { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, e)
     })?;
-    let message = if tm.seq2seq {
-        let beams = body.get("beams").and_then(Value::as_u64).map_or(1, |b| b.clamp(1, seq2seq::run::MAX_BEAMS as u64) as usize);
+    let beams = body.get("beams").and_then(Value::as_u64).map_or(if tm.opus.is_some() { translate_opus::BEAMS } else { 1 }, |b| b.clamp(1, seq2seq::run::MAX_BEAMS as u64) as usize);
+    let message = if let Some(o) = tm.opus {
+        translate_opus::message(o, &source, &target, &text, beams).map_err(bad)?
+    } else if tm.seq2seq {
         seq2seq_message(&source, &target, &text, beams).map_err(bad)?
     } else if tm.hymt {
         ChatMsg { role: "user".into(), content: translate_hymt::prompt(&source, &target, &text).map_err(bad)? }

@@ -64,6 +64,7 @@ const SMOKE_ONLY: &[(&str, &str)] = &[
     ("lfm2-1.2b-hub", tpl!("lfm2-1.2b-hub")),
     ("lfm2.5-1.2b-file", tpl!("lfm2.5-1.2b-file")),
     ("lfm3-1.7b", tpl!("lfm3-1.7b")),
+    ("mellum2", tpl!("mellum2")),
 ];
 
 /// The clock of the recording (the gpt-oss and SmolLM3 templates write today's date).

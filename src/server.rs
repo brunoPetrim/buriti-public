@@ -170,6 +170,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/chat", post(chat).layer(DefaultBodyLimit::max(attach::CHAT_BODY_MAX)))
         .route("/translate", post(crate::translate::handler).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/translate/models", get(crate::translate::models_handler))
+        .merge(crate::translate_opus::routes())
         // the chat's "Transcribe audio" button (A35-DECIDE): the same transcription code as /v1/audio/transcriptions, behind the session token
         .route("/transcribe", post(crate::transcribe::handler).layer(DefaultBodyLimit::max(crate::transcribe::MAX_BODY)))
         // bytes de PDF vão só para este servidor local; o corpo é lido com teto dentro do handler
@@ -228,6 +229,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::imgtools::api::routes())
         // the speaker models (who spoke when), loopback owner only (`src/diar/`)
         .merge(crate::diar::api::routes())
+        // the forecast of a column of a spreadsheet, loopback owner only (`src/forecast/`)
+        .merge(crate::forecast::api::routes())
         // video generation in the own engine, loopback owner only (`src/videogen/`)
         .merge(crate::videogen::api::routes())
         // recipes: saved step-by-step workflows, loopback owner only (`src/recipes/`)
@@ -282,6 +285,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/scores.js", get(|| async { js(web!("scores.js")) }))
         .route("/tried.js", get(|| async { js(web!("tried.js")) }))
         .route("/translate-models.js", get(|| async { js(web!("translate-models.js")) }))
+        .route("/opus-mt.js", get(|| async { js(web!("opus-mt.js")) }))
         .route("/memory.js", get(|| async { js(web!("memory.js")) }))
         .route("/speak.js", get(|| async { js(web!("speak.js")) }))
         .route("/quantize.js", get(|| async { js(web!("quantize.js")) }))
@@ -306,6 +310,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/advisor.js", get(|| async { js(web!("advisor.js")) }))
         .route("/sheets.js", get(|| async { js(web!("sheets.js")) }))
         .route("/interp.js", get(|| async { js(web!("interp.js")) }))
+        .route("/forecast.js", get(|| async { js(web!("forecast.js")) }))
         .route("/agent.js", get(|| async { js(web!("agent.js")) }))
         .route("/machines.js", get(|| async { js(web!("machines.js")) }))
         .route("/chatio.js", get(|| async { js(web!("chatio.js")) }))
@@ -314,6 +319,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/batchjob.js", get(|| async { js(web!("batchjob.js")) }))
         .route("/evals.js", get(|| async { js(web!("evals.js")) }))
         .route("/cohere.js", get(|| async { js(web!("cohere.js")) }))
+        .route("/qwenasr.js", get(|| async { js(web!("qwenasr.js")) }))
         .route("/guard.js", get(|| async { js(web!("guard.js")) }))
         .route("/teach.js", get(|| async { js(web!("teach.js")) }))
         .route("/remember.js", get(|| async { js(web!("remember.js")) }))
@@ -867,12 +873,13 @@ async fn whisper_info(State(st): State<Shared>) -> Json<Value> {
         "model": s.whisper_model,
         "vad": { "size": crate::vad::MODEL.size, "installed": dir.join(crate::vad::MODEL.file).is_file() },
         "cohere": crate::whisper::cohere::info(&st.paths.models),
+        "qwen_asr": crate::whisper::qwen_asr::info(&st.paths.models),
     }))
 }
 
 #[derive(Deserialize)]
 struct WhisperDl {
-    /// "engine", "vad" (the voice detection file), "cohere" (Cohere Transcribe) or the id of a Whisper model
+    /// "engine", "vad" (the voice detection file), "cohere" (Cohere Transcribe) or the id of a Qwen3-ASR or Whisper model
     what: String,
 }
 
@@ -882,6 +889,8 @@ async fn whisper_download(State(st): State<Shared>, Json(b): Json<WhisperDl>) ->
         st.downloads.start_whisper_engine(st.paths.clone()).map_err(err400)?;
     } else if b.what == crate::whisper::cohere::ENGINE {
         crate::whisper::cohere::start_download(&st).map_err(err400)?;
+    } else if let Some(m) = crate::whisper::qwen_asr::find(&b.what) {
+        m.start_download(&st).map_err(err400)?;
     } else if b.what == crate::vad::MODEL.id {
         st.downloads.start_whisper_model(st.paths.clone(), &crate::vad::MODEL).map_err(err400)?;
     } else {

@@ -1,5 +1,5 @@
 //! Loader smoke test over the synthetic mini models of `tools/gguf-synth.js` (round a24, ROADMAP item 11). The files are written by the node
-//! tool and committed in `tools/fixtures/synth/` (29 to 140 KB each, byte-for-byte what the tool writes: `tools/gguf-synth.test.js` checks that and
+//! tool and committed in `tools/fixtures/synth/` (29 to 150 KB each, byte-for-byte what the tool writes: `tools/gguf-synth.test.js` checks that and
 //! checks the tool against an independent GGUF parser and against the tensor names and keys of these loaders). Here every architecture of the
 //! table must LOAD with the real loader, run a prompt token by token and in one batch with identical logits (principle 1), finite logits, the same
 //! result twice, and a load with the repacked layout must also run. The f64 reference of the dense-graph fixtures is in `synth_ref_tests.rs`
@@ -19,7 +19,7 @@ mod reference;
 mod reference2;
 
 /// (architecture, layers, embedding width) of the committed fixtures, written by hand from `tools/gguf-arch-table.json`.
-const FIXTURES: [(&str, usize, usize); 16] = [
+const FIXTURES: [(&str, usize, usize); 18] = [
     ("llama", 2, 32),
     ("qwen2", 2, 32),
     ("qwen3", 2, 32),
@@ -36,6 +36,9 @@ const FIXTURES: [(&str, usize, usize); 16] = [
     ("deepseek2", 3, 32),
     ("lfm3", 5, 32),
     ("gpt-oss", 2, 32),
+    // a71 (their f64 reference is `a71_moe_kit.rs`)
+    ("mellum", 3, 32),
+    ("minicpm5_moe", 3, 32),
 ];
 
 fn plant() -> u32 {
@@ -71,9 +74,15 @@ fn batched(m: &Model, tokens: &[u32]) -> Vec<f32> {
     s.logits.clone()
 }
 
+/// The tests of Laguna plant defects in the forward pass that `minicpm5_moe` shares, while they hold this lock.
+fn laguna_turn(arch: &str) -> Option<std::sync::MutexGuard<'static, ()>> {
+    (arch == "minicpm5_moe").then(|| crate::native::laguna::LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 #[test]
 fn every_synthetic_architecture_loads_and_its_paths_agree() {
     for (arch, n_layer, n_embd) in FIXTURES {
+        let _turn = laguna_turn(arch);
         let path = if plant() == 1 {
             // planted: a file that lost its tail must be refused by the loader
             let bytes = std::fs::read(fixture(arch)).unwrap_or_else(|e| panic!("{arch}: {e}"));
@@ -116,6 +125,7 @@ fn every_synthetic_architecture_loads_and_its_paths_agree() {
 #[test]
 fn every_synthetic_architecture_also_runs_with_the_repacked_layout() {
     for (arch, _, _) in FIXTURES {
+        let _turn = laguna_turn(arch);
         if plant() == 1 {
             return; // the load check above already uses the planted truncation
         }

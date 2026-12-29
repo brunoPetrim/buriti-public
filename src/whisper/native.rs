@@ -49,12 +49,15 @@ impl SpeechBackend for NativeWhisper {
     }
 }
 
-/// Opens the model file of a Whisper model, or the folder of Cohere Transcribe; the real one reads the ggml `.bin` or the safetensors, the
+/// Opens the model file of a Whisper model, or the folder of Cohere Transcribe or Qwen3-ASR; the real one reads the files of each, the
 /// tests give a fake.
 pub type Loader = Arc<dyn Fn(&Path) -> Result<Arc<dyn SpeechBackend>, String> + Send + Sync>;
 
 pub fn real_loader() -> Loader {
     Arc::new(|p: &Path| {
+        if p.join(crate::native::qwen3_asr::DECODER).is_file() {
+            return crate::native::qwen3_asr::Qwen3Asr::load(p).map(|m| Arc::new(m) as Arc<dyn SpeechBackend>);
+        }
         if p.is_dir() {
             return crate::native::cohere_asr::CohereAsr::load(p).map(|m| Arc::new(m) as Arc<dyn SpeechBackend>);
         }

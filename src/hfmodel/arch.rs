@@ -23,12 +23,30 @@ pub mod convert; // float folder -> GGUF file (D151)
 #[path = "phi_gemma_tests.rs"]
 mod phi_gemma_tests; // a21: Phi-3 and Gemma 3 4B+ folders
 
+#[cfg(test)]
+#[path = "smollm3_minicpm_tests.rs"]
+mod smollm3_minicpm_tests; // a71: SmolLM3 folders and the MiniCPM5 pre-tokenizer
+
 #[path = "moe.rs"]
 mod moe; // a39: Qwen3-MoE folders (`qwen3_moe`, MLX stacked experts) -> the `qwen3moe` GGUF layout
 
 #[cfg(test)]
 #[path = "moe_tests.rs"]
 mod moe_tests;
+
+#[path = "qwen35_dir.rs"]
+pub(super) mod qwen35_dir; // a71: Qwen3.5 folders (text part) -> the `qwen35` GGUF layout
+
+#[path = "yarn_dir.rs"]
+mod yarn_dir; // a71: YaRN of Qwen2/Qwen3 and Ministral 3 folders
+
+#[cfg(test)]
+#[path = "a71_dir_tests.rs"]
+mod a71_dir_tests;
+
+#[cfg(test)]
+#[path = "a71_q35_ref_tests.rs"]
+mod a71_q35_ref_tests;
 
 #[derive(Default)]
 pub struct BuildOpts {
@@ -75,6 +93,20 @@ pub(crate) fn plant24(_name: &str) -> bool {
     false
 }
 
+/// Round a71 planted bugs (`BURITI_PLANT_A71_HFARCH=<n>`, read only under `cfg(test)`; always false in the program): 1 the Q and K rows of
+/// SmolLM3 are not permuted, 2 any `no_rope_layers` is accepted, 3 any `layer_types` is accepted for SmolLM3, 4 `rope.dimension_count` is not
+/// written for SmolLM3, 5 the SmolLM3 tokenizer is called `llama-bpe`, 6 the MiniCPM5 cascade is called `llama-bpe`, 7 the second expression of
+/// the MiniCPM5 cascade is not compared, 8 a RoPE scaling is accepted for SmolLM3.
+#[cfg(test)]
+pub(crate) fn plant71(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A71_HFARCH").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant71(_n: u32) -> bool {
+    false
+}
+
 /// Fault numbers: 1 inverse Q/K permutation, 2 untied head dropped, 3 tied head written, 4 no vocab padding,
 /// 5 wrong `rope_freqs` smooth band, 6 forgotten bias permutation, 10 8-bit bias dropped (D154), 11 Gemma norm without +1,
 /// 12 SentencePiece scores in the wrong order, 13 MLX 5-bit fifth bit dropped, 14 MLX unaligned bit stream read without the next byte. 16 vision/MoE check of `check_config` off, 17 bit-width check off, 18 tokenizer-file check of `inspect` off.
@@ -101,14 +133,14 @@ fn missing(name: &str) -> String {
 }
 
 fn bad_rope(what: &str) -> String {
-    coded("err_hf_rope", &[what], format!("unsupported RoPE scaling: {what} (the own engine supports default, linear, llama3 and, for Phi-3, longrope)"))
+    coded("err_hf_rope", &[what], format!("unsupported RoPE scaling: {what} (the own engine supports default, linear, llama3, for Phi-3 longrope and, for Qwen2, Qwen3 and Ministral 3, yarn)"))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // architecture and hyper-parameters
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// `general.architecture` of a `config.json`: qwen2 | qwen3 | llama (Mistral is llama); anything else is `err_hf_arch`.
+/// `general.architecture` of a `config.json`: qwen2 | qwen3 | qwen3moe | llama (Mistral is llama) | gemma3 | phi3 | smollm3; anything else is `err_hf_arch`.
 /// `model_type` and `architectures[0]` must both be recognised when present, and agree.
 pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
     let view = text_view(cfg);
@@ -121,7 +153,10 @@ pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
         "llama" | "mistral" => Some("llama"),
         "gemma3_text" => Some("gemma3"),
         "phi3" => Some("phi3"),
+        "smollm3" => Some("smollm3"),
         "qwen3_moe" => Some("qwen3moe"),
+        "qwen3_5_text" => Some("qwen35"),
+        "ministral3" => Some("mistral3"),
         _ => None,
     };
     let from_arch = |n: &str| match n {
@@ -130,10 +165,13 @@ pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
         "LlamaForCausalLM" | "MistralForCausalLM" => Some("llama"),
         "Gemma3ForCausalLM" => Some("gemma3"),
         "Phi3ForCausalLM" => Some("phi3"),
+        "SmolLM3ForCausalLM" => Some("smollm3"),
         "Qwen3MoeForCausalLM" => Some("qwen3moe"),
+        "Qwen3_5ForCausalLM" => Some("qwen35"),
+        "Ministral3ForCausalLM" => Some("mistral3"),
         _ => None,
     };
-    let refuse = |name: &str| coded("err_hf_arch", &[name], format!("architecture '{name}' is not supported (qwen2, qwen3, qwen3_moe, llama, mistral, phi3 and gemma3 are)"));
+    let refuse = |name: &str| coded("err_hf_arch", &[name], format!("architecture '{name}' is not supported (qwen2, qwen3, qwen3_moe, qwen3_5, llama, mistral, ministral3, phi3, gemma3 and smollm3 are)"));
     match (by_type, by_arch) {
         (None, None) => Err(refuse("?")),
         (Some(t), None) => from_type(t).ok_or_else(|| refuse(t)),
@@ -154,17 +192,29 @@ pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
 /// `text_config` (the vision tower is ignored: text only, as the GGUF route does). The view is that `text_config` as a
 /// `gemma3_text` config, with the keys that live at the top level (quantization, token ids, tied head) copied in. Every
 /// other config is returned unchanged, so a `gemma3` config without `text_config` stays an unknown architecture.
+/// Since a71 the same holds for Qwen3.5 (`qwen3_5`, text model `qwen3_5_text`) and Ministral 3 (`mistral3`, text model `ministral3` only: the
+/// other text models a `mistral3` config can hold are not read here and keep their refusal).
 fn text_view(cfg: &J) -> std::borrow::Cow<'_, J> {
     let ty = cfg.get("model_type").and_then(J::as_str);
     let arch = cfg.get("architectures").and_then(J::as_array).and_then(|a| a.first()).and_then(J::as_str);
     let nested = cfg.get("text_config").filter(|t| t.is_object());
-    let (true, Some(t), true) = (ty == Some("gemma3"), nested, arch.is_none_or(|a| a == "Gemma3ForConditionalGeneration")) else {
+    // (outer type, outer class, text type the nested config must name (None = not checked), type and class of the view)
+    let kinds = [
+        ("gemma3", "Gemma3ForConditionalGeneration", None, "gemma3_text", "Gemma3ForCausalLM"),
+        ("qwen3_5", "Qwen3_5ForConditionalGeneration", Some("qwen3_5_text"), "qwen3_5_text", "Qwen3_5ForCausalLM"),
+        ("mistral3", "Mistral3ForConditionalGeneration", Some("ministral3"), "ministral3", "Ministral3ForCausalLM"),
+    ];
+    let kind = kinds.iter().find(|k| ty == Some(k.0) && arch.is_none_or(|a| a == k.1));
+    let (Some((_, _, text_type, view_type, view_class)), Some(t)) = (kind, nested) else {
         return std::borrow::Cow::Borrowed(cfg);
     };
+    if text_type.is_some() && t.get("model_type").and_then(J::as_str) != *text_type {
+        return std::borrow::Cow::Borrowed(cfg);
+    }
     let mut v = t.clone();
     if let Some(o) = v.as_object_mut() {
-        o.insert("model_type".into(), J::String("gemma3_text".into()));
-        o.insert("architectures".into(), J::Array(vec![J::String("Gemma3ForCausalLM".into())]));
+        o.insert("model_type".into(), J::String((*view_type).into()));
+        o.insert("architectures".into(), J::Array(vec![J::String((*view_class).into())]));
         for k in ["quantization", "quantization_config", "tie_word_embeddings", "bos_token_id", "eos_token_id", "pad_token_id"] {
             if !o.contains_key(k) {
                 if let Some(x) = cfg.get(k) {
@@ -211,6 +261,8 @@ enum Rope {
     Llama3 { factor: f64, low: f64, high: f64, old_ctx: f64 },
     /// Phi-3 `su` / `longrope`: the factor lists and the attention factor are in `Hp::phi`
     LongRope,
+    /// Qwen2, Qwen3 and Ministral 3 (a71, `yarn_dir.rs`)
+    Yarn(yarn_dir::Yarn),
 }
 
 /// Phi-3 / Phi-3.5 / Phi-4-mini (the converter's `Phi3MiniModel`).
@@ -250,6 +302,8 @@ struct Hp {
     phi: Option<PhiHp>,
     /// Qwen3-MoE only (a39): the experts of every layer
     moe: Option<moe::MoeHp>,
+    /// Qwen3.5 only (a71): the linear attention of three layers in four
+    q35: Option<qwen35_dir::Q35Hp>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -336,6 +390,7 @@ fn parse_rope(cfg: &J, arch: &str) -> Result<(f64, Rope), String> {
             Rope::Linear(factor)
         }
         Some("su" | "longrope") if arch == "phi3" => Rope::LongRope,
+        Some("yarn") if yarn_dir::reads(arch) => Rope::Yarn(yarn_dir::parse(o, arch)?),
         Some("llama3") if arch == "llama" => {
             let (factor, low, high, old_ctx) = (f("factor", Some(8.0))?, f("low_freq_factor", Some(1.0))?, f("high_freq_factor", Some(4.0))?, f("original_max_position_embeddings", Some(8192.0))?);
             if factor <= 0.0 || low <= 0.0 || high <= low || old_ctx <= 0.0 {
@@ -397,7 +452,48 @@ fn parse_hp(cfg: &J) -> Result<Hp, String> {
     }
     let phi = if arch == "phi3" { Some(parse_phi(cfg, n_embd, n_head, ctx, rope)?) } else { None };
     let moe = if arch == "qwen3moe" { Some(moe::parse_moe(cfg, layers)?) } else { None };
-    Ok(Hp { arch, layers, n_embd, n_ff, n_head, n_kv, head_dim_cfg, ctx, eps, theta, vocab, tie, rope, gemma, phi, moe })
+    if arch == "smollm3" {
+        check_smollm3(cfg, layers, rope)?;
+    }
+    let q35 = if arch == "qwen35" { Some(qwen35_dir::parse(cfg, layers, hd, rope)?) } else { None };
+    if arch == "mistral3" {
+        yarn_dir::check_ministral(cfg, rope)?;
+    }
+    Ok(Hp { arch, layers, n_embd, n_ff, n_head, n_kv, head_dim_cfg, ctx, eps, theta, vocab, tie, rope, gemma, phi, moe, q35 })
+}
+
+/// What the own engine's SmolLM3 path implements: the Llama graph where every 4th layer has no RoPE (`model.rs`, `nope`; llama.cpp fixes the same
+/// step, `n_no_rope_layer_step = 4`), every layer with full attention, no biases, no RoPE scaling. The config states the layers twice:
+/// `no_rope_layers` (one number per layer, 0 = no RoPE; it wins when present) and `no_rope_layer_interval` (4 when absent).
+fn check_smollm3(cfg: &J, layers: usize, rope: Rope) -> Result<(), String> {
+    const STEP: usize = 4;
+    if !matches!(cfg.get("hidden_act").and_then(J::as_str), Some("silu") | None) {
+        return Err(bad_cfg("hidden_act must be silu for smollm3"));
+    }
+    for k in ["attention_bias", "mlp_bias", "use_sliding_window"] {
+        if cfg.get(k).and_then(J::as_bool) == Some(true) {
+            return Err(bad_cfg(&format!("{k} is not supported for smollm3")));
+        }
+    }
+    if rope != Rope::None && !plant71(8) {
+        return Err(bad_rope("smollm3 is supported without RoPE scaling only"));
+    }
+    if let Some(v) = cfg.get("no_rope_layers").filter(|v| !v.is_null()) {
+        let a = v.as_array().filter(|a| a.len() == layers).ok_or_else(|| bad_cfg("no_rope_layers does not list every layer"))?;
+        let ok = a.iter().enumerate().all(|(i, x)| as_count(x) == Some(usize::from((i + 1) % STEP != 0)));
+        if !ok && !plant71(2) {
+            return Err(bad_cfg("no_rope_layers must switch the RoPE off in every 4th layer and nowhere else"));
+        }
+    } else if opt_count(cfg, "no_rope_layer_interval")?.unwrap_or(STEP) != STEP {
+        return Err(bad_cfg("no_rope_layer_interval must be 4"));
+    }
+    if let Some(v) = cfg.get("layer_types").filter(|v| !v.is_null()) {
+        let ok = v.as_array().is_some_and(|a| a.len() == layers && a.iter().all(|t| t.as_str() == Some("full_attention")));
+        if !ok && !plant71(3) {
+            return Err(bad_cfg("layer_types must be full_attention for every layer of smollm3"));
+        }
+    }
+    Ok(())
 }
 
 /// What the own engine's Phi-3 path implements (the fused `qkv_proj` and `gate_up_proj` are kept fused, as llama.cpp's GGUF
@@ -673,6 +769,8 @@ enum Kind {
     Gen(Vec<f32>),
     /// MLX affine triple written as F32 (the router of a mixture-of-experts layer: the engine reads it as a float vector)
     Deq { w: StTensor, s: StTensor, b: StTensor, rows: usize, cols: usize, bits: u32, group: usize },
+    /// a `Float` or `Quant` matrix whose equal column blocks are taken in `order` (`order[new] = old`; `qwen35_dir.rs`, a71)
+    Cols { inner: Box<Kind>, order: Vec<u32> },
 }
 
 struct Item {
@@ -801,9 +899,15 @@ impl Planner<'_> {
 
 fn plan(hp: &Hp, st: &StDir, qdef: Option<mlx::QuantSpec>, float_as: Option<Dtype>) -> Result<Vec<Item>, String> {
     let mut p = Planner { st, qdef, float_as, items: Vec::new() };
+    if let Some(q) = &hp.q35 {
+        qwen35_dir::plan(&mut p, hp, q)?;
+        return Ok(p.items);
+    }
     let (e, hd) = (hp.n_embd, hp.head_dim());
     let (q_rows, kv_rows) = (hp.n_head * hd, hp.n_kv * hd);
-    let (perm_q, perm_k) = if hp.arch == "llama" {
+    // SmolLM3: its converter class is the Llama one (`SmolLM3Model(LlamaModel)`, conversion/llama.py at b13683), so the rows are permuted too.
+    // Ministral 3 is converted by a subclass of llama.cpp's LlamaModel: the same row order
+    let (perm_q, perm_k) = if hp.arch == "llama" || (hp.arch == "smollm3" && !plant71(1)) || (hp.arch == "mistral3" && !qwen35_dir::plant(10)) {
         let (pq, pk) = (permute_rows(q_rows, hp.n_head, hp.n_head), permute_rows(kv_rows, hp.n_head, hp.n_kv));
         if pq.len() != q_rows || pk.len() != kv_rows {
             return Err(bad_cfg("head_dim cannot be permuted for RoPE"));
@@ -815,7 +919,7 @@ fn plan(hp: &Hp, st: &StDir, qdef: Option<mlx::QuantSpec>, float_as: Option<Dtyp
 
     // where the language model lives: `model` (text-only), or `language_model.model` / `model.language_model` in the Gemma 3
     // 4B and larger (the folder also holds a vision tower and a projector, which are never read)
-    let root = if hp.arch == "gemma3" && !plant("GEMMA_PREFIX") {
+    let root = if (hp.arch == "gemma3" && !plant("GEMMA_PREFIX")) || hp.arch == "mistral3" {
         ["model", "language_model.model", "model.language_model"].into_iter().find(|r| st.get(&format!("{r}.embed_tokens.weight")).is_some()).unwrap_or("model")
     } else {
         "model"
@@ -953,8 +1057,14 @@ fn set_meta(b: &mut GgufBuilder, hp: &Hp) {
         b.set(&k("attention.key_length"), u(h));
         b.set(&k("attention.value_length"), u(h));
     }
-    if a == "llama" {
+    if a == "llama" || (a == "smollm3" && !plant71(4)) || a == "mistral3" {
         b.set(&k("rope.dimension_count"), u(hp.head_dim()));
+    }
+    if let Some(q) = &hp.q35 {
+        qwen35_dir::set_meta(b, hp, q);
+    }
+    if let Rope::Yarn(y) = &hp.rope {
+        yarn_dir::set_meta(b, a, y);
     }
     if let Some(m) = &hp.moe {
         b.set(&k("expert_count"), u(m.n_expert));
@@ -1068,6 +1178,9 @@ pub fn build_virtual_gguf(dir: &Path, opts: &BuildOpts) -> Result<Gguf, String> 
             Kind::Deq { w, s, b: bias, rows, cols, bits, group } => {
                 let (wb, sb, bb) = (st.bytes(w), st.bytes(s), st.bytes(bias));
                 b.add_tensor_with(&it.name, &it.dims, Dtype::F32, &mut |out| moe::dequant_f32(*bits, wb, sb, s.dtype, bb, bias.dtype, *rows, *cols, *group, out))?;
+            }
+            Kind::Cols { inner, order } => {
+                b.add_tensor_with(&it.name, &it.dims, it.dtype, &mut |out| qwen35_dir::fill_cols(&st, inner, order, it.dtype, out))?;
             }
         }
     }
@@ -1340,7 +1453,9 @@ mod tests {
         assert_eq!(a(json!({"model_type":"llama"})), Ok("llama"));
         assert_eq!(a(json!({"model_type":"qwen3_moe","architectures":["Qwen3MoeForCausalLM"]})), Ok("qwen3moe"));
         assert_eq!(a(json!({"model_type":"qwen3_moe"})), Ok("qwen3moe"));
+        assert_eq!(a(json!({"model_type":"smollm3","architectures":["SmolLM3ForCausalLM"]})), Ok("smollm3"));
         for bad in [
+            json!({"model_type":"smollm3","architectures":["LlamaForCausalLM"]}),
             json!({}),
             json!({"model_type":"gemma3"}),
             json!({"model_type":"qwen2_moe","architectures":["Qwen2MoeForCausalLM"]}),

@@ -594,11 +594,25 @@ pub(crate) struct Guard {
     keys: std::sync::Mutex<Vec<(ShapeKey, u32)>>,
     tripped: std::sync::atomic::AtomicBool,
     logged: std::sync::atomic::AtomicBool,
+    /// Tests only (`observer`): a failed check is reported, the NEON result stays and nothing is switched off.
+    observe: bool,
 }
 
 impl Guard {
     pub(crate) const fn new() -> Self {
-        Guard { keys: std::sync::Mutex::new(Vec::new()), tripped: std::sync::atomic::AtomicBool::new(false), logged: std::sync::atomic::AtomicBool::new(false) }
+        Guard::with(false)
+    }
+
+    const fn with(observe: bool) -> Self {
+        Guard { keys: std::sync::Mutex::new(Vec::new()), tripped: std::sync::atomic::AtomicBool::new(false), logged: std::sync::atomic::AtomicBool::new(false), observe }
+    }
+
+    /// The guard of the test process. All the tests share it: a check that fails in ONE test used to switch the attention off for every test that was
+    /// running, and a comparison of bits in the middle of its work failed (macOS CI of 0.9.7: two tests of `forced_tests.rs` in one run, another one
+    /// of `gemma3_scale_tests.rs` in the next run of the same code). A wrong kernel is still caught by the tests that compare it with a reference.
+    #[cfg(test)]
+    pub(crate) const fn observer() -> Self {
+        Guard::with(true)
     }
 
     /// Has a check failed (the NEON attention is off for the rest of the process)?
@@ -667,6 +681,15 @@ impl Guard {
                         worst = d;
                     }
                 }
+                if bad && self.observe {
+                    // straight to the handle, because the output of a passing test is hidden; tools/ci-report.js looks for this text
+                    use std::io::Write;
+                    let who = std::thread::current().name().unwrap_or("a thread of the pool").to_string();
+                    let finite = o2.iter().all(|v| v.is_finite());
+                    let line = format!("[native] NEON CHECK FAILED in '{who}': head size {}, group {}, positions {np}, kv_dim {}, cap {}, relative difference {worst}, scalar result finite: {finite}\n", c.hd, c.group, c.kv_dim, c.cap);
+                    let _ = std::io::stderr().write_all(line.as_bytes());
+                    return Verdict::Checked { ok: false };
+                }
                 if (bad && !chk_plant(2)) || chk_plant(7) {
                     scores[..c.group * np].copy_from_slice(&s2);
                     out[..c.group * c.hd].copy_from_slice(&o2);
@@ -689,7 +712,11 @@ impl Guard {
 }
 
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+#[cfg(not(test))]
 static GUARD: Guard = Guard::new();
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+#[cfg(test)]
+static GUARD: Guard = Guard::observer();
 
 /// Is the runtime check on in this process (read once)? See `needs_check`.
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
@@ -959,6 +986,19 @@ mod tests {
         }
         assert_eq!(call(&g, true, false, &d).0, Verdict::Neon);
         assert_eq!(g.keys.lock().unwrap().len(), MAX_KEYS);
+    }
+
+    /// The guard of the test process reports a wrong kernel and changes nothing for the other tests: the kernel's result stays, nothing is switched off.
+    #[test]
+    fn a71_neonchk_the_guard_of_the_tests_reports_and_switches_nothing_off() {
+        let g = Guard::observer();
+        let d = data(2, 256, 37, 2, 0.0);
+        let wrong = call(&Guard::new(), false, true, &d).1;
+        let (v, o, _) = call(&g, true, true, &d);
+        assert_eq!(v, Verdict::Checked { ok: false });
+        assert_eq!(bits(&o), bits(&wrong), "the kernel's result stays");
+        assert!(!g.is_tripped());
+        assert_eq!(call(&g, true, false, &d).0, Verdict::Checked { ok: true }, "the next call is an ordinary one");
     }
 
     /// (d) Where the check does not apply (any platform but macOS: `needs_check(false, ..)`), nothing is checked, remembered or logged: the kernel

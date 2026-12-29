@@ -385,7 +385,7 @@ pub const COMMANDS: &[Command] = &[
         name: "transcribe",
         summary: "Transcribe an audio file to text.",
         usage: "buriti transcribe <file> [--language <xx>] [--format text|json|srt|vtt]",
-        description: "Sends the audio file (WAV, MP3, FLAC, ... up to 25 MB) to the transcription route of the instance and prints the text. Uses the model in use when it has audio, or Whisper or Cohere Transcribe when Settings choose it (see `buriti config get transcribe_engine`). The model is loaded first when needed; select one with `buriti run <model>` or `buriti config set model <name>`.",
+        description: "Sends the audio file (WAV, MP3, FLAC, ... up to 25 MB) to the transcription route of the instance and prints the text. Uses the model in use when it has audio, or Whisper, Cohere Transcribe or Qwen3-ASR when Settings choose it (see `buriti config get transcribe_engine`). The model is loaded first when needed; select one with `buriti run <model>` or `buriti config set model <name>`.",
         flags: &[
             Flag { name: "language", arg: "<xx>", summary: "Two-letter language code (en, pt, ...)." },
             Flag { name: "format", arg: "<f>", summary: "text (default), json, srt or vtt." },

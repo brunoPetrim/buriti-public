@@ -61,6 +61,7 @@ pub(super) struct LagLayer {
     wo: Tensor,
     /// `attn_gate`: `n_head` rows (per head) or `n_head * head_dim` rows (per element)
     wg: Tensor,
+    /// RMSNorm of each query and key head; empty = the model has none (MiniCPM5 MoE)
     q_norm: Vec<f32>,
     k_norm: Vec<f32>,
     /// query heads of this layer
@@ -72,6 +73,8 @@ pub(super) struct LagLayer {
 
 pub(super) struct Lag {
     layers: Vec<LagLayer>,
+    /// the output gate is a sigmoid (MiniCPM5 MoE, `mc5.rs`) instead of a softplus (Laguna)
+    gate_sigmoid: bool,
     /// RoPE of the full layers (YaRN) and of the sliding ones (plain)
     yarn_full: Yarn,
     yarn_swa: Yarn,
@@ -84,6 +87,17 @@ pub(super) struct Lag {
     max_head: usize,
 }
 
+impl Lag {
+    /// The name of the model family in the messages.
+    pub(super) fn family(&self) -> &'static str {
+        if self.gate_sigmoid {
+            "MiniCPM5 MoE"
+        } else {
+            "Laguna"
+        }
+    }
+}
+
 #[inline(always)]
 fn softplus(x: f32) -> f32 {
     if x > 20.0 {
@@ -91,6 +105,11 @@ fn softplus(x: f32) -> f32 {
     } else {
         (1.0 + x.exp()).ln()
     }
+}
+
+#[inline(always)]
+fn sigmoid(x: f32) -> f32 {
+    1.0 / (1.0 + (-x).exp())
 }
 
 /// The values of an array (`head_count`, `feed_forward_length`...) or one scalar repeated `n` times.
@@ -296,7 +315,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
 
     let half = n_rot / 2;
     let inv_freq: Vec<f32> = (0..half).map(|i| theta.powf(-(2.0 * i as f32) / n_rot as f32)).collect();
-    let lag = Lag { layers, yarn_full, yarn_swa, route: route_cfg, n_ff_exp, n_ff_sh, n_ff_dense, max_head };
+    let lag = Lag { layers, gate_sigmoid: false, yarn_full, yarn_swa, route: route_cfg, n_ff_exp, n_ff_sh, n_ff_dense, max_head };
     Ok(Model {
         cfg: Config { n_layer, n_embd, n_ff: n_ff_dense, n_head: max_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window, n_rot, rope_mscale: 1.0, n_expert, n_expert_used: n_used, moe_norm: route_cfg.norm, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
         tok,
@@ -477,10 +496,12 @@ impl Model {
                 let pos = start + i;
                 let (qi, ki, vi) = (&mut q[i * q_dim..(i + 1) * q_dim], &mut kk[i * kv_dim..(i + 1) * kv_dim], &vv[i * kv_dim..(i + 1) * kv_dim]);
                 // RMSNorm over each head (defect 16: no query norm)
-                if !planted(16) {
+                if !planted(16) && !l.q_norm.is_empty() {
                     qi.chunks_mut(hd).for_each(|h| rmsnorm_inplace(h, &l.q_norm, c.eps));
                 }
-                ki.chunks_mut(hd).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
+                if !l.k_norm.is_empty() {
+                    ki.chunks_mut(hd).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
+                }
                 let cs_i = &cs[i * half..(i + 1) * half];
                 for h in 0..n_head {
                     rope_cs(&mut qi[h * hd..(h + 1) * hd], cs_i, false);
@@ -506,18 +527,19 @@ impl Model {
                     crate::native::vmath::attend_group(qg, &kc[t0 * kv_dim..], &vc[t0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, sc, out);
                 },
             );
-            // the softplus output gate (defect 13: no gate; 14: no softplus, the raw projection)
+            // the softplus (or sigmoid) output gate (defect 13: no gate; 14: the raw projection)
             if !planted(13) {
+                let gate_fn: fn(f32) -> f32 = if lag.gate_sigmoid { sigmoid } else { softplus };
                 for i in 0..n {
                     let (a, gr) = (&mut att[i * q_dim..(i + 1) * q_dim], &gate_raw[i * g_rows..(i + 1) * g_rows]);
                     if g_rows == n_head {
                         for (h, ah) in a.chunks_mut(hd).enumerate() {
-                            let gv = if planted(14) { gr[h] } else { softplus(gr[h]) };
+                            let gv = if planted(14) { gr[h] } else { gate_fn(gr[h]) };
                             ah.iter_mut().for_each(|v| *v *= gv);
                         }
                     } else {
                         for (v, &g) in a.iter_mut().zip(gr) {
-                            *v *= if planted(14) { g } else { softplus(g) };
+                            *v *= if planted(14) { g } else { gate_fn(g) };
                         }
                     }
                 }
@@ -559,6 +581,10 @@ impl Model {
         }
     }
 }
+
+/// MiniCPM5 MoE: another loader for the same forward pass
+#[path = "mc5.rs"]
+pub(super) mod mc5;
 
 #[cfg(test)]
 #[path = "lag_tests.rs"]

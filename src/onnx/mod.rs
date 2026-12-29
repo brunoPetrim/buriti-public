@@ -35,6 +35,7 @@ pub(crate) mod ops_diar; // LogSoftmax, Flatten, 1-D MaxPool for the speaker mod
 pub(crate) mod ops_extra;
 pub(crate) mod ops_nn;
 pub(crate) mod ops_seq;
+pub(crate) mod ops_stft; // STFT and NonZero for the Kokoro graph (a71)
 pub(crate) mod ops_tts;
 pub(crate) mod proto;
 pub(crate) mod session;
@@ -56,6 +57,8 @@ mod ops_basic_tests;
 mod ops_diar_tests;
 #[cfg(test)]
 mod ops_seg_tests;
+#[cfg(test)]
+mod ops_stft_tests;
 #[cfg(test)]
 mod ops_tts_tests;
 
@@ -104,5 +107,20 @@ pub(crate) fn a43_tts_plant(n: u32) -> bool {
 #[cfg(not(test))]
 #[inline(always)]
 pub(crate) fn a43_tts_plant(_n: u32) -> bool {
+    false
+}
+
+/// True when the planted defect `n` of the family A71_STFT is on: `BURITI_PLANT_A71_STFT=<n>` (read once per process). Outside the tests it is
+/// always false and disappears. The operators of `ops_stft.rs` use ids 1 to 4.
+#[cfg(test)]
+#[inline]
+pub(crate) fn a71_stft_plant(n: u32) -> bool {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A71_STFT").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) == n
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn a71_stft_plant(_n: u32) -> bool {
     false
 }

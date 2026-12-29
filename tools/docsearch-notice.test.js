@@ -1,5 +1,6 @@
 // Tests of the document-search notice and the "ask again without the search" one-shot (A18-DOCSEARCH). Run: node --test tools/docsearch-notice.test.js
 // web/search.js is a browser script, so only the pure block between its markers is loaded (same way as tools/search-cite.test.js).
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");

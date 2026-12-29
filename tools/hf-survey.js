@@ -27,7 +27,7 @@ const EXPAND = ["downloads", "likes", "createdAt", "lastModified", "tags", "pipe
 const NOW = new Date();
 
 // architectures (GGUF `general.architecture`) that the own engine loads: the err_arch message of src/native/model.rs, plus the encoders and glm4 (GLM-OCR)
-const ENGINE = new Set(["qwen2", "qwen3", "qwen3vl", "qwen35", "qwen35moe", "qwen3next", "qwen4exp", "llama", "gemma2", "gemma3", "phi3", "starcoder2", "olmoe", "granitemoe", "qwen3moe", "gpt-oss", "mistral3", "deepseek2", "laguna", "glm-dsa", "glm5-next", "glm4", "hunyuan-dense", "bert", "gemma-embedding"]);
+const ENGINE = new Set(["qwen2", "qwen3", "qwen3vl", "qwen35", "qwen35moe", "qwen3next", "qwen4exp", "llama", "gemma2", "gemma3", "phi3", "starcoder2", "olmoe", "granitemoe", "qwen3moe", "gpt-oss", "mistral3", "deepseek2", "laguna", "glm-dsa", "glm5-next", "glm4", "hunyuan-dense", "mellum", "minicpm5_moe", "bert", "gemma-embedding"]);
 // close to a supported architecture (INFERRED from the shape of the families; each must be checked against the llama.cpp graph before work starts)
 const NEAR = {
   granite: "Llama graph with four scalar multipliers (embedding, residual, attention, logits)",
@@ -42,7 +42,7 @@ const NEAR = {
   glm4moe: "GLM-4 with a MoE block",
 };
 // HF `model_type` (config.json) -> GGUF architecture name, for the float safetensors lists
-const MT = { llama: "llama", mistral: "llama", qwen2: "qwen2", qwen3: "qwen3", qwen3_moe: "qwen3moe", qwen3_next: "qwen3next", qwen3_5: "qwen35", qwen3_5_moe: "qwen35moe", gemma2: "gemma2", gemma3: "gemma3", gemma3_text: "gemma3", gemma4: "gemma4", phi3: "phi3", starcoder2: "starcoder2", olmoe: "olmoe", granitemoe: "granitemoe", gpt_oss: "gpt-oss", mistral3: "mistral3", deepseek_v2: "deepseek2", deepseek_v3: "deepseek2", qwen3_vl: "qwen3vl", granite: "granite", olmo2: "olmo2", smollm3: "smollm3", exaone: "exaone", exaone4: "exaone4", internlm2: "internlm2", qwen2_moe: "qwen2moe", glm4: "glm4", glm4_moe: "glm4moe", bert: "bert", xlm_roberta: "bert", nemotron_h: "nemotron_h", hunyuan_v1_dense: "hunyuan-dense" };
+const MT = { llama: "llama", mistral: "llama", qwen2: "qwen2", qwen3: "qwen3", qwen3_moe: "qwen3moe", qwen3_next: "qwen3next", qwen3_5: "qwen35", qwen3_5_moe: "qwen35moe", gemma2: "gemma2", gemma3: "gemma3", gemma3_text: "gemma3", gemma4: "gemma4", phi3: "phi3", starcoder2: "starcoder2", olmoe: "olmoe", granitemoe: "granitemoe", gpt_oss: "gpt-oss", mistral3: "mistral3", deepseek_v2: "deepseek2", deepseek_v3: "deepseek2", qwen3_vl: "qwen3vl", granite: "granite", olmo2: "olmo2", smollm3: "smollm3", exaone: "exaone", exaone4: "exaone4", internlm2: "internlm2", qwen2_moe: "qwen2moe", glm4: "glm4", glm4_moe: "glm4moe", bert: "bert", xlm_roberta: "bert", nemotron_h: "nemotron_h", hunyuan_v1_dense: "hunyuan-dense", mellum: "mellum", minicpm5_moe: "minicpm5_moe" };
 
 const LISTS = [
   { id: "gguf-text-trending", title: "GGUF text models, trending", kind: "text", q: { filter: "gguf", pipeline_tag: "text-generation", sort: "trendingScore" }, pages: 3 },
@@ -101,7 +101,7 @@ const haveKeys = new Set([...have].map(norm));
 // does the list of architectures above still match the loader? (a warning, not an error)
 try {
   const m = fs.readFileSync(path.join(ROOT, "src", "native", "model.rs"), "utf8");
-  const missing = [...ENGINE].filter((a) => !["glm4", "hunyuan-dense", "bert", "gemma-embedding"].includes(a) && !m.includes(`"${a}"`));
+  const missing = [...ENGINE].filter((a) => !["glm4", "hunyuan-dense", "mellum", "bert", "gemma-embedding"].includes(a) && !m.includes(`"${a}"`));
   if (missing.length) console.error("WARNING: these architectures of the survey list are not named in src/native/model.rs: " + missing.join(", "));
 } catch { /* the survey also runs in a tree without the engine sources */ }
 

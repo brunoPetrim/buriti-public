@@ -39,6 +39,9 @@ const REAL_PHASES = {
   mlx8_ref: "Qwen3-0.6B MLX 8-bit (through Q8_0) against the bf16 reference and the Q4_K_M GGUF (D154)",
   mlx8_speed: "Qwen3-0.6B MLX 8-bit: load, greedy generation, speed (noisy)",
   mlx_paired: "Qwen3-0.6B MLX 4-bit and 8-bit in ONE process, interleaved, 5 rounds: prefill and generation of each and the ratio (ROADMAP 102; noisy runner, an indication only)",
+  mlx_a71_qwen3_5_0_8b_4bit: "Qwen3.5 0.8B MLX 4-bit: the text part of the folder loads and answers one question",
+  mlx_a71_ministral_3_3b_instruct_2512_4bit: "Ministral 3 3B MLX 4-bit: the text part of the folder loads and answers one question",
+  mlx_a71_qwen3_5_4b_4bit: "Qwen3.5 4B MLX 4-bit: the text part of the folder loads and answers one question (value heads reordered)",
   gemma4_direct: "Gemma 3 1B MLX 4-bit against the Gemma 3 1B Q4_K_M GGUF, direct (D154)",
   gemma8_direct: "Gemma 3 1B MLX 8-bit against the Gemma 3 1B Q4_K_M GGUF, direct (D154)",
   gemma4_long: "Gemma 3 1B MLX 4-bit, prompt above the 512-token sliding window, last position (D154)",
@@ -58,6 +61,20 @@ const REAL_PHASES = {
   mlx_coder3_speed: "Qwen2.5-Coder-3B-Instruct-4bit: load, greedy generation, speed (noisy)",
   mlx_gemma_dwq_answer: "gemma-3-1b-it-4bit-DWQ (0.7 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
   mlx_gemma_dwq_speed: "gemma-3-1b-it-4bit-DWQ: load, greedy generation, speed (noisy)",
+  mlx_g4qat_answer: "gemma-3-4b-it-qat-4bit (3.0 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
+  mlx_g4qat_speed: "gemma-3-4b-it-qat-4bit: load, greedy generation, speed (noisy)",
+  mlx_phi4mini_answer: "Phi-4-mini-instruct-4bit (2.2 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
+  mlx_phi4mini_speed: "Phi-4-mini-instruct-4bit: load, greedy generation, speed (noisy)",
+  mlx_smollm3_answer: "SmolLM3-3B-4bit (1.7 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
+  mlx_smollm3_speed: "SmolLM3-3B-4bit: load, greedy generation, speed (noisy)",
+  mlx_g270_answer: "gemma-3-270m-it-4bit (0.2 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
+  mlx_g270_speed: "gemma-3-270m-it-4bit: load, greedy generation, speed (noisy)",
+  mlx_g1qat_answer: "gemma-3-1b-it-qat-4bit (0.7 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
+  mlx_g1qat_speed: "gemma-3-1b-it-qat-4bit: load, greedy generation, speed (noisy)",
+  mlx_minicpm_answer: "MiniCPM5-2B-mlx-4Bit (1.4 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
+  mlx_minicpm_speed: "MiniCPM5-2B-mlx-4Bit: load, greedy generation, speed (noisy)",
+  mlx_phi35_answer: "Phi-3.5-mini-instruct-4bit (2.1 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
+  mlx_phi35_speed: "Phi-3.5-mini-instruct-4bit: load, greedy generation, speed (noisy)",
   mlx_q17dwq_answer: "Qwen3-1.7B-4bit-DWQ-053125 (1.0 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
   mlx_q17dwq_speed: "Qwen3-1.7B-4bit-DWQ-053125: load, greedy generation, speed (noisy)",
   mlx_q4bdwq_answer: "Qwen3-4B-Instruct-2507-4bit-DWQ-2510 (2.3 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
@@ -589,6 +606,8 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
     passed_but_need_a_model_file: main
       ? [...main.tests].filter(([n, s]) => s === "ok" && MODEL_TEST_RE.test(n)).map(([n]) => n).slice(0, 100)
       : [],
+    // a failed check of the NEON attention (macOS) changes no test in the test build, so it is only seen here
+    neon_checks_failed: [...new Set((testLog || "").match(/NEON CHECK FAILED in [^\r\n]{0,260}/g) || [])].slice(0, 12),
     model_file_note: "Inferred from the test NAME only: a passing test of this kind has skipped itself in CI, because no model file exists there. The log of a passing test does not say so.",
   };
 
@@ -798,6 +817,7 @@ function renderMd(r) {
   L.push("## Tests (`cargo test`)");
   if (r.tests.totals) {
     const t = r.tests.totals;
+    for (const l of r.tests.neon_checks_failed || []) L.push("- " + l);
     L.push(`Totals: ${t.passed} passed, ${t.failed} failed, ${t.ignored} ignored, ${t.filtered_out} filtered out (sum of the binaries that finished; ${fmt(t.seconds, 1)} s).${r.tests.run_aborted ? " **A test binary did not finish (crash or timeout): the totals are incomplete.**" : ""}`);
     L.push("");
     L.push("| binary | status | passed | failed | ignored | seconds |");

@@ -19,6 +19,7 @@
 pub(crate) mod engine;
 pub(crate) mod front;
 pub(crate) mod front_langs;
+pub(crate) mod kokoro;
 pub(crate) mod npy;
 pub(crate) mod split;
 pub(crate) mod supertonic;
@@ -29,6 +30,8 @@ pub(crate) mod wav;
 
 #[cfg(test)]
 mod engine_tests;
+#[cfg(test)]
+mod kokoro_tests;
 #[cfg(test)]
 mod npy_tests;
 #[cfg(test)]

@@ -2,6 +2,7 @@
 // No model and no llama.cpp. The planted-bug test compiles a changed copy of the module and requires the same case table to fail.
 // Run: node --test tools/compare-verdict.test.js
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

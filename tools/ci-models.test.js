@@ -3,6 +3,7 @@
 // Teeth: each planted bug (a flipped token, a missing hash, an unpinned action, a write permission, a leaked secret ...) must be caught
 // by exactly the check that watches for it.
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("assert");
 const fs = require("fs");

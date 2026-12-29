@@ -557,6 +557,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/conv-state", API),
     ("/api/organize", API),
     ("/api/translate", API),
+    ("/api/translate/opus", OWNER), // downloads and deletes a model (a71)
     ("/api/transcribe", API),
     ("/api/attach", API),
     // ---- what the page reads on start (read only)
@@ -643,6 +644,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/imgtools", OWNER), // reads a picture of this computer and writes the result into a folder the owner chose (a56)
     ("/api/audiogen", OWNER),
     ("/api/diar", OWNER), // the files of the speaker models (a70)
+    ("/api/forecast", OWNER), // reads the open spreadsheets, like /api/sheets (a71)
     ("/api/recipes", OWNER),
     ("/api/agent", OWNER), // reads and writes files of this computer and calls tools (a64): the owner of this computer only
     ("/api/compare", OWNER),

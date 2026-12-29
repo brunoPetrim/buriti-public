@@ -1,6 +1,7 @@
 // Tests of tools/perf-history.js with SYNTHETIC blocks made by the real tools/ci-report.js from a made-up compare.json.
 // Run: node --test tools/perf-history.test.js
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

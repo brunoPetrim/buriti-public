@@ -48,6 +48,7 @@ mod slots;
 mod lora_pool; // the adapters that a request chooses (a70)
 mod warm;
 mod chat_stash; // the KV of the conversation left behind, in memory (P25)
+pub(crate) mod expert_split; // which experts of a MoE would live on the card (ROADMAP 153, a71): not used by the engine yet
 pub(crate) mod expert_load; // DS-6: tokens per expert per layer of the last answer, off by default (A55)
 pub(crate) mod chat_generic; // the generic Jinja chat path, a fallback (A33)
 #[cfg(test)]
@@ -121,6 +122,7 @@ pub(crate) mod clef; // (A40) Cloudflare Clef decision models: the joint schema 
 pub(crate) mod muse; // Muse Glimmer chat format and output splitter (ROADMAP item 128, experimental)
 pub(crate) mod whisper;
 pub(crate) mod cohere_asr; // Cohere Transcribe 2 Nano, speech to text beside Whisper, experimental (a70, ROADMAP item 149)
+pub(crate) mod qwen3_asr; // Qwen3-ASR 0.6B and 1.7B, speech to text beside Whisper, experimental (a71)
 pub(crate) mod mla;
 #[path = "deepseek2/pretok.rs"]
 mod ds2_pretok;

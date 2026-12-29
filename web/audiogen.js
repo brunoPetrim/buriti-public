@@ -27,6 +27,8 @@
   const setText = (el, s) => { if (el && el.textContent !== s) el.textContent = s; };
   const errText = (e) => (typeof tm === "function" ? tm(e && e.message) : String(e && e.message)) || T("aud_err_generic");
   const ntext = (k, fb) => (typeof I18N !== "undefined" && I18N.en && I18N.en[k] != null) ? T(k) : fb; // a catalog note in the language of the page when a translation exists
+  // the Kokoro entries (one per language) share their notes, and the Kitten entries their licence note
+  const noteId = (id, also) => ["kokoro", also].find((f) => f && String(id).indexOf(f + "-") === 0) || id;
   const isSession = (e) => !!e && e.name === "SessionError";
   const isActive = (s) => !!s && ACTIVE.includes(s.state);
   const downloads = () => (typeof DL !== "undefined" && DL) || {};
@@ -246,10 +248,11 @@
       !e.available ? h("div", { class: "hint", id: "aud-unavail-" + e.id, style: "margin-top:8px" }, T("aud_unavailable", { reason: ntext("aud_unavail_" + e.id, e.unavailable) })) : null,
       h("div", { class: "hint", style: "margin-top:8px" }, T("aud_size", { dl: mb(e.size), ram: mbText(e.ram_mb) })),
       (e.voices || []).length ? h("div", { class: "hint" }, T("aud_voices", { list: e.voices.map((v) => v.label).join(", ") })) : null,
+      e.id === "kokoro-82m-pt" ? h("div", { class: "hint" }, T("aud_accent_kokoro_pt")) : null,
       soon ? h("div", { class: "hint" }, soon) : null,
-      e.license_note ? h("div", { class: "hint" }, ntext("aud_license_" + (String(e.id).indexOf("kitten") === 0 ? "kitten" : e.id), e.license_note)) : null,
+      e.license_note ? h("div", { class: "hint" }, ntext("aud_license_" + noteId(e.id, "kitten"), e.license_note)) : null,
       typeof licenceBox === "function" ? licenceBox(e.license, e.id, e.license_url) : null,
-      h("div", { class: "hint" }, T("aud_speed_label", { note: ntext("aud_speed_" + e.id, e.speed_note) })),
+      h("div", { class: "hint" }, T("aud_speed_label", { note: ntext("aud_speed_" + noteId(e.id), e.speed_note) })),
       h("div", { class: "row" }, cbtn), credits,
       h("div", { class: "row" }, ...acts));
   }

@@ -1,5 +1,6 @@
 // Tests of the "the model only cited files" check of web/search.js (m30, 2026-12-09). Run: node --test tools/search-cite.test.js
 // search.js is a browser script (it touches the page when loaded), so the test loads only the pure block between its markers.
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");

@@ -145,7 +145,7 @@ impl AudioMmproj {
     }
 }
 
-fn get_u(g: &Gguf, key: &str) -> Result<usize, String> {
+pub(crate) fn get_u(g: &Gguf, key: &str) -> Result<usize, String> {
     let v = g.meta.get(key).and_then(Value::as_u64).ok_or_else(|| format!("missing metadata in the audio mmproj: {key}"))?;
     usize::try_from(v).map_err(|_| format!("huge value in {key}"))
 }
@@ -189,7 +189,7 @@ fn read_hparams(g: &Gguf) -> Result<AudioHparams, String> {
     Ok(hp)
 }
 
-fn mat_raw(g: &Gguf, name: &str, dims: &[usize], rows: usize, cols: usize) -> Result<Mat, String> {
+pub(crate) fn mat_raw(g: &Gguf, name: &str, dims: &[usize], rows: usize, cols: usize) -> Result<Mat, String> {
     let info = g.tensors.get(name).ok_or_else(|| format!("missing tensor in the audio mmproj: {name}"))?;
     if info.dims != dims {
         return Err(format!("unexpected shape of {name}: {:?} (expected {:?})", info.dims, dims));
@@ -207,12 +207,12 @@ fn mat_raw(g: &Gguf, name: &str, dims: &[usize], rows: usize, cols: usize) -> Re
     Ok(Mat { off: info.offset, dtype, rows, cols })
 }
 
-fn mat(g: &Gguf, name: &str, rows: usize, cols: usize) -> Result<Mat, String> {
+pub(crate) fn mat(g: &Gguf, name: &str, rows: usize, cols: usize) -> Result<Mat, String> {
     mat_raw(g, name, &[cols, rows], rows, cols)
 }
 
 /// A small F32/F16/BF16 tensor as f32, with its element count checked.
-fn vec_f32(g: &Gguf, name: &str, len: usize) -> Result<Vec<f32>, String> {
+pub(crate) fn vec_f32(g: &Gguf, name: &str, len: usize) -> Result<Vec<f32>, String> {
     let info = g.tensors.get(name).ok_or_else(|| format!("missing tensor in the audio mmproj: {name}"))?;
     let total = info.dims.iter().try_fold(1usize, |a, &d| a.checked_mul(d));
     if total != Some(len) {

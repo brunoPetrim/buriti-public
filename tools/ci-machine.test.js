@@ -1,6 +1,7 @@
 // Tests of tools/ci-machine.js (CPU model, extensions, SVE vector length). Run: node --test tools/ci-machine.test.js
 // Samples: tools/fixtures/machine/ (hand-written in the real kernel/lscpu/sysctl format; see the README there).
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("assert");
 const fs = require("fs");

@@ -440,6 +440,74 @@
         {"n":"blk.{i}.ffn_up_exps.bias","d":["FF","NE"],"k":"f32"},
         {"n":"blk.{i}.ffn_down_exps.bias","d":["E","NE"],"k":"f32"}
       ]
+    },
+    "mellum": {
+      "spec": {"kinds":["swa","full","swa"],"E":32,"H":2,"KV":1,"HD":32,"FF":64,"NE":4,"NU":2,"EF":32,"dtype":"q8_0"},
+      "vocab": "mellum",
+      "meta": [
+        "@common_meta",
+        {"k":"{a}.attention.value_length","t":"u32","v":"HD"},
+        {"k":"{a}.rope.freq_base_swa","t":"f32","v":1000},
+        {"k":"{a}.rope.dimension_count","t":"u32","v":"HD"},
+        {"k":"{a}.attention.sliding_window","t":"u32","v":4},
+        {"k":"{a}.attention.sliding_window_pattern","t":"arr_bool","v":"swa_flags"},
+        {"k":"{a}.rope.scaling.type","t":"str","v":"yarn"},
+        {"k":"{a}.rope.scaling.factor","t":"f32","v":16},
+        {"k":"{a}.rope.scaling.original_context_length","t":"u32","v":64},
+        {"k":"{a}.rope.scaling.yarn_beta_fast","t":"f32","v":32},
+        {"k":"{a}.rope.scaling.yarn_beta_slow","t":"f32","v":1},
+        {"k":"{a}.expert_count","t":"u32","v":"NE"},
+        {"k":"{a}.expert_used_count","t":"u32","v":"NU"},
+        {"k":"{a}.expert_feed_forward_length","t":"u32","v":"EF"}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        {"n":"output.weight","d":["E","V"],"k":"emb"},
+        "@dense_attn",
+        "@qk_norm",
+        {"n":"blk.{i}.ffn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.ffn_gate_inp.weight","d":["E","NE"],"k":"f32"},
+        {"n":"blk.{i}.ffn_gate_exps.weight","d":["E","EF","NE"],"k":"mat"},
+        {"n":"blk.{i}.ffn_up_exps.weight","d":["E","EF","NE"],"k":"mat"},
+        {"n":"blk.{i}.ffn_down_exps.weight","d":["EF","E","NE"],"k":"mat"}
+      ]
+    },
+    "minicpm5_moe": {
+      "spec": {"kinds":["dense","moe","moe"],"E":32,"H":2,"KV":1,"HD":32,"FF":64,"NE":4,"NU":2,"EF":32,"NSH":1,"NDENSE":1,"dtype":"q8_0"},
+      "vocab": "minicpm5",
+      "meta": [
+        "@common_meta",
+        {"k":"{a}.attention.value_length","t":"u32","v":"HD"},
+        {"k":"{a}.rope.dimension_count","t":"u32","v":"HD"},
+        {"k":"{a}.leading_dense_block_count","t":"u32","v":"NDENSE"},
+        {"k":"{a}.expert_count","t":"u32","v":"NE"},
+        {"k":"{a}.expert_used_count","t":"u32","v":"NU"},
+        {"k":"{a}.expert_shared_count","t":"u32","v":"NSH"},
+        {"k":"{a}.expert_feed_forward_length","t":"u32","v":"EF"},
+        {"k":"{a}.expert_weights_norm","t":"bool","v":true},
+        {"k":"{a}.expert_weights_scale","t":"f32","v":3.66},
+        {"k":"{a}.expert_gating_func","t":"u32","v":2}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        {"n":"output.weight","d":["E","V"],"k":"emb"},
+        "@dense_attn",
+        {"n":"blk.{i}.attn_gate.weight","d":["E","H*HD"],"k":"mat"},
+        {"n":"blk.{i}.ffn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.ffn_gate.weight","d":["E","FF"],"k":"mat","on":"dense"},
+        {"n":"blk.{i}.ffn_up.weight","d":["E","FF"],"k":"mat","on":"dense"},
+        {"n":"blk.{i}.ffn_down.weight","d":["FF","E"],"k":"mat","on":"dense"},
+        {"n":"blk.{i}.ffn_gate_inp.weight","d":["E","NE"],"k":"f32","on":"moe"},
+        {"n":"blk.{i}.exp_probs_b.bias","d":["NE"],"k":"f32","on":"moe"},
+        {"n":"blk.{i}.ffn_gate_exps.weight","d":["E","EF","NE"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_up_exps.weight","d":["E","EF","NE"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_down_exps.weight","d":["EF","E","NE"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_gate_shexp.weight","d":["E","EF*NSH"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_up_shexp.weight","d":["E","EF*NSH"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_down_shexp.weight","d":["EF*NSH","E"],"k":"mat","on":"moe"}
+      ]
     }
   },
   "not_yet": ["qwen35moe / qwen3next", "lfm2moe", "granitemoe", "gemma4 with per-layer embeddings, shared KV or experts"]

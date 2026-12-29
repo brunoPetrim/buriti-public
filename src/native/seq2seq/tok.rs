@@ -51,7 +51,7 @@ fn is_marker(t: &str) -> bool {
     tag_name(t).is_some() || t == "<2>" || t == "<mask>" || t.strip_prefix("<ctrl").and_then(|r| r.strip_suffix('>')).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn byte_of(t: &str) -> Option<u8> {
+pub(super) fn byte_of(t: &str) -> Option<u8> {
     let h = t.strip_prefix("<0x")?.strip_suffix('>')?;
     (h.len() == 2).then(|| u8::from_str_radix(h, 16).ok()).flatten()
 }
@@ -125,7 +125,7 @@ impl MtTok {
     }
 
     pub fn detok(&self) -> Detok<'_> {
-        Detok { tok: self, pending: Vec::new(), started: false }
+        Detok::new(self)
     }
 
     /// The text of a whole list of tokens.
@@ -137,27 +137,54 @@ impl MtTok {
     }
 }
 
+impl Pieces for MtTok {
+    fn piece(&self, id: u32) -> Piece<'_> {
+        match self.out.get(id as usize) {
+            Some(Out::Text) => Piece::Text(self.uni.token_text(id).unwrap_or("")),
+            Some(Out::Byte(b)) => Piece::Byte(*b),
+            _ => Piece::Nothing,
+        }
+    }
+}
+
+/// What a token adds to the text (U+2581 stands for a space).
+pub enum Piece<'a> {
+    Text(&'a str),
+    Byte(u8),
+    Nothing,
+}
+
+/// The output side of a tokenizer (T5 or Marian).
+pub trait Pieces {
+    fn piece(&self, id: u32) -> Piece<'_>;
+}
+
 /// Tokens to text one at a time: bytes wait until they make a whole character.
 pub struct Detok<'a> {
-    tok: &'a MtTok,
+    tok: &'a dyn Pieces,
     pending: Vec<u8>,
     started: bool,
 }
 
-impl Detok<'_> {
+impl<'a> Detok<'a> {
+    pub fn new(tok: &'a dyn Pieces) -> Detok<'a> {
+        Detok { tok, pending: Vec::new(), started: false }
+    }
+
     /// The text that became certain with this token (often empty).
     pub fn push(&mut self, id: u32) -> String {
-        match self.tok.out.get(id as usize).copied().unwrap_or(Out::Nothing) {
-            Out::Byte(b) => {
+        let tok = self.tok;
+        match tok.piece(id) {
+            Piece::Byte(b) => {
                 self.pending.push(b);
                 self.take_whole()
             }
-            Out::Text => {
+            Piece::Text(t) => {
                 let mut s = self.finish();
-                s.push_str(&self.tok.uni.token_text(id).unwrap_or("").replace(SPACE, " "));
+                s.push_str(&t.replace(SPACE, " "));
                 self.trim(s)
             }
-            Out::Nothing => String::new(),
+            Piece::Nothing => String::new(),
         }
     }
 

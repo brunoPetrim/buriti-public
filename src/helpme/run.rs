@@ -278,6 +278,7 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
             .chain(steps::bigger::row_names(&j.opts.bigger))
             // the translation models: the installed ones (tested like the embedders) and the ones chosen for download
             .chain(crate::catalog::CATALOG.iter().filter(|e| steps::translate::is_one(e) && (crate::catalog::is_installed(&ctx.st.paths.models, e) || j.opts.download.iter().any(|d| d == e.id))).map(|e| e.name.to_string()))
+            .chain(steps::translate::opus(&ctx.st.paths.models).iter().map(|x| x.name.to_string()))
             .collect::<Vec<_>>(),
     );
     let mut downloaded = vec![];

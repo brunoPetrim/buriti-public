@@ -516,3 +516,14 @@ test("every text of the page exists in English and the code follows the accessib
   // the three error messages the server sends exist as texts
   for (const c of ["err_aud_busy", "err_aud_text", "err_aud_model", "err_aud_voice", "err_aud_ram", "err_aud_failed", "err_aud_in_use", "err_aud_item", "err_aud_no_result", "err_aud_cap", "err_aud_unavailable", "err_aud_not_installed", "err_aud_unknown", "err_aud_param", "err_aud_not_ready", "err_aud_stopped", "err_tts_lang_unsupported"]) assert.ok(c in KEYS, c);
 });
+
+test("the Kokoro entries share one licence note and one speed note, the Kitten entries only the licence note", () => {
+  const line = SRC.split("\n").find((l) => l.includes("const noteId ="));
+  assert.ok(line, "noteId exists");
+  const noteId = new Function(line + "\nreturn noteId;")();
+  assert.equal(noteId("kokoro-82m-pt", "kitten"), "kokoro");
+  assert.equal(noteId("kokoro-82m-ja"), "kokoro");
+  assert.equal(noteId("kitten-tts-2-nano-pt", "kitten"), "kitten");
+  assert.equal(noteId("kitten-tts-2-nano-pt"), "kitten-tts-2-nano-pt", "each Kitten model has its own speed");
+  assert.equal(noteId("canora-portuguese", "kitten"), "canora-portuguese");
+});

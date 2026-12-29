@@ -2,6 +2,7 @@
 // Optional: BURITI_KIT_JSON=<file saved from /api/offline-kit> also checks that the real dump of the app is accepted
 // (the Rust test `dump_kit` writes one when BURITI_KIT_OUT is set).
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const assert = require("assert");
 const fs = require("fs");
 const os = require("os");

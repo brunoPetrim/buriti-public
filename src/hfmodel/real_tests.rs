@@ -331,7 +331,8 @@ fn rss_bytes() -> u64 {
 }
 
 /// Refusals on real folders (scratch copies made by hand, see BURITI_TEST_MLX_SCRATCH with the sub-folders `yarn`, `notok`,
-/// `trunc`, `trunc_header`): each must be an `Err` with its code, never a panic.
+/// `trunc`, `trunc_header`): each must be an `Err` with its code, never a panic. Since a71 a COMPLETE yarn block is
+/// accepted on Qwen2/Qwen3, so the `yarn` copy must leave out `original_max_position_embeddings`.
 #[test]
 #[ignore]
 fn mlx_real_model_refusals() {

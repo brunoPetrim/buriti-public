@@ -415,3 +415,8 @@ mod mt_tests;
 #[cfg(test)]
 #[path = "catalog_a70_tests.rs"]
 mod a70_tests;
+
+// a71: Granite 4.2 8B, Gemma 3 270M, Mistral Small 4 119B and the MLX rows
+#[cfg(test)]
+#[path = "catalog_a71_tests.rs"]
+mod a71_tests;

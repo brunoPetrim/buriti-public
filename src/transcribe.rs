@@ -421,14 +421,21 @@ async fn serve_inner(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool
             return bad(crate::whisper::api_text(&e));
         }
     }
+    let qwen = crate::whisper::qwen_asr::find(&settings.transcribe_engine);
+    if qwen.is_some() {
+        if let Err(e) = crate::whisper::qwen_asr::check(language.as_deref(), translate, words.0, beam_size) {
+            return bad(crate::whisper::api_text(&e));
+        }
+    }
+    let other = cohere || qwen.is_some();
     if built_in(&settings.transcribe_engine) {
         if let Some(p) = pend.as_mut() {
-            let engine = if !cohere && settings.whisper_engine == "server" { "whisper.cpp" } else { "own" };
-            p.run.model = if cohere { crate::whisper::cohere::ID.to_string() } else if settings.whisper_model.is_empty() { "default".to_string() } else { settings.whisper_model.clone() };
+            let engine = if !other && settings.whisper_engine == "server" { "whisper.cpp" } else { "own" };
+            p.run.model = if cohere { crate::whisper::cohere::ID.to_string() } else if let Some(m) = qwen { m.id.to_string() } else if settings.whisper_model.is_empty() { "default".to_string() } else { settings.whisper_model.clone() };
             p.run.engine = engine.to_string();
             p.run.processor = "cpu".to_string();
         }
-        let extra = WhisperExtra { prompt, translate, beam_size, vad: wants_vad(vad_filter, settings.whisper_vad && !cohere), speakers };
+        let extra = WhisperExtra { prompt, translate, beam_size, vad: wants_vad(vad_filter, settings.whisper_vad && !other), speakers };
         return whisper_response(&st, &settings, samples, language, temperature, format, keep, words, extra).await;
     }
     if translate || prompt.is_some() || beam_size > 1 {
@@ -519,7 +526,7 @@ fn render(format: Format, segments: &[(f64, f64, String)], text: String, duratio
 
 /// The engines of the `Whisper` front: they have their own model and need no chat model.
 fn built_in(engine: &str) -> bool {
-    engine == "whisper" || engine == crate::whisper::cohere::ENGINE
+    engine == "whisper" || engine == crate::whisper::cohere::ENGINE || crate::whisper::qwen_asr::find(engine).is_some()
 }
 
 /// Transcription by whisper.cpp (D122): no chat model is needed, the segments carry the server's own times and the
@@ -549,8 +556,8 @@ async fn whisper_response(st: &Shared, settings: &crate::config::Settings, sampl
         return no_speech(format, note, duration, language, words, task);
     }
     let segments = if timed { t.segments } else if t.text.is_empty() { vec![] } else { vec![(0.0, duration, t.text.clone())] };
-    // Cohere Transcribe joins its own text: Chinese and Japanese take no space between segments
-    let text = if timed && settings.transcribe_engine != crate::whisper::cohere::ENGINE { segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ") } else { t.text };
+    // Cohere Transcribe and Qwen3-ASR join their own text: Chinese and Japanese take no space between segments
+    let text = if timed && settings.transcribe_engine == "whisper" { segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ") } else { t.text };
     if let Some(v) = voices {
         return v.answer(segments, t.words, text, duration).await;
     }

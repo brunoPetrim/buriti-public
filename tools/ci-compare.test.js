@@ -1,6 +1,7 @@
 // Tests of tools/ci-compare.js (metrics, verdicts, machine facts, report section) and of the pure parts and the HTTP shapes of
 // tools/ci-compare-run.js (against fakes: no llama.cpp, no model, no network). Run: node --test tools/ci-compare.test.js
 "use strict";
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");

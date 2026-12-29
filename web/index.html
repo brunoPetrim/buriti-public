@@ -1055,6 +1055,8 @@
       <option value="voxtral" data-i18n="wh_voxtral"></option>
       <option value="whisper" data-i18n="wh_whisper"></option>
       <option value="cohere" data-i18n="co_option"></option>
+      <option value="qwen3-asr-0.6b" data-i18n="qa_option_06"></option>
+      <option value="qwen3-asr-1.7b" data-i18n="qa_option_17"></option>
     </select>
     <p class="hint" id="whhint" data-i18n="wh_hint"></p>
     <!-- Cohere Transcribe 2 Nano (web/cohere.js, a70) -->
@@ -1071,6 +1073,19 @@
       <p class="hint" id="comsg"></p>
       <label for="coclean"><input id="coclean" type="checkbox" aria-describedby="cocleanhint"> <span data-i18n="co_clean"></span></label>
       <p class="hint" id="cocleanhint" data-i18n="co_clean_hint"></p>
+    </div>
+    <!-- Qwen3-ASR 0.6B and 1.7B (web/qwenasr.js, a71) -->
+    <div id="qasr-detail" role="group" aria-label="Qwen3-ASR" hidden>
+      <p class="hint" data-i18n="qa_hint"></p>
+      <div id="qalicence"></div>
+      <p class="hint" id="qastate"></p>
+      <div class="row">
+        <button class="btn sec sm" type="button" id="qadl" data-i18n="co_download"></button>
+        <progress id="qabar" max="100" value="0" hidden data-i18n-aria="dl_progress"></progress>
+        <span id="qapct" class="hint"></span>
+        <button class="btn sec sm" type="button" id="qacancel" data-i18n="cancel" hidden></button>
+      </div>
+      <p class="hint" id="qamsg"></p>
     </div>
     <div id="whisper-detail" hidden>
       <label for="whengine" data-i18n="wh_engine_label"></label>
@@ -1579,6 +1594,17 @@
     <select id="tr-model" aria-describedby="tr-modelinfo"></select>
     <p id="tr-modelinfo" class="card warn tr-why" hidden></p>
     <div class="row" id="tr-gotorow" hidden><button class="btn" id="tr-goto" type="button" data-i18n="tr_goto"></button></div>
+    <div id="opus-box" role="group" data-i18n-aria="tr_opus_group" hidden>
+      <p id="opus-credit" class="hint"></p>
+      <div class="row">
+        <button class="btn" id="opus-dl" type="button" data-i18n="tr_opus_dl"></button>
+        <progress id="opus-bar" max="100" value="0" data-i18n-aria="dl_progress" hidden></progress>
+        <span id="opus-pct" class="hint"></span>
+        <button class="btn sec sm" id="opus-cancel" type="button" data-i18n="cancel" hidden></button>
+        <button class="btn sec sm" id="opus-del" type="button" data-i18n="tr_opus_del" hidden></button>
+      </div>
+      <p id="opus-msg" class="hint"></p>
+    </div>
     <p id="tr-why" class="card warn tr-why" hidden></p>
     <div class="tr-langs">
       <div><label for="tr-src" data-i18n="tr_from"></label><select id="tr-src"></select></div>
@@ -1666,6 +1692,7 @@ function loadLang(code, done) {
 <script src="/scores.js"></script>
 <script src="/tried.js"></script>
 <script src="/translate-models.js"></script>
+<script src="/opus-mt.js"></script>
 <script src="/speak.js"></script>
 <script src="/quantize.js"></script>
 <script>
@@ -2294,6 +2321,7 @@ async function pollDownloads() {
     for (const p of list) if (p.state === "done" && prev[p.id] && prev[p.id].state === "running") { if (p.kind === "engine") await loadSys(); else if (p.kind === "cuda-engine") { await loadSys(); await loadCuda(); } else if (p.kind.startsWith("whisper")) await loadWhisper(); else if (p.kind === "quantize" || p.kind === "convert" || p.kind === "hf") await loadModelsOnly(); else await loadCatalog(); }
     if (changed) { renderSetup(); renderCatalog(); renderWhisper(); renderCuda(); }
     qzSync(); renderMyModels(); renderHfJobs();
+    if ($("trdlg").open) OpusMt.sync(trModel(), DL, TR.running);
   } catch {}
 }
 setInterval(pollDownloads, 1000);
@@ -3059,8 +3087,9 @@ function renderWhisper() {
   const on = $("txeng").value === "whisper";
   $("whisper-detail").hidden = !on;
   // the audio detail is a setting of the audio models of the own engine: it does not apply to Whisper
-  for (const id of ["adlabel", "audiodetail", "adhint"]) $(id).hidden = on || $("txeng").value === "cohere";
+  for (const id of ["adlabel", "audiodetail", "adhint"]) $(id).hidden = !["auto", "voxtral"].includes($("txeng").value);
   if (typeof Cohere === "object") Cohere.render(WH, DL);
+  if (typeof QwenAsr === "object") QwenAsr.render(WH, DL);
   if (!on || !WH) return;
   const eng = DL["whisper-engine"], sel = $("whmodel"), want = sel.value || SETTINGS.whisper_model || "";
   const label = (m) => fmt(t("wh_m_" + m.id), { size: fmtSize(m.size) }) + (m.installed ? " · " + t("cat_have") : "");
@@ -4303,6 +4332,7 @@ function trWhy() {
   if (!TRM.list) return "";
   if (!TRM.list.length) return t("tr_nomodels");
   const m = trModel();
+  if (m && !m.installed && m.opus) return OpusMt.why(m);
   if (m && !m.installed) return fmt(t("tr_notinst"), { name: m.name, size: fmtGB(m.size) });
   return "";
 }
@@ -4329,12 +4359,13 @@ function trFillLangs() {
   let saved = ""; try { saved = localStorage.getItem("buriti-tr-tgt") || ""; } catch {}
   const m = trModel(), tiers = m && m.tiers;
   const tierOf = (c) => (tiers && tiers[c] ? tiers[c].tier : null);
-  const langs = TrSeq.langs(m, TR_LANGS), known = (c) => langs.some((l) => l.code === c); // a dedicated model lists only the languages it has
-  const sorted = [...langs].sort((a, b) => trOwnName(a).localeCompare(trOwnName(b), LANG));
+  // a dedicated model lists only the languages it has, and may read others than it writes
+  const sort = (l) => [...l].sort((a, b) => trOwnName(a).localeCompare(trOwnName(b), LANG)), from = sort(TrSeq.langs(m, TR_LANGS, "src")), to = sort(TrSeq.langs(m, TR_LANGS));
+  const reads = (c) => from.some((l) => l.code === c), known = (c) => to.some((l) => l.code === c);
   const short = { well: "tr_t_well", less: "tr_t_less", none: "tr_t_none" };
   const opt = (l) => { const tr = tierOf(l.code); return new Option(trLabel(l) + (short[tr] ? " - " + t(short[tr]) : ""), l.code); };
   // with a table: grouped by published accuracy (text labels, never colour alone); without one: one flat list
-  const fill = (sel, first) => {
+  const fill = (sel, first, sorted) => {
     const nodes = first ? [first] : [];
     if (!tiers) nodes.push(...sorted.map(opt));
     else for (const [tr, key] of [["reference", "tr_g_ref"], ["well", "tr_g_well"], ["less", "tr_g_less"], ["none", "tr_g_none"]]) {
@@ -4343,10 +4374,10 @@ function trFillLangs() {
     }
     sel.replaceChildren(...nodes);
   };
-  fill($("tr-src"), new Option(t("tr_auto"), "auto"));
-  fill($("tr-tgt"), null);
-  $("tr-src").value = known(keep.src) ? keep.src : "auto";
-  $("tr-tgt").value = (TR.picked && known(keep.tgt) && keep.tgt) || (known(saved) ? saved : known(trOfInterface(LANG)) ? trOfInterface(LANG) : "en");
+  fill($("tr-src"), new Option(t("tr_auto"), "auto"), from);
+  fill($("tr-tgt"), null, to);
+  $("tr-src").value = reads(keep.src) ? keep.src : "auto";
+  $("tr-tgt").value = (TR.picked && known(keep.tgt) && keep.tgt) || (known(saved) ? saved : known(trOfInterface(LANG)) ? trOfInterface(LANG) : known("en") || !to.length ? "en" : to[0].code);
 }
 function trCount() {
   const n = $("tr-text").value.length, c = $("tr-count");
@@ -4384,7 +4415,8 @@ function trSync() {
   if (w.textContent !== why) { w.textContent = why; if (why && TR.why !== why) announce(why); }
   TR.why = why; w.hidden = !why;
   const m = trModel(), missing = !!why && !!m && !m.installed;
-  $("tr-gotorow").hidden = !missing;
+  $("tr-gotorow").hidden = !missing || !!m.opus; // an Opus-MT model is downloaded right here
+  OpusMt.sync(m, DL, TR.running);
   const go = $("tr-go");
   go.disabled = !!why;
   if (why) go.setAttribute("aria-describedby", "tr-modelinfo"); else go.removeAttribute("aria-describedby");
@@ -4683,6 +4715,7 @@ function applyLang() {
   if (typeof cmpRelang === "function") cmpRelang();
   if (typeof sheetsRelang === "function") sheetsRelang();
   if (typeof interpRelang === "function") interpRelang();
+  if (typeof forecastRelang === "function") forecastRelang();
   if (typeof macRelang === "function") macRelang();
   if (typeof loraRelang === "function") loraRelang();
   if (typeof mlxRelang === "function") mlxRelang();
@@ -5340,6 +5373,7 @@ applyLang(); tab("chat");
 <script src="/compare.js"></script>
 <script src="/sheets.js"></script>
 <script src="/interp.js"></script>
+<script src="/forecast.js"></script>
 <script src="/machines.js"></script>
 <script src="/chatio.js"></script>
 <script src="/lora.js"></script>
@@ -5347,6 +5381,7 @@ applyLang(); tab("chat");
 <script src="/evals.js"></script>
 <script src="/guard.js"></script>
 <script src="/cohere.js"></script>
+<script src="/qwenasr.js"></script>
 <script src="/autostart.js"></script>
 <script src="/api-files.js"></script>
 <script src="/connect.js"></script>

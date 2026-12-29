@@ -548,7 +548,11 @@ async fn translate_models_route_lists_models_with_state_and_tiers() {
     };
     let j = get("/api/translate/models").await;
     let m = &j["models"].as_array().unwrap();
-    assert_eq!(m.len(), 3, "{j}");
+    assert_eq!(m.len(), 3 + crate::translate_opus::MODELS.len(), "{j}");
+    // a71: the Opus-MT models come last, each with its own languages on each side
+    let o = m.iter().find(|x| x["id"] == "opus-mt-en-pt").unwrap();
+    assert!(o["seq2seq"] == true && o["installed"] == false && o["src_langs"] == json!(["en", "en-GB"]) && o["langs"] == json!(["pt-BR", "pt-PT"]) && o["weak_langs"].is_null());
+    assert!(o["opus"]["license"].as_str().unwrap().contains("CC-BY 4.0") && o["opus"]["job"] == "translate:opus-mt-en-pt" && m[0]["opus"].is_null() && m[0]["src_langs"].is_null());
     // a64: the encoder-decoder model says which languages it has and has no accuracy table
     assert_eq!((m[1]["id"].as_str(), m[1]["installed"].as_bool(), m[1]["seq2seq"].as_bool()), (Some("madlad400-3b-mt"), Some(false), Some(true)));
     assert!(m[1]["langs"].as_array().unwrap().iter().any(|l| l == "pt-BR") && m[1]["weak_langs"].as_array().unwrap().iter().any(|l| l == "pap") && m[1]["tiers"].is_null());
@@ -568,7 +572,7 @@ async fn translate_models_route_lists_models_with_state_and_tiers() {
     install_model(&r, "llama-3.2-1b.gguf");
     let j = get("/api/translate/models").await;
     let m = j["models"].as_array().unwrap();
-    assert_eq!(m.len(), 4, "{j}");
+    assert_eq!(m.len(), 4 + crate::translate_opus::MODELS.len(), "{j}");
     assert_eq!(m[0]["installed"], true);
     assert_eq!((m[1]["id"].as_str(), m[1]["installed"].as_bool()), (Some("madlad400-3b-mt"), Some(false)));
     assert_eq!(m[3]["id"], "other-TranslateGemma-12b.gguf");
@@ -593,6 +597,47 @@ async fn a64_mt_the_route_sends_the_plain_text_to_the_dedicated_model() {
             assert_eq!(tf.asked.lock().unwrap().last().unwrap().0, vec![(role.to_string(), "How are you?".to_string())]);
         }
         assert!(r.fake.asked.lock().unwrap().is_empty(), "the CHAT engine was used by a translation");
+    })
+    .await
+    .expect("timed out");
+}
+
+/// a71: an Opus-MT model gets the plain text too, with four beams unless the request says otherwise, and only in its own direction; its download
+/// and its removal are the owner's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a71_opus_the_route_sends_the_text_in_the_direction_of_the_model() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let _ram = RamGuard::roomy();
+        let r = rig(Bug::None).await;
+        let tf = translator_fake(&r, false);
+        let ask = |source: &str, target: &str, beams: Option<u64>| json!({ "model": "opus-mt-en-pt", "source": source, "target": target, "text": " How are you? ", "beams": beams });
+        let (code, body) = translate(r.port, Some("t"), None, &ask("en", "pt-BR", None)).await.unwrap();
+        assert!(code == 404 && body.contains("err_opus_not_installed"), "{code} {body}");
+        let file = crate::translate_opus::find("opus-mt-en-pt").unwrap().file();
+        std::fs::create_dir_all(r.dir.join("models/translate/opus-mt-en-pt")).unwrap();
+        install_model(&r, &file);
+        for (s, t) in [("pt-BR", "en"), ("es", "pt-BR"), ("en", "es")] {
+            let (code, body) = translate(r.port, Some("t"), None, &ask(s, t, None)).await.unwrap();
+            assert!(code == 400 && body.contains("err_tr_lang_model"), "{s} -> {t}: {code} {body}");
+        }
+        assert!(tf.asked.lock().unwrap().is_empty(), "a refused request reached the engine");
+        for (s, beams, role) in [("en", None, "translate:pt-PT:4"), ("auto", Some(1), "translate:pt-PT:1")] {
+            let (code, body) = translate(r.port, Some("t"), None, &ask(s, "pt-PT", beams)).await.unwrap();
+            assert_eq!(code, 200, "{body}");
+            assert_eq!(tf.asked.lock().unwrap().last().unwrap().0, vec![(role.to_string(), "How are you?".to_string())]);
+        }
+        let act = |what: &str, id: &str| client().post(format!("http://127.0.0.1:{}/api/translate/opus/{what}", r.port)).header("X-Buriti-Token", "t").json(&json!({ "id": id })).send();
+        assert_eq!(act("download", "../x").await.unwrap().status().as_u16(), 404, "only the models of the list");
+        // the stream of the last answer may end a moment after the page read it: the translator is free again soon
+        let mut code = 409;
+        for _ in 0..100 {
+            code = act("delete", "opus-mt-en-pt").await.unwrap().status().as_u16();
+            if code != 409 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(code == 200 && !r.dir.join("models/translate/opus-mt-en-pt").exists(), "{code}");
     })
     .await
     .expect("timed out");

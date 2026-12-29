@@ -15,11 +15,15 @@ use futures_util::{stream, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::{run, t5::T5};
+use super::{
+    marian::{self, Marian},
+    run::{self, Seq2Seq},
+    t5::{self, T5},
+};
 use crate::{
     config::{Paths, Settings},
     engine::{ByteStream, ChatRequest, CompletionRequest, Engine, EngineStatus},
-    native::NativeEngine,
+    native::{gguf::Gguf, NativeEngine},
 };
 
 /// The role of the only message such a model takes: `translate:<language code>[:<beams>]`, with the plain text as content.
@@ -36,8 +40,21 @@ fn parse_role(role: &str) -> Option<(&str, usize)> {
     Some((code, beams.clamp(1, run::MAX_BEAMS)))
 }
 
+/// True when the file is a model of this module (only its header is read).
+pub fn is_seq2seq_file(path: &std::path::Path) -> bool {
+    Gguf::open_header(path).is_ok_and(|g| t5::supports(&g) || marian::supports(&g))
+}
+
+/// Loads either family.
+pub fn load_model(path: &std::path::Path) -> Result<Box<dyn Seq2Seq>, String> {
+    if Gguf::open_header(path).is_ok_and(|g| marian::supports(&g)) {
+        return Ok(Box::new(Marian::load(path)?));
+    }
+    Ok(Box::new(T5::load(path)?))
+}
+
 struct Loaded {
-    model: T5,
+    model: Box<dyn Seq2Seq>,
     pool: rayon::ThreadPool,
 }
 
@@ -63,7 +80,7 @@ fn chunk(delta: Value, finish: Option<&str>) -> Value {
 }
 
 /// One translation as a stream of events; `send` returns false when the reader went away.
-pub fn answer(model: &T5, code: &str, beams: usize, text: &str, send: &mut dyn FnMut(Bytes) -> bool, gone: &dyn Fn() -> bool) {
+pub fn answer(model: &dyn Seq2Seq, code: &str, beams: usize, text: &str, send: &mut dyn FnMut(Bytes) -> bool, gone: &dyn Fn() -> bool) {
     let r = model.translate(code, text, beams, &mut |e| match e {
         run::Ev::Text("") => !gone(),
         run::Ev::Text(t) => send(event(&chunk(json!({ "content": t }), None))),
@@ -99,7 +116,7 @@ impl Seq2SeqEngine {
         let (state, epoch) = (self.state.clone(), self.epoch.clone());
         tokio::task::spawn_blocking(move || {
             let t0 = std::time::Instant::now();
-            let res = T5::load(&path).and_then(|model| {
+            let res = load_model(&path).and_then(|model| {
                 let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| format!("thread pool: {e}"))?;
                 Ok(Loaded { model, pool })
             });
@@ -156,7 +173,7 @@ impl Engine for Seq2SeqEngine {
         let (tx, mut rx) = mpsc::channel::<Bytes>(64);
         tokio::task::spawn_blocking(move || {
             let gone = || tx.is_closed();
-            loaded.pool.install(|| answer(&loaded.model, &code, beams, &msg.content, &mut |b| tx.blocking_send(b).is_ok(), &gone));
+            loaded.pool.install(|| answer(&*loaded.model, &code, beams, &msg.content, &mut |b| tx.blocking_send(b).is_ok(), &gone));
         });
         Ok(Box::pin(stream::poll_fn(move |cx| rx.poll_recv(cx)).map(Ok::<Bytes, Box<dyn std::error::Error + Send + Sync>>)))
     }
@@ -199,7 +216,7 @@ impl Engine for TranslationEngine {
 
     async fn start(&self, s: &Settings) -> Result<(), String> {
         let path = s.model_file(&self.paths)?;
-        let seq = tokio::task::spawn_blocking(move || super::t5::is_seq2seq_file(&path)).await.unwrap_or(false);
+        let seq = tokio::task::spawn_blocking(move || is_seq2seq_file(&path)).await.unwrap_or(false);
         if seq {
             if self.native_up.swap(false, Ordering::SeqCst) {
                 self.native.stop().await;

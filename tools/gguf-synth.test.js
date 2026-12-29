@@ -4,6 +4,7 @@
 // own reader) must also accept them. Planted bugs: BURITI_PLANT_A24_SYNTH=1..6 (writer) and BURITI_PLANT_A24_RANGE=1..3 (slicer); every
 // one must make a check fail. They are exercised here through the `plant` option, which is the same switch as the env variable.
 // Run: node --test tools/gguf-synth.test.js   (exported: the table and the fixtures are exported too)
+require("./lib-test-temp.js"); // its own temporary folder, removed at the end
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');

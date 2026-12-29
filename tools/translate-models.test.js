@@ -9,6 +9,8 @@ const BASE = [{ code: "en" }, { code: "pt-BR" }, { code: "pt-PT" }, { code: "xx"
 const mt = { seq2seq: true, langs: ["en", "pt-BR", "pt-PT", "om", "pap"], weak_langs: ["om", "pap"] };
 // Hy-MT3 (a70): its own list too, but a chat model (`seq2seq` false, `plain` true)
 const hy = { seq2seq: false, plain: true, langs: ["en", "pt-BR", "pt-PT", "fr", "fr-CA", "nb"], weak_langs: null };
+// Opus-MT (a71): reads other languages than it writes
+const opus = { seq2seq: true, langs: ["pt-BR", "pt-PT"], src_langs: ["en"], weak_langs: null, opus: { download: 5e7 } };
 const chat = { seq2seq: false, langs: null, weak_langs: null };
 
 function rules(T) {
@@ -18,6 +20,9 @@ function rules(T) {
   assert.deepEqual(codes(hy), ["en", "pt-BR", "pt-PT", "nb"], "what Hy-MT3 has, plus its extra ones");
   assert.deepEqual(T.notes(hy, "en", "nb"), [{ key: "tr_hymt_note" }]);
   assert.ok(T.sameLang(hy, "pt-PT", "pt-BR") && T.sameLang(hy, "fr", "fr-CA") && !T.sameLang(hy, "en", "nb") && !T.sameLang(mt, "fr", "fr-CA"));
+  assert.deepEqual([codes(opus), T.langs(opus, BASE, "src").map((l) => l.code), T.langs(mt, BASE, "src").length], [["pt-BR", "pt-PT"], ["en"], 5], "each side of an Opus-MT model has its own list");
+  assert.deepEqual([T.notes(opus, "en", "pt-BR"), T.notes({ ...opus, opus: { download: 9e8 } }, "en", "pt-BR")], [[{ key: "tr_opus_note" }, { key: "tr_opus_tiny" }], [{ key: "tr_opus_note" }]]);
+  assert.ok(T.sameLang(opus, "fr", "fr-CA") && T.sameLang(opus, "pt-PT", "pt-BR") && !T.sameLang(opus, "en", "pt-BR"));
   assert.deepEqual(codes(null), BASE.map((l) => l.code));
   assert.deepEqual(T.notes(mt, "en", "pt-BR"), [{ key: "tr_seq_note" }]);
   assert.deepEqual(T.notes(mt, "om", "pap").map((n) => n.code), [undefined, "om", "pap"]);
@@ -35,6 +40,11 @@ test("broken copies are noticed", () => {
     ["if (!model || !model.langs) return base;", "if (!model) return base;"],
     ["if (!model || !model.langs) return base;", "if (!model || !model.seq2seq) return base;"],
     ["if (model.plain) return", "if (model.nothing) return"],
+    ["(side === \"src\" && model.src_langs) || ", ""],
+    ["side === \"src\" && ", ""],
+    ["if (model.opus) return", "if (model.nothing) return"],
+    ["model.opus.download < 100e6", "model.opus.download"],
+    ["model.opus ? SAME_PLAIN : ", ""],
     ["model.plain ? SAME_PLAIN : ", ""],
     [", [\"fr\", \"fr-CA\"]]", "]"],
     ["[...base, ...EXTRA].filter((l) => has.has(l.code))", "[...base, ...EXTRA]"],

@@ -19,6 +19,9 @@ pub(crate) mod gpu_split;
 #[path = "gpu_split_tests.rs"]
 mod gpu_split_tests;
 #[cfg(test)]
+#[path = "expert_split_tests.rs"]
+mod expert_split_tests;
+#[cfg(test)]
 #[path = "stage_tests.rs"]
 pub(crate) mod stage_tests;
 // Loader smoke test over the synthetic mini models of tools/gguf-synth.js (a24, item 11).
@@ -102,6 +105,15 @@ pub(crate) mod gemma4_tests;
 #[cfg(test)]
 #[path = "new_arch_tests.rs"]
 mod new_arch_tests;
+// Mellum 2.1 (a71, experimental): layer kinds, refusals and chat history of the architecture, and its tests
+#[path = "mellum.rs"]
+pub(crate) mod mellum;
+#[cfg(test)]
+#[path = "a71_moe_kit.rs"]
+mod a71_moe_kit;
+#[cfg(test)]
+#[path = "mellum_tests.rs"]
+mod mellum_tests;
 // Hunyuan dense (Hy-MT3 1.8B, a70): the plan of the architecture and its tests
 #[path = "hunyuan.rs"]
 pub(crate) mod hunyuan;
@@ -879,7 +891,7 @@ impl Model {
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
         super::hadamard::check_arch(&g, &arch)?;
-        let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "mistral4" || arch == "laguna" || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer" || arch == "inkling2" || arch == "inkling2_loop") && too_big_to_copy(g.mmap.len());
+        let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "mistral4" || arch == "laguna" || arch == mellum::ARCH || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer" || arch == "inkling2" || arch == "inkling2_loop") && too_big_to_copy(g.mmap.len());
         if repack && by_size {
             eprintln!("[native] not repacking the weights: the model file is larger than half of the RAM. The model runs from the file, more slowly.");
         }
@@ -892,6 +904,10 @@ impl Model {
         }
         if arch == "laguna" {
             return lag::load(g, repack);
+        }
+        // MiniCPM5 15B-A2.5B (a71, experimental): the Laguna forward pass with a sigmoid gate per element, its own loader
+        if arch == "minicpm5_moe" {
+            return lag::mc5::load(g, repack);
         }
         if arch == "gemma4" {
             return gemma4::load(g, repack);
@@ -947,6 +963,8 @@ impl Model {
             "llama" => true,
             // MoE: OLMoE e Qwen3-MoE usam o RoPE "NeoX" e o Granite-MoE o de pares adjacentes (conferido no llama.cpp b12606)
             "olmoe" | "qwen3moe" => false,
+            // Mellum 2.1 (a71, experimental): NeoX pairs, YaRN on the full layers only (`mellum.rs`)
+            mellum::ARCH => false,
             // gpt-oss (D171): NeoX pairs with YaRN
             "gpt-oss" => false,
             "granitemoe" | "granite" => true,
@@ -964,7 +982,7 @@ impl Model {
                 return Err(crate::errcode::coded(
                     "err_arch",
                     &[&arch],
-                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granite, granitemoe, smollm3, nanbeige, hunyuan-dense, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa, glm5-next, and bailingmoe3, muse-glimmer and deepseek41 (experimental)). Use the llama.cpp engine."),
+                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granite, granitemoe, smollm3, nanbeige, hunyuan-dense, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa, glm5-next, and bailingmoe3, muse-glimmer, mellum, minicpm5_moe and deepseek41 (experimental)). Use the llama.cpp engine."),
                 ))
             }
         };
@@ -1081,7 +1099,9 @@ impl Model {
         } else {
             Vec::new()
         };
-        let qwen_moe = arch == "qwen3moe";
+        // Mellum 2.1 (a71): the Qwen3-MoE layer with sliding and full layers; the layer kinds and the refusals are in `mellum.rs`
+        let mellum_plan = if arch == mellum::ARCH { Some(mellum::plan(&g, n_layer)?) } else { None };
+        let qwen_moe = arch == "qwen3moe" || mellum_plan.is_some();
         // gpt-oss (D171): MoE with biases, sinks and YaRN; its forward pass lives in `gptoss/oss.rs`
         let is_oss = arch == "gpt-oss";
         let moe_arch = granite_moe || qwen_moe || is_oss || arch == "olmoe";
@@ -1148,7 +1168,7 @@ impl Model {
         // Phi-3: janela deslizante em TODAS as camadas (`sliding_window`, 2047 no mini-4k). O RoPE com
         // `longrope` (Phi-3.5, Phi-4-mini) ainda não é suportado: recusa em vez de rodar errado.
         let phi3 = arch == "phi3";
-        let window = if phi3 || is_oss || is_muse { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize } else { window };
+        let window = if phi3 || is_oss || is_muse || mellum_plan.is_some() { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize } else { window };
         // Phi-3 keeps the window of its config, as Transformers does; llama.cpp b12606 turns it off (PR 13676). Only Phi-3 mini 4k
         // (2047) is affected (D430).
         #[cfg(test)]
@@ -1243,6 +1263,9 @@ impl Model {
                 moe,
                 muse: muse_layer,
             };
+            if let Some(pl) = &mellum_plan {
+                (l.swa, l.local) = pl.kind(i);
+            }
             if is_muse {
                 let sliding = muse_sliding[i];
                 l.swa = sliding;
@@ -1390,6 +1413,9 @@ impl Model {
         let inv_freq_local: Vec<f32> = if gemma {
             let theta_local = g.f64(&key("rope.freq_base_swa")).unwrap_or(10000.0) as f32;
             (0..half).map(|i| theta_local.powf(-(2.0 * i as f32) / n_rot as f32)).collect()
+        } else if let Some(pl) = &mellum_plan {
+            // the sliding layers rotate without YaRN
+            pl.local_freqs(n_rot, theta)
         } else {
             inv_freq.clone()
         };
@@ -1527,6 +1553,15 @@ impl Model {
     /// Values an image vector must carry: `n_embd`, plus one `n_embd` part per DeepStack layer.
     pub fn image_input_dim(&self) -> usize {
         self.cfg.n_embd * (1 + self.mrope.as_ref().map_or(0, |m| m.n_deepstack))
+    }
+
+    /// The rotation magnitude of the layers with `local` RoPE: Gemma 3 uses the same one everywhere, Mellum's sliding layers have no YaRN (1).
+    fn local_mscale(&self) -> f32 {
+        if self.cfg.gelu || mellum::plant(2) {
+            self.cfg.rope_mscale
+        } else {
+            1.0
+        }
     }
 
     /// Frequências do RoPE das camadas globais: com `longrope`, o conjunto `long` quando o contexto
@@ -1797,8 +1832,8 @@ impl Model {
         if self.nc.is_some() {
             return Err("embeddings are not supported for Mistral 5 Nano in the own engine".into());
         }
-        if self.lag.is_some() {
-            return Err("embeddings are not supported for Laguna in the own engine".into());
+        if let Some(l) = &self.lag {
+            return Err(format!("embeddings are not supported for {} in the own engine", l.family()));
         }
         if self.g4.is_some() {
             return Err("embeddings are not supported for Gemma 4 in the own engine".into());
@@ -1848,8 +1883,8 @@ impl Model {
         if self.nc.is_some() {
             return Err("Mistral 5 Nano");
         }
-        if self.lag.is_some() {
-            return Err("Laguna");
+        if let Some(l) = &self.lag {
+            return Err(l.family());
         }
         if self.g4.is_some() {
             return Err("Gemma 4");
@@ -1973,6 +2008,7 @@ impl Model {
         let m = c.rope_mscale;
         let inv_g = self.inv_global(ctx);
         let has_local = self.layers.iter().any(|l| l.local);
+        let ml = self.local_mscale();
         let mut cs = vec![(0f32, 0f32); n * half];
         let mut cs_local = vec![(0f32, 0f32); if has_local { n * half } else { 0 }]; // camadas locais (Gemma 3)
         for i in 0..n {
@@ -1985,7 +2021,7 @@ impl Model {
                 cs[i * half + j] = (s1 * m, c1 * m);
                 if has_local {
                     let (s2, c2) = rope_sin_cos((start + i) as f32 * self.inv_freq_local[j]);
-                    cs_local[i * half + j] = (s2 * m, c2 * m);
+                    cs_local[i * half + j] = (s2 * ml, c2 * ml);
                 }
             }
         }
@@ -2504,12 +2540,12 @@ impl Model {
             if !l.k_norm.is_empty() && !l.norm_after_rope {
                 s.kk.chunks_mut(l.k_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
             }
-            let inv = if l.local { &self.inv_freq_local[..] } else { self.inv_global(ctx_cfg) };
+            let (inv, ms) = if l.local { (&self.inv_freq_local[..], self.local_mscale()) } else { (self.inv_global(ctx_cfg), c.rope_mscale) };
             for h in 0..(if l.nope { 0 } else { n_head }) {
                 let v = &mut s.q[h * hd..(h + 1) * hd];
                 match &mrope {
                     Some(cs) => rope_cs(v, cs, c.rope_norm),
-                    None => rope(v, pos, inv, c.rope_norm, c.rope_mscale),
+                    None => rope(v, pos, inv, c.rope_norm, ms),
                 }
             }
             mistral3::scale_q(&mut s.q, self.attn_temp, pos);
@@ -2517,7 +2553,7 @@ impl Model {
                 let v = &mut s.kk[h * hd..(h + 1) * hd];
                 match &mrope {
                     Some(cs) => rope_cs(v, cs, c.rope_norm),
-                    None => rope(v, pos, inv, c.rope_norm, c.rope_mscale),
+                    None => rope(v, pos, inv, c.rope_norm, ms),
                 }
             }
             if l.norm_after_rope {
@@ -4010,6 +4046,10 @@ impl Model {
         if self.layers.iter().any(|l| l.norm_after_rope) {
             return Err("Hunyuan (Hy-MT3) models run on the CPU only".into());
         }
+        // the GPU pass has one rotation magnitude for both kinds of layer
+        if self.gguf.meta.get("general.architecture").and_then(Value::as_str) == Some(mellum::ARCH) {
+            return Err("Mellum models run on the CPU only".into());
+        }
         if self.loop_plan().1 > 1 {
             return Err("Nanbeige (looped layers) runs on the CPU only".into());
         }
@@ -4029,8 +4069,8 @@ impl Model {
         if self.ds2.is_some() {
             return Err("DeepSeek-V2 models (MLA attention) run on the CPU only".into());
         }
-        if self.lag.is_some() {
-            return Err("Laguna models run on the CPU only".into());
+        if let Some(l) = &self.lag {
+            return Err(format!("{} models run on the CPU only", l.family()));
         }
         if self.bl3.is_some() {
             return Err("Ling (bailingmoe3) models run on the CPU only".into());

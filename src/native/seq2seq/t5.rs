@@ -88,15 +88,15 @@ pub struct T5 {
 
 /// Keys and values of the source text, one pair per decoder layer: computed once per sentence.
 pub struct Cross {
-    n: usize,
-    kv: Vec<(Vec<f32>, Vec<f32>)>,
+    pub(super) n: usize,
+    pub(super) kv: Vec<(Vec<f32>, Vec<f32>)>,
 }
 
 /// Keys and values of the tokens already decoded.
 #[derive(Clone)]
 pub struct SelfCache {
-    n: usize,
-    kv: Vec<(Vec<f32>, Vec<f32>)>,
+    pub(super) n: usize,
+    pub(super) kv: Vec<(Vec<f32>, Vec<f32>)>,
 }
 
 impl SelfCache {
@@ -108,7 +108,7 @@ impl SelfCache {
 
 /// The relative position bias: the table `[bucket][head]` and the bucket of a (query, key) pair.
 #[derive(Clone, Copy)]
-struct Bias<'a> {
+pub(super) struct Bias<'a> {
     table: &'a [f32],
     of: &'a (dyn Fn(usize, usize) -> usize + Sync),
 }
@@ -116,11 +116,6 @@ struct Bias<'a> {
 /// True when the GGUF is an encoder-decoder T5 with a SentencePiece unigram tokenizer.
 pub fn supports(g: &Gguf) -> bool {
     g.meta.get("general.architecture").and_then(Value::as_str) == Some("t5") && g.meta.get("tokenizer.ggml.model").and_then(Value::as_str) == Some("t5")
-}
-
-/// The same question for a file on disk (only its header is read).
-pub fn is_seq2seq_file(path: &std::path::Path) -> bool {
-    Gguf::open_header(path).is_ok_and(|g| supports(&g))
 }
 
 impl T5 {
@@ -371,43 +366,50 @@ impl T5 {
     /// `T5Attention.forward`: softmax of `q . k + bias`, without scaling. Query `i` sees the keys `0..limit(i)`.
     fn attention(&self, q: &[f32], k: &[f32], v: &[f32], nq: usize, limit: &(dyn Fn(usize) -> usize + Sync), bias: Option<Bias>) -> Vec<f32> {
         let (nh, hd) = (self.cfg.n_head, self.cfg.head_dim);
-        let inner = nh * hd;
         let scale = if plant(6) { 1.0 / (hd as f32).sqrt() } else { 1.0 }; // planted 6: T5 does not scale
-        let mut out = vec![0f32; nq * inner];
-        // one task per (query, head): a cached step has one query and still uses every thread
-        out.par_chunks_mut(hd).enumerate().for_each(|(t, o)| {
-            let (i, h) = (t / nh, t % nh);
-            let qi = &q[t * hd..(t + 1) * hd];
-            let keys = limit(i);
-            let mut sc = vec![0f32; keys];
-            let mut max = f32::NEG_INFINITY;
-            for (j, s) in sc.iter_mut().enumerate() {
-                let at = j * inner + h * hd;
-                *s = dot_f32(qi, &k[at..at + hd]) * scale + bias.map_or(0.0, |b| b.table[(b.of)(i, j) * nh + h]);
-                max = max.max(*s);
-            }
-            let mut sum = 0f64;
-            for s in sc.iter_mut() {
-                *s = (*s - max).exp();
-                sum += f64::from(*s);
-            }
-            let inv = (1.0 / sum) as f32;
-            for (j, s) in sc.iter().enumerate() {
-                let (p, at) = (s * inv, j * inner + h * hd);
-                for (a, b) in o.iter_mut().zip(&v[at..at + hd]) {
-                    *a += p * b;
-                }
-            }
-        });
-        out
+        attend(q, k, v, nq, (nh, hd), scale, limit, bias)
     }
 }
 
-fn add(x: &mut [f32], y: &[f32]) {
+/// Softmax of `q . k * scale + bias` over the keys `0..limit(i)` of query `i`, times `v`; `heads` = (number, size). Shared with Marian.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn attend(q: &[f32], k: &[f32], v: &[f32], nq: usize, heads: (usize, usize), scale: f32, limit: &(dyn Fn(usize) -> usize + Sync), bias: Option<Bias>) -> Vec<f32> {
+    let (nh, hd) = heads;
+    let inner = nh * hd;
+    let mut out = vec![0f32; nq * inner];
+    // one task per (query, head): a cached step has one query and still uses every thread
+    out.par_chunks_mut(hd).enumerate().for_each(|(t, o)| {
+        let (i, h) = (t / nh, t % nh);
+        let qi = &q[t * hd..(t + 1) * hd];
+        let keys = limit(i);
+        let mut sc = vec![0f32; keys];
+        let mut max = f32::NEG_INFINITY;
+        for (j, s) in sc.iter_mut().enumerate() {
+            let at = j * inner + h * hd;
+            *s = dot_f32(qi, &k[at..at + hd]) * scale + bias.map_or(0.0, |b| b.table[(b.of)(i, j) * nh + h]);
+            max = max.max(*s);
+        }
+        let mut sum = 0f64;
+        for s in sc.iter_mut() {
+            *s = (*s - max).exp();
+            sum += f64::from(*s);
+        }
+        let inv = (1.0 / sum) as f32;
+        for (j, s) in sc.iter().enumerate() {
+            let (p, at) = (s * inv, j * inner + h * hd);
+            for (a, b) in o.iter_mut().zip(&v[at..at + hd]) {
+                *a += p * b;
+            }
+        }
+    });
+    out
+}
+
+pub(super) fn add(x: &mut [f32], y: &[f32]) {
     x.iter_mut().zip(y).for_each(|(a, b)| *a += b);
 }
 
-fn finite(v: &[f32]) -> Result<(), String> {
+pub(super) fn finite(v: &[f32]) -> Result<(), String> {
     if v.iter().all(|x| x.is_finite()) {
         Ok(())
     } else {

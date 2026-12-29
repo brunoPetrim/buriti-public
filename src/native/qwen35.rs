@@ -56,7 +56,7 @@ fn a40_plant_env() -> u32 {
     static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var("BURITI_PLANT_A40_CLEFBB").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
-/// `BURITI_PLANT_A39_QKVZ=<id>` (ids 390 to 393, only the fused `ssm_in` of Qwen3-Next; round a39): read once per process.
+/// `BURITI_PLANT_A39_QKVZ=<id>` (ids 390 to 393, the fused `ssm_in` of Qwen3-Next, round a39; 394 and 395, the merged Qwen3.5 tensors, round a71): read once per process.
 #[cfg(test)]
 fn a39_plant_env() -> u32 {
     static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -1023,12 +1023,33 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
                 }
                 Qkvz::Fused(w)
             } else {
-                Qkvz::Split { wqkv: t(&p("attn_qkv.weight"))?, wz: t(&p("attn_gate.weight"))? }
+                // the converter of llama.cpp b13683 writes the matrices that read the same input merged, one after the other: `[qkv | gate]`
+                let merged = p("attn_qkv_gate.weight");
+                if !interleave && g.tensors.contains_key(&merged) {
+                    let w = t(&merged)?;
+                    if w.cols != n_embd || w.rows != conv_dim + value_dim {
+                        return Err(err());
+                    }
+                    if planted(394) {
+                        Qkvz::Split { wqkv: w.slice_rows(value_dim, conv_dim), wz: w.slice_rows(0, value_dim) } // planted: the gate first
+                    } else {
+                        Qkvz::Split { wqkv: w.slice_rows(0, conv_dim), wz: w.slice_rows(conv_dim, value_dim) }
+                    }
+                } else {
+                    Qkvz::Split { wqkv: t(&p("attn_qkv.weight"))?, wz: t(&p("attn_gate.weight"))? }
+                }
             };
             let l = LinLayer {
                 qkvz,
                 ba: if interleave {
                     Ba::Fused(t(&p("ssm_ba.weight")).or_else(|_| t(&p("ssm_beta_alpha.weight")))?)
+                } else if g.tensors.contains_key(&p("ssm_beta_alpha.weight")) {
+                    let w = t(&p("ssm_beta_alpha.weight"))?; // `[beta | alpha]`, same converter
+                    if w.cols != n_embd || w.rows != 2 * h_v {
+                        return Err(err());
+                    }
+                    let (b, a) = if planted(395) { (h_v, 0) } else { (0, h_v) }; // planted: alpha first
+                    Ba::Split { beta: w.slice_rows(b, h_v), alpha: w.slice_rows(a, h_v) }
                 } else {
                     Ba::Split { beta: t(&p("ssm_beta.weight"))?, alpha: t(&p("ssm_alpha.weight"))? }
                 },

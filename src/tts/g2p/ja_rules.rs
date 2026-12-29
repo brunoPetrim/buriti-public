@@ -62,7 +62,7 @@ fn plant(_n: u32) -> bool {
 // ------------------------------------------------------------------------------ kana tables
 
 /// Katakana to hiragana; everything else unchanged.
-fn to_hira(c: char) -> char {
+pub(super) fn to_hira(c: char) -> char {
     let u = c as u32;
     if (0x30A1..=0x30F6).contains(&u) {
         return char::from_u32(u - 0x60).unwrap_or(c);
@@ -334,7 +334,7 @@ enum It {
 }
 
 /// Does the vowel `cur` (with no consonant) lengthen the previous vowel `prev`?
-fn continues_long(prev: u8, cur: u8) -> bool {
+pub(super) fn continues_long(prev: u8, cur: u8) -> bool {
     cur == prev || (prev == b'o' && cur == b'u') || (prev == b'e' && cur == b'i')
 }
 

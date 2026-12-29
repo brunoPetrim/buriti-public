@@ -60,6 +60,7 @@ mod grammar;
 mod hf;
 mod helpme;
 mod imagegen;
+mod forecast; // the next values of a spreadsheet column, with Chronos-3 in the own engine (a71)
 mod diar; // who spoke when: segmentation, speaker vectors and clustering in the own engine (a70)
 mod imgtools; // background removal (U2-Netp) and upscaling (Real-ESRGAN) in the own engine (a56)
 mod videogen;
@@ -153,6 +154,7 @@ mod tray_mac;
 mod translate;
 mod translate_hymt;
 mod translate_langs;
+mod translate_opus; // the Opus-MT models of the Translate window (a71)
 mod translate_tiers;
 mod translate_tiers_data;
 mod translate_typed;

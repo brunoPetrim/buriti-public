@@ -114,6 +114,17 @@
       "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
     },
     {
+      "id": "granite-4.2-8b", "name": "Granite 4.2 8B (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: the smaller Granite 4.2 3B has the same architecture, tokenizer and chat format and was compared with llama.cpp, but nobody at Buriti ran this 5.3 GB file yet. IBM's mid-size Granite 4.2 (8B, 128k context) with a thinking mode, built for reasoning, code and tool calling in 12 tested languages. Computers with 8 GB of memory are the minimum, with little else open.",
+      "file": "granite-4.2-8b-Q4_K_M.gguf",
+      "url": "https://huggingface.co/ibm-granite/granite-4.2-8b-GGUF/resolve/main/granite-4.2-8b-Q4_K_M.gguf",
+      "size": 5347917952, "sha256": "16a9369d0805f80b7377d25d87f937a90c05dc04ad79173a52001e42c9aab311", "min_ram_gb": 8,
+      "native": false, "provider": "IBM", "released": "2026-08", "params": "8B", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "12",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "a71: header read by range on 2026-12-28 (granite, 40 layers, 8 KV heads of 128, all scales 1, pre granite-docling); its chat template is byte for byte tools/fixtures/templates/granite-4.2.jinja."
+    },
+    {
       "id": "smollm3-3b", "name": "SmolLM3 3B (Q4_K_M)",
       "desc": "Hugging Face's SmolLM3 (3B, 64k context, 128k with YaRN) with /think and /no_think modes. Six languages natively. Tool calls work on the own engine (the prompt follows the model's template; the call is not forced, so a small model can still get the format wrong).",
       "file": "SmolLM3-Q4_K_M.gguf",
@@ -225,6 +236,61 @@
       "native": false, "provider": "Mistral AI", "released": "2026-12", "params": "95B (7B active)", "ctx_k": 1024,
       "license": "Mistral 5 Ecosystem Open-Weight License", "non_commercial": false, "langs": "",
       "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "mistral-small-4-119b-iq1m", "name": "Mistral Small 4 119B (UD-IQ1_M, very large)",
+      "desc": "LARGE: a 32.3 GB file; it needs about 36 GB of RAM and does not fit a 16 GB or 32 GB computer. EXPERIMENTAL on the own engine: only cuts of two to five of its 36 layers were compared with llama.cpp (the same first choice in 4 of 4 texts); nobody ran the whole file, so answers may be wrong. Mistral Small 4 (119 billion parameters, about 6.5 billion work on each token): chat, code and reasoning in 24 languages, 256k context. This is the smallest quantization, less than 2 bits per weight: expect a clear loss of quality. Images are not available on the own engine. Apache 2.0 licence, no limit on use.",
+      "file": "Mistral-Small-4-119B-2603-UD-IQ1_M.gguf",
+      "url": "https://huggingface.co/unsloth/Mistral-Small-4-119B-2603-GGUF/resolve/main/Mistral-Small-4-119B-2603-UD-IQ1_M.gguf",
+      "size": 32306941632, "sha256": "40fcdee4869110938638c6b8bac253f442b196518d4623f4afdf4b885cd961c7", "min_ram_gb": 36,
+      "native": false, "provider": "Mistral AI", "released": "2026-03", "params": "119B (6.5B active)", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "24",
+      "english_best": false, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "a71 (ROADMAP 124): the quantization the layer cuts of rounds a54 and a56 were made from. The header says 1048576 of context, the card 256k."
+    },
+    {
+      "id": "mellum2.1-12b-a2.5b", "name": "Mellum 2.1 12B-A2.5B Thinking (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: nobody ran the whole file in Buriti, so answers may be wrong. Mellum 2.1 by JetBrains is a model for code: 12 billion parameters, about 2.5 billion work on each token, with a thinking mode and tool calls, 131k context. English and programming languages. It needs about 12 GB of RAM. Apache 2.0 licence.",
+      "file": "Mellum2.1-12B-A2.5B-Thinking-Q4_K_M.gguf",
+      "url": "https://huggingface.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF/resolve/main/Mellum2.1-12B-A2.5B-Thinking-Q4_K_M.gguf",
+      "size": 8071295264, "sha256": "ecc4d5b8107fc219e23c494b2d107552137637b6c6002ee713e0ba8af7fa2755", "min_ram_gb": 12,
+      "native": false, "provider": "JetBrains", "released": "2026-10", "params": "12B (2.5B active)", "ctx_k": 128,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": true, "coding": true, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "a71: architecture mellum, written from the llama.cpp source"
+    },
+    {
+      "id": "minicpm5-15b-a2.5b", "name": "MiniCPM 5 15B-A2.5B (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: nobody ran the whole file in Buriti, so answers may be wrong. MiniCPM 5 by OpenBMB as a mixture of experts: 15 billion parameters, about 2.5 billion work on each token, for general chat, with a thinking mode and tool calls, 524k context. English and Chinese. It needs about 12 GB of RAM. Apache 2.0 licence.",
+      "file": "MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+      "size": 9115883936, "sha256": "658e7b698a9ad0a7bd061b9a676a48c5c6acc0cf8bb98e327d6b3c8b306cf523", "min_ram_gb": 12,
+      "native": false, "provider": "OpenBMB", "released": "2026-11", "params": "15B (2.5B active)", "ctx_k": 512,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "2",
+      "english_best": true, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "a71: architecture minicpm5_moe, written from the llama.cpp source"
+    },
+    {
+      "id": "nemotron-3-nano-4b", "name": "Nemotron 3 Nano 4B (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: nobody ran this file in Buriti, so answers may be wrong. Nemotron 3 Nano 4B by NVIDIA, a small model for English that mixes two kinds of layers to use less memory in long conversations. 4 billion parameters. The card promises 1 million tokens of context; a common computer has memory for much less. Tool calls are not available here. It needs about 5 GB of RAM. The licence allows commercial use, with limits: read them before you use it.",
+      "file": "NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF/resolve/main/NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf",
+      "size": 2837072864, "sha256": "be5d9a656a51922f24f1f09a759cebb694e1f5d9728bf0ef9f8c972c5a0b5ef2", "min_ram_gb": 5,
+      "native": false, "provider": "NVIDIA", "released": "2026-03", "params": "4B", "ctx_k": 1024,
+      "license": "NVIDIA Nemotron Open Model License", "non_commercial": false, "langs": "1",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "a71: nemotron_h without experts; header read, 21 Mamba-2, 4 attention and 17 feed-forward layers"
+    },
+    {
+      "id": "sea-lion-v5-e2b", "name": "Gemma-SEA-LION v5 E2B (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: nobody ran this file in Buriti, so answers may be wrong. Gemma-SEA-LION v5 E2B by AI Singapore, made from Google's Gemma 4 E2B for the languages of Southeast Asia: Burmese, Chinese, English, Filipino, Indonesian, Malay, Tamil, Thai and Vietnamese. Text only here, 128K context. Its makers say it was not aligned for safety: check what it writes before you use it with other people. It needs about 4 GB of RAM. MIT licence.",
+      "file": "Gemma-SEA-LION-v5-E2B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/aisingapore/Gemma-SEA-LION-v5-E2B-GGUF/resolve/main/Gemma-SEA-LION-v5-E2B-Q4_K_M.gguf",
+      "size": 3427875808, "sha256": "f526c36f5df7733c3bc346ba19ca2b25c6a5d34bb972a8e200699d45504fd76e", "min_ram_gb": 4,
+      "native": false, "provider": "AI Singapore", "released": "2026-11", "params": "4.6B (2.3B effective)", "ctx_k": 128,
+      "license": "MIT", "non_commercial": false, "langs": "9",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "a71: the Gemma 4 E2B layout, read from the header"
     },
     {
       "id": "ternary-bonsai", "name": "Ternary Bonsai 8B (Q2_0 g64)",
@@ -390,6 +456,17 @@
       "native": true, "provider": "Google DeepMind", "released": "2025-03", "params": "1.0B", "ctx_k": 32,
       "license": "Gemma Terms of Use", "non_commercial": false, "langs": "",
       "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
+    },
+    {
+      "id": "gemma3-270m", "name": "Gemma 3 270M Instruct (Q8_0)",
+      "desc": "EXPERIMENTAL on the own engine: it is the Gemma 3 1B in a smaller size, but this file was not run by the Buriti developers yet. Google's smallest Gemma 3 (0.3 GB, text only): very fast and light, good for short and simple tasks such as sorting, extracting or rewriting a small text. It knows little and makes up facts easily, so do not trust it with open questions.",
+      "file": "gemma-3-270m-it-Q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/resolve/main/gemma-3-270m-it-Q8_0.gguf",
+      "size": 291545600, "sha256": "0ef57d2c838458a1952664260dcba38e5bdda37494f3af732f06e4add24068e3", "min_ram_gb": 1,
+      "native": false, "provider": "Google DeepMind", "released": "2025-08", "params": "0.27B", "ctx_k": 32,
+      "license": "Gemma Terms of Use", "non_commercial": false, "langs": "",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "a71: header read by range on 2026-12-28 (gemma3, 18 layers, 1 KV head of 256, window 512)."
     },
     {
       "id": "llama3.2-1b", "name": "Llama 3.2 1B Instruct (Q4_K_M)",
@@ -1518,7 +1595,14 @@
     { "id": "madlad400-3b-mt", "note": "a64 (item 94): MADLAD-400 3B MT (t5 encoder-decoder, `src/native/seq2seq/`), only the Translate window runs it; never run on the real file" },
     { "id": "gemma4-e2b-qat", "note": "a70 (ROADMAP 144 to 147): four files added on 2026-12-28" },
     { "id": "qwen3vl-4b" },
-    { "id": "hy-mt3-1.8b" }
+    { "id": "hy-mt3-1.8b" },
+    { "id": "granite-4.2-8b", "note": "a71: three rows of architectures the engine already runs; none of the three files was run" },
+    { "id": "gemma3-270m" },
+    { "id": "mistral-small-4-119b-iq1m" },
+    { "id": "mellum2.1-12b-a2.5b", "note": "a71: Mellum 2.1 and MiniCPM5 15B (mellum, minicpm5_moe): synthetic models and a four-layer cut only; never run on the whole files" },
+    { "id": "minicpm5-15b-a2.5b" },
+    { "id": "nemotron-3-nano-4b", "note": "a71: only the headers of these two files were read; never run" },
+    { "id": "sea-lion-v5-e2b" }
   ],
   "audio_without_language_list": [
     { "id": "gemma4-e2b" },
