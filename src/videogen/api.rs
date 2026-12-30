@@ -521,6 +521,7 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
 fn run(job: Arc<Job>, backend: Arc<dyn VideoBackend>, out: Arc<dyn super::VideoOut>, dir: std::path::PathBuf, req: GenRequest, format: &'static str, gallery: Gallery, rl: crate::runlog::Ctx) {
     let model = job.model();
     // the run log: the model, the numbers and how it ended, never the prompt
+    let _work = crate::health::begin("video", &model); // the mark of the flight recorder
     let t0 = std::time::Instant::now();
     let log_run = |outcome: &'static str, code: &str| {
         if crate::runlog::enabled() {

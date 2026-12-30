@@ -113,7 +113,7 @@ function diagLines(text, n = DIAG_KEEP) {
 }
 // the lines the program prints once, naming the kernels it chose: NEON, VNNI, AVX-512, Accelerate, joined by " | " ("[native] NEON kernels: dotprod (sdot) (dotprod detected, self-test passed)")
 function neonModeLine(text) {
-  const l = String(text || "").split(/\r?\n/).filter((x) => /^\[native\] (NEON kernels:|x86 kernels:|x86 VNNI kernels:|x86 512-bit kernels:|Accelerate failed|prompt reading through)/.test(x) && !PATH_RE.test(x));
+  const l = String(text || "").split(/\r?\n/).filter((x) => /^\[native\] (NEON kernels:|x86 kernels:|x86 VNNI kernels:|x86 512-bit kernels:|Accelerate failed|prompt reading through|prompt on this Mac:)/.test(x) && !PATH_RE.test(x));
   return l.length ? [...new Set(l)].map((x) => x.slice(0, 200)).join(" | ") : null;
 }
 

@@ -244,3 +244,16 @@ fn braces_print_a_list_an_object_and_none_the_way_llama_cpp_does() {
     let out = render_chat(tpl, &msgs, None, false, "", "", &[]).unwrap();
     assert_eq!(segs_text(&out), "<c|AB||>");
 }
+
+/// Nemotron 3 Nano: the file drops the thinking of old turns by default and llama.cpp keeps it (real file, 2026-12-29). We follow llama.cpp, and the
+/// request option still drops it. Planted defect: `BURITI_PLANT_A72_TRUNC=1`.
+#[test]
+fn a72_trunc_the_old_thinking_stays_unless_the_request_drops_it() {
+    let tpl = "{%- set truncate_history_thinking = truncate_history_thinking if truncate_history_thinking is defined else True %}{% for m in messages %}[{{ m['role'] }}:{% if truncate_history_thinking and '</think>' in m['content'] %}{{ m['content'].split('</think>')[-1] }}{% else %}{{ m['content'] }}{% endif %}]{% endfor %}";
+    let g = super::chat_generic::GenericChat::new(tpl, None, None, String::new()).expect("the template loads");
+    let msgs = [m("user", "Hello"), m("assistant", "<think>\nsum\n</think>\n4"), m("user", "more")];
+    let kept = segs_text(&g.render(&msgs, true, None, None).unwrap());
+    assert!(kept.contains("sum"), "the old thinking was dropped: {kept}");
+    let dropped = segs_text(&g.render_opts(&msgs, true, true, None, None).unwrap());
+    assert!(!dropped.contains("sum") && dropped.contains('4'), "the request option was ignored: {dropped}");
+}

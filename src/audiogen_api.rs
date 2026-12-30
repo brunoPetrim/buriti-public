@@ -508,6 +508,7 @@ async fn begin(st: &Shared, p: &Parsed, store: Store) -> Result<(Arc<Job>, tokio
 /// The worker: runs the engine (a panic is an error, not a crash), encodes the WAV and records the end state.
 fn run(job: Arc<Job>, speaker: Arc<dyn Speaker>, dir: std::path::PathBuf, req: SpeakRequest, keep: bool, store: Store) {
     let model = job.model();
+    let _work = crate::health::begin("voice", &model); // the mark of the flight recorder
     // the log line names the model and the numbers, never the text
     if plant(15) {
         crate::devpanel::log(format!("[audiogen] {model}, voice {}, speed {}: {}", req.voice, req.speed, req.text));

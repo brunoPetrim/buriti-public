@@ -65,6 +65,38 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
+jieba (https://github.com/fxsjy/jieba) and pypinyin (https://github.com/mozillazg/python-pinyin)
+
+Used in:
+- src/tts/g2p/zh_dict.rs: the way a Chinese text is cut into words (jieba) and the way a phrase is looked up (pypinyin);
+- src/tts/g2p/zh_symbols.rs: the split of a pinyin syllable into initial and final (pypinyin). Both rewritten in Rust.
+The word list and the two pinyin lists are not part of Buriti: they are downloaded with the Chinese voice from jieba-rs, phrase-pinyin-data and
+pinyin-data (all MIT).
+
+MIT License
+
+Copyright (c) 2013 Sun Junyi
+Copyright (c) 2016 mozillazg, 闲耘 <[e-mail omitted]>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
 ggml (part of llama.cpp, https://github.com/ggml-org/llama.cpp, tag b12606)
 
 Used in:
@@ -116,7 +148,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-<<<BEGIN GENERATED rust-dependencies lock=4d8740b1cef4a3bb66374f3e301ade26e99fcc84ca84b9eaaaf296d985e247b4>>>
+<<<BEGIN GENERATED rust-dependencies lock=777fd833398c966f04bfcfb6e835c0322f94d42060ff5e8d9dd2b38d997a58e5>>>
 
 Rust dependencies
 
@@ -317,10 +349,10 @@ Index (name version | SPDX expression | permissive reading used | source | autho
 - scopeguard 1.2.0 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | bluss | texts: T027,T100
 - security-framework 3.7.0 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | Steven Fackler; Kornel | texts: T027,T081
 - security-framework-sys 2.17.0 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | Steven Fackler; Kornel | texts: T027,T081
-- serde 1.0.229 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | Erick Tryzelaar; David Tolnay | texts: T024,T050
-- serde_core 1.0.229 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | Erick Tryzelaar; David Tolnay | texts: T024,T050
-- serde_derive 1.0.229 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | Erick Tryzelaar; David Tolnay | texts: T024,T050
-- serde_json 1.0.154 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | (no authors declared) | texts: T024,T050
+- serde 1.0.230 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | Erick Tryzelaar; David Tolnay | texts: T024,T050
+- serde_core 1.0.230 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | Erick Tryzelaar; David Tolnay | texts: T024,T050
+- serde_derive 1.0.230 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | Erick Tryzelaar; David Tolnay | texts: T024,T050
+- serde_json 1.0.157 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | (no authors declared) | texts: T024,T050
 - serde_path_to_error 0.1.20 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | David Tolnay | texts: T024,T050
 - serde_urlencoded 0.7.1 | MIT/Apache-2.0 | MIT OR Apache-2.0 | crates.io | Anthony Ramine | texts: T024,T093
 - sha2 0.10.9 | MIT OR Apache-2.0 | MIT OR Apache-2.0 | crates.io | RustCrypto Developers | texts: T010,T056
@@ -4596,7 +4628,7 @@ limitations under the License.
 ------------------------------------------------------------------------------
 
 [T024] Apache-2.0 | copyright notice that is included in or attached to the work / copyright license to reproduce, prepare Derivative Works 
-Applies to: allocator-api2 0.2.21, async-trait 0.1.92, constant_time_eq 0.6.2, itoa 1.0.19, libc 0.2.191, litrs 1.0.1, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.3, rustversion 1.0.23, ryu 1.0.23, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, serde_path_to_error 0.1.20, serde_urlencoded 0.7.1, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, thiserror-impl 2.0.21, typed-path 0.13.0, unicode-ident 1.0.27, wasm-streams 0.4.2
+Applies to: allocator-api2 0.2.21, async-trait 0.1.92, constant_time_eq 0.6.2, itoa 1.0.19, libc 0.2.191, litrs 1.0.1, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.3, rustversion 1.0.23, ryu 1.0.23, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, serde_path_to_error 0.1.20, serde_urlencoded 0.7.1, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, thiserror-impl 2.0.21, typed-path 0.13.0, unicode-ident 1.0.27, wasm-streams 0.4.2
 
                               Apache License
                         Version 2.0, January 2004
@@ -6944,7 +6976,7 @@ SOFTWARE.
 ------------------------------------------------------------------------------
 
 [T050] MIT
-Applies to: adler2 2.0.1, allocator-api2 0.2.21, async-trait 0.1.92, atomic-waker 1.1.2, displaydoc 0.2.7, itoa 1.0.19, linux-raw-sys 0.12.1, once_cell 1.21.4, pin-project-lite 0.2.18, portable-atomic 1.15.0, portable-atomic-util 0.2.8, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 1.1.0, rustc-hash 2.1.3, rustix 1.1.6, rustversion 1.0.23, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, serde_path_to_error 0.1.20, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, thiserror-impl 2.0.21, typed-path 0.13.0, unicode-ident 1.0.27, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.4.2, wit-bindgen 0.57.1, zmij 1.0.23
+Applies to: adler2 2.0.1, allocator-api2 0.2.21, async-trait 0.1.92, atomic-waker 1.1.2, displaydoc 0.2.7, itoa 1.0.19, linux-raw-sys 0.12.1, once_cell 1.21.4, pin-project-lite 0.2.18, portable-atomic 1.15.0, portable-atomic-util 0.2.8, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 1.1.0, rustc-hash 2.1.3, rustix 1.1.6, rustversion 1.0.23, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, serde_path_to_error 0.1.20, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, thiserror-impl 2.0.21, typed-path 0.13.0, unicode-ident 1.0.27, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.4.2, wit-bindgen 0.57.1, zmij 1.0.23
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

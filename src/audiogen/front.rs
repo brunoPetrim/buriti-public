@@ -22,6 +22,10 @@ pub(crate) trait FrontEnd: Send + Sync {
     /// The model symbols of ONE sentence: words separated by one space, punctuation written right after the word it follows
     /// (`ola, mundo.`), no characters that are not phonemes or punctuation. An empty string means "nothing to say".
     fn phonemes(&self, sentence: &str, lang: &str) -> Result<String, String>;
+    /// The most phonemes of one run of the graph (a model that hurries through long texts asks for less).
+    fn max_phonemes(&self) -> usize {
+        super::engine::MAX_PHON
+    }
 }
 
 /// Brazilian Portuguese, from the own rules of `src/tts/g2p/pt.rs` and the mapping to the models' symbols.

@@ -249,10 +249,11 @@
       h("div", { class: "hint", style: "margin-top:8px" }, T("aud_size", { dl: mb(e.size), ram: mbText(e.ram_mb) })),
       (e.voices || []).length ? h("div", { class: "hint" }, T("aud_voices", { list: e.voices.map((v) => v.label).join(", ") })) : null,
       e.id === "kokoro-82m-pt" ? h("div", { class: "hint" }, T("aud_accent_kokoro_pt")) : null,
+      e.id === "kokoro-82m-zh" ? h("div", { class: "hint" }, T("aud_note_kokoro_zh")) : null,
       soon ? h("div", { class: "hint" }, soon) : null,
       e.license_note ? h("div", { class: "hint" }, ntext("aud_license_" + noteId(e.id, "kitten"), e.license_note)) : null,
       typeof licenceBox === "function" ? licenceBox(e.license, e.id, e.license_url) : null,
-      h("div", { class: "hint" }, T("aud_speed_label", { note: ntext("aud_speed_" + noteId(e.id), e.speed_note) })),
+      h("div", { class: "hint" }, T("aud_speed_label", { note: ntext("aud_speed_" + (e.id === "kokoro-82m-zh" ? e.id : noteId(e.id)), e.speed_note) })),
       h("div", { class: "row" }, cbtn), credits,
       h("div", { class: "row" }, ...acts));
   }

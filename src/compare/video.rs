@@ -461,9 +461,11 @@ impl VidRunner {
         let clip_cancel = Arc::new(AtomicBool::new(false));
         let guard = InFlight::new(self.params.port);
         let (e2, cc, dir, view) = (eng.clone(), clip_cancel.clone(), m.dir.clone(), self.view.clone());
+        let id = m.id.clone();
         let t0 = Instant::now();
         let mut h = tokio::task::spawn_blocking(move || {
             let _guard = guard;
+            let _work = crate::health::begin("video", &id); // the mark of the flight recorder
             let on = |p: VidProgress| {
                 let mut v = view.lock().unwrap_or_else(|e| e.into_inner());
                 v.sides[i].stage = stage_name(p.stage);

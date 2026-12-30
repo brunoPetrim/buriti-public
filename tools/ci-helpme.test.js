@@ -75,7 +75,7 @@ test("catalogIds reads the ids of src/catalog/data.json and qwen3-0.6b is among 
 
 test("buildStartBody has exactly the fields of StartBody and puts the models in download", () => {
   const b = H.buildStartBody({ models: ["qwen3-0.6b"], llama: true, gpu: false, clip: true, mlxDownload: ["x-mlx"] });
-  assert.deepStrictEqual(Object.keys(b).sort(), ["checks", "clip", "download", "gpu", "images", "llama", "mlx", "mlx_download", "models", "speed", "videos"]);
+  assert.deepStrictEqual(Object.keys(b).sort(), ["add", "checks", "clip", "download", "gpu", "images", "llama", "mlx", "mlx_download", "models", "speed", "videos"]);
   assert.strictEqual(b.speed, false, "off unless asked");
   assert.strictEqual(H.buildStartBody({ models: [], speed: true }).speed, true);
   assert.deepStrictEqual([b.checks, H.buildStartBody({ models: [], checks: true }).checks], [false, true]);
@@ -83,6 +83,9 @@ test("buildStartBody has exactly the fields of StartBody and puts the models in 
   assert.deepStrictEqual(b.models, []);
   assert.strictEqual(b.llama, true); assert.strictEqual(b.gpu, false); assert.strictEqual(b.clip, true);
   assert.deepStrictEqual(b.mlx_download, ["x-mlx"]);
+  assert.deepStrictEqual([b.add, H.buildStartBody({ models: [], add: ["voice:v"] }).add], [[], ["voice:v"]]);
+  assert.deepStrictEqual(H.validateAdd(["voice:kokoro-82m-zh", "whisper:base", "whisper:base"]), { add: ["voice:kokoro-82m-zh", "whisper:base"], errors: [] });
+  for (const bad of ["gguf:x", "voice:", "voice:../x", "kokoro-82m-zh"]) assert.strictEqual(H.validateAdd([bad]).errors.length, 1, bad);
   assert.strictEqual(H.bool("TRUE"), true); assert.strictEqual(H.bool("false"), false); assert.strictEqual(H.bool(""), false);
 });
 

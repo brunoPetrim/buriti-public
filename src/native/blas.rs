@@ -11,6 +11,10 @@
 //! **Not bit-identical to the token-by-token path.** The activations stay in float here, while the int8 kernels round them; the result is the
 //! one of `BURITI_FLOAT_ACT` up to the order of the sums. That is why a batch smaller than [`MIN_TOKENS`] (generation, prompt lookup, the draft
 //! model) never comes here, and why the switch stays off until a measurement says it is worth it.
+//!
+//! Round a72: the measurement came (a real Apple M1 Pro read a prompt 1.5 to 2.5 times faster, the virtual M1 of the CI not at all), so on
+//! macOS on Apple Silicon each chat model is now tried when it loads and carries its own choice (`macauto.rs`, `use_for_way`). The switch
+//! `BURITI_ACCELERATE` still decides for the whole process when it is set (1 = on, 0 = off) and then no trial runs.
 
 use rayon::prelude::*;
 use std::sync::OnceLock;
@@ -101,19 +105,33 @@ fn asked(v: Option<&str>) -> bool {
     matches!(v.map(|s| s.trim().to_ascii_lowercase()).as_deref(), Some("1") | Some("true") | Some("on") | Some("yes")) || plant() == 4
 }
 
-/// Whether this process reads prompts through the library: decided once, said once in the log.
+/// Can the library be used at all in this process? macOS, not `BURITI_FORCE_GENERIC`, and its self-test passed (run once; a failure is said
+/// once in the log). The environment switch is not looked at here: `macauto.rs` (a72) asks this before its trial at the load of a model.
+pub(crate) fn available() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| {
+        if !cfg!(target_os = "macos") || super::super::force_generic() {
+            return false;
+        }
+        let e = self_test_error();
+        let ok = e < 1e-4;
+        if !ok {
+            eprintln!("[native] Accelerate failed its self-test (relative error {e}): the engine's own kernels are used");
+        }
+        ok
+    })
+}
+
+/// Whether this process reads prompts through the library because the environment asks for it: decided once, said once in the log.
 fn process_on() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
     *V.get_or_init(|| {
         if !cfg!(target_os = "macos") || super::super::force_generic() || !asked(std::env::var("BURITI_ACCELERATE").ok().as_deref()) {
             return false;
         }
-        let e = self_test_error();
-        let ok = e < 1e-4;
+        let ok = available();
         if ok {
             eprintln!("[native] prompt reading through Apple's Accelerate library (BURITI_ACCELERATE=1), {BATCH} tokens per batch");
-        } else {
-            eprintln!("[native] Accelerate failed its self-test (relative error {e}): the engine's own kernels are used");
         }
         ok
     })
@@ -151,6 +169,18 @@ pub(crate) fn use_for(rows: usize, cols: usize, n: usize) -> bool {
     n >= min_tokens && rows >= MIN_TOKENS && cols >= MIN_TOKENS && on()
 }
 
+/// `use_for` for a product of a loaded model that may carry its own choice (`macauto::Slot::library_for`, a72): `None` = the process decides,
+/// exactly as `use_for`; `Some(false)` = never; `Some(true)` = the model asked for the library for this number of activations (it already
+/// compared `n` with its own threshold, which is never under `MIN_TOKENS`; the shapes and the self-test are still checked here). In a test
+/// build `Some(true)` works on every system (the product is then the plain Rust one), so the path is covered without a Mac.
+pub(crate) fn use_for_way(rows: usize, cols: usize, n: usize, lib: Option<bool>) -> bool {
+    match lib {
+        None => use_for(rows, cols, n),
+        Some(false) => false,
+        Some(true) => n >= MIN_TOKENS && rows >= MIN_TOKENS && cols >= MIN_TOKENS && (cfg!(test) || available()),
+    }
+}
+
 /// The prompt batch when `BURITI_PREFILL_BATCH` does not name one.
 pub(crate) fn default_batch() -> usize {
     if on() && plant() != 6 {
@@ -166,6 +196,9 @@ pub(crate) fn state_line() -> String {
         "not on this system"
     } else if process_on() {
         "on"
+    } else if cfg!(target_arch = "aarch64") && std::env::var_os("BURITI_ACCELERATE").is_none() {
+        // a72: without the switch each chat model is tried at its load (`macauto.rs`); its own line says what was chosen
+        "chosen for each model when it loads"
     } else {
         "off"
     };

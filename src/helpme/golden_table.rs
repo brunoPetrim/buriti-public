@@ -1,6 +1,7 @@
 //! The recorded goldens (tools/fixtures/models/*.json), embedded so the installed program can compare a battery run with them.
 pub(super) const RAW: &[(&str, &str)] = &[
     ("golden-gemma2-2b-e0aee85060f1.json", include_str!("../../tools/fixtures/models/golden-gemma2-2b-e0aee85060f1.json")),
+    ("golden-gemma3-270m-0ef57d2c8384.json", include_str!("../../tools/fixtures/models/golden-gemma3-270m-0ef57d2c8384.json")),
     ("golden-gemma3-1b-8ccc5cd1f1b3.json", include_str!("../../tools/fixtures/models/golden-gemma3-1b-8ccc5cd1f1b3.json")),
     ("golden-granite-3.1-3b-moe-48e0edcd578f.json", include_str!("../../tools/fixtures/models/golden-granite-3.1-3b-moe-48e0edcd578f.json")),
     ("golden-granite-4.2-3b-e04066639658.json", include_str!("../../tools/fixtures/models/golden-granite-4.2-3b-e04066639658.json")),

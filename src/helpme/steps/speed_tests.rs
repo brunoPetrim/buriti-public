@@ -84,7 +84,7 @@ fn a68_each_computer_gets_its_own_configurations() {
     labels.dedup();
     assert_eq!(labels.len(), v.len(), "labels are unique");
     // sums in another order or another engine: rounding is allowed there, and only there
-    assert!(v.iter().all(|c| c.same_bits != (c.on_gpu() || c.is_llama() || c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NO_NEON_ATTN, hooks::NO_REPACK, hooks::ARM_REPACK_ALL].contains(k)))));
+    assert!(v.iter().all(|c| c.same_bits != (c.on_gpu() || c.is_llama() || c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NO_MAC_TRIAL, hooks::NO_NEON_ATTN, hooks::NO_REPACK, hooks::ARM_REPACK_ALL].contains(k)))));
 
     let mut f = facts_all();
     f.layers = None;
@@ -312,6 +312,22 @@ fn a68_the_promise_of_the_same_bits_is_checked() {
     assert!(t.rows[1].status == Status::Fail && !t.rows[1].gain_prefill, "{}", t.rows[1].verdict);
     let t = analyze(&two(Config::new("b").floats()), &against([10.0; 4], s)).unwrap();
     assert!(t.rows[1].status == Status::Pass && t.rows[1].gain_prefill, "{}", t.rows[1].verdict);
+}
+
+/// a72 (macOS): when the load of one of the two runs chose Apple's library for the prompt, the same tokens with other numbers are no defect;
+/// a trial that kept the engine's own kernels leaves the promise as it was.
+#[test]
+fn a72_macauto_a_load_that_chose_the_library_is_not_held_to_the_same_bits() {
+    let mut s = sample(20.0, 20.0);
+    s.tokens[0].lp -= 0.01;
+    let mut lib = s.clone();
+    lib.notes = vec![format!("{}, 512 tokens per pass from 96 (trial: own kernels 32 tokens in 96 ms)", hooks::MAC_LIBRARY_MARK)];
+    let t = analyze(&two(Config::new("b")), &against([10.0; 4], lib)).unwrap();
+    assert!(t.rows[1].status == Status::Pass, "{}", t.rows[1].verdict);
+    let mut own = s.clone();
+    own.notes = vec!["prompt on this Mac: the engine's own kernels (trial: own kernels 32 tokens in 96 ms; Accelerate 32 in 178, 128 in 280 ms)".to_string()];
+    let t = analyze(&two(Config::new("b")), &against([10.0; 4], own)).unwrap();
+    assert!(t.rows[1].status == Status::Fail, "{}", t.rows[1].verdict);
 }
 
 #[test]

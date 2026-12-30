@@ -959,6 +959,10 @@ fn a71_real_folder_answers() {
     }
     let mut toks = m.tok.encode_plain("The capital of France is");
     assert!(!toks.is_empty());
+    // the beginning-of-text token, as every chat prompt has it: the Gemma 3 4B folder answers " is is is" without it and " Paris" (85%) with it (a72)
+    if let Some(b) = m.tok.bos() {
+        toks.insert(0, b);
+    }
     let n = toks.len();
     let mut s = m.new_session(n + 16);
     m.forward_batch(&mut s, &toks, 0, true);

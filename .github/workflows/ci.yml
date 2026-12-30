@@ -28,7 +28,9 @@ on:
       - "buriti.rc"
       - "tools/ci-report.js"
       - "tools/ci-machine.js"
+      - "tools/ci-health.js"
       - "tools/verify-tray-mac/**"
+      - "tools/verify-health/**"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
@@ -41,7 +43,9 @@ on:
       - "buriti.rc"
       - "tools/ci-report.js"
       - "tools/ci-machine.js"
+      - "tools/ci-health.js"
       - "tools/verify-tray-mac/**"
+      - "tools/verify-health/**"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
     inputs:
@@ -116,13 +120,14 @@ jobs:
           { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
       # The native build below compiles src/tray_mac.rs for arm64 only; this type-checks its FFI for both Apple targets (no linker, nothing
       # runs). Never fails the job: the result is in the report.
-      - name: Type-check the macOS tray for both Apple targets (tools/verify-tray-mac)
+      - name: Type-check the macOS tray and the macOS health readers for both Apple targets (tools/verify-tray-mac, tools/verify-health)
         if: always() && runner.os == 'macOS'
         continue-on-error: true
         shell: bash
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           for t in aarch64 x86_64; do node tools/ci-report.js run tray_mac_check_$t -- rustc --edition 2021 --crate-type lib --emit=metadata --target $t-apple-darwin -o "$RUNNER_TEMP/tray_$t.rmeta" tools/verify-tray-mac/lib.rs; done
+          for t in aarch64 x86_64; do node tools/ci-report.js run health_mac_check_$t -- rustc --edition 2021 --crate-type lib --emit=metadata --target $t-apple-darwin -o "$RUNNER_TEMP/health_$t.rmeta" tools/verify-health/lib.rs; done
       # D163: every dependency license must be permissive (cargo metadata --locked; nothing is built). A violation fails the job; the result is
       # also the section `licenses` of the report. By hand: node tools/check-licenses.js
       - name: Dependency licenses (permissive allowlist; fails on GPL, AGPL, LGPL, SSPL, MPL-2.0 or an unknown license; the same on every platform, so only Linux x86-64 runs it)
@@ -207,6 +212,15 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: node tools/ci-report.js run bench_kernels_avx512 -- cargo test --locked native::repack_avx512::tests::bench_kernels_avx512 -- --ignored --exact --nocapture
+      # a72: the readers of the hardware health on this system, and the program killed under a prompt and started again. Our own program and a tiny
+      # synthetic model of the repository only; nothing is downloaded. The gate below fails the job when one of the two fails.
+      - name: Hardware health (which values this system gives; then killed and started again)
+        if: always()
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          node tools/ci-report.js run health -- node tools/ci-health.js reading
+          node tools/ci-report.js run health_kill -- node tools/ci-health.js kill
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash
@@ -224,9 +238,11 @@ jobs:
       #     name: buriti-ci-report-${{ runner.os }}-${{ runner.arch }}
       #     path: ci-out/
       #     if-no-files-found: warn
-      - name: Fail the job if the build or the tests failed
+      - name: Fail the job if the build, the tests or the hardware health failed
         if: always()
         shell: bash
+        env:
+          BURITI_CI_REQUIRED: build,test,health,health_kill
         run: node tools/ci-report.js gate
 
   windows:
@@ -300,15 +316,26 @@ jobs:
         run: |
           node tools/ci-report.js run bench_kernels -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
           node tools/ci-report.js run bench_kernels_mt -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
+      # a72: the readers of the hardware health on this system, and the program killed under a prompt and started again. Our own program and a tiny
+      # synthetic model of the repository only; nothing is downloaded. The gate below fails the job when one of the two fails.
+      - name: Hardware health (which values this system gives; then killed and started again)
+        if: always()
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          node tools/ci-report.js run health -- node tools/ci-health.js reading
+          node tools/ci-report.js run health_kill -- node tools/ci-health.js kill
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash
         env:
           BURITI_CI_JOB_NAME: ${{ matrix.name }}
         run: node tools/ci-report.js report
-      - name: Fail the job if the build or the tests failed
+      - name: Fail the job if the build, the tests or the hardware health failed
         if: always()
         shell: bash
+        env:
+          BURITI_CI_REQUIRED: build,test,health,health_kill
         run: node tools/ci-report.js gate
 
   macos:
@@ -406,6 +433,15 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: node tools/ci-report.js run bench_repack -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
+      # a72: the readers of the hardware health on this system, and the program killed under a prompt and started again. Our own program and a tiny
+      # synthetic model of the repository only; nothing is downloaded. The gate below fails the job when one of the two fails.
+      - name: Hardware health (which values this system gives; then killed and started again)
+        if: always()
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          node tools/ci-report.js run health -- node tools/ci-health.js reading
+          node tools/ci-report.js run health_kill -- node tools/ci-health.js kill
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash
@@ -423,7 +459,9 @@ jobs:
       #     name: buriti-ci-report-${{ runner.os }}-${{ runner.arch }}
       #     path: ci-out/
       #     if-no-files-found: warn
-      - name: Fail the job if the build or the tests failed
+      - name: Fail the job if the build, the tests or the hardware health failed
         if: always()
         shell: bash
+        env:
+          BURITI_CI_REQUIRED: build,test,health,health_kill
         run: node tools/ci-report.js gate

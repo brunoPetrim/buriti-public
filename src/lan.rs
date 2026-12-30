@@ -649,12 +649,14 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/agent", OWNER), // reads and writes files of this computer and calls tools (a64): the owner of this computer only
     ("/api/compare", OWNER),
     ("/api/jobs/batch", OWNER), // many prompts through the loaded model into a file of the chosen folder (a56): the owner of this computer only
+    ("/api/lowprec", OWNER), // reads a sample of the weights of the chosen model file, for seconds (a72): the owner of this computer only
     ("/api/memory", OWNER), // the cache of the loaded model and the expert counter (a POST switches the counter): the owner of this computer only
     ("/api/remember", OWNER), // what the owner saved about themselves (a64): never read or used from the network
     ("/api/sheets", OWNER),
     ("/api/interp", OWNER), // runs a program on this computer over the table of an opened sheet (a55)
     ("/api/mcp", OWNER), // starts programs of other people and holds their tokens (a64): the owner of this computer only
     ("/api/grpo", OWNER), // trains a small model from rule-based rewards on this computer (a56)
+    ("/api/tinytrain", OWNER), // trains a tiny model from zero on a text file of this computer and shows where the result is (a72)
     ("/api/machines", OWNER),
     ("/api/autostart", OWNER),
     ("/api/files-store", OWNER), // the list of the files kept for `/v1/files`, with their names (a70)
@@ -663,6 +665,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/instance/enter", OWNER), // the one-time code of the browser of this computer (a63): never from the network, which has the PIN
     ("/api/instance/code", OWNER),
     ("/api/runlog", OWNER),
+    ("/api/health", OWNER), // the readings of this computer and the switches of the recorder (a72)
     ("/api/delete", OWNER),
     ("/api/pull", OWNER),
     ("/api/push", OWNER),

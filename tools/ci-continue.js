@@ -124,7 +124,7 @@ function judge(task, r, log) {
   }
   const calls = chat.flatMap((e) => (e.answer ? e.answer.calls.map((c) => c.name) : []));
   if (!bad.length && calls.length && !chat.some((e) => e.results)) bad.push("the client never sent the result of a call back");
-  const facts = `${chat.length} request(s), ${chat[0] ? chat[0].tools.length : 0} tools offered, calls: ${calls.join(", ") || "none"}`;
+  const facts = `${chat.length} request(s), tools offered: ${(chat[0] && chat[0].tools.join(", ")) || "none"}; calls: ${calls.join(", ") || "none"}`;
   if (bad.length) return { kind: "FAIL", text: `${task.name}: ${[...new Set(bad)].slice(0, 4).join("; ")} (${facts})` };
   if (task.good(r)) return { kind: "PASS", text: `${task.name} (${facts})` };
   return { kind: "FINDING", text: `${task.name}: the connection worked, but the model did not do the task (${facts}); it said: ${r.out.trim().slice(-200)}` };
@@ -168,7 +168,8 @@ function client(entry, task, dir, base, key, timeoutMs) {
   };
   if (process.platform === "win32") env.SYSTEMROOT = process.env.SYSTEMROOT;
   return new Promise((res) => {
-    const p = spawn(process.execPath, [entry, "--config", cfg, "--exclude", "Bash", "--exclude", "Fetch", "-p", task.prompt], { cwd: project, env, stdio: ["ignore", "pipe", "pipe"] });
+    // without --allow the client leaves out, in -p mode, every tool that asks a person first: Write was never offered (run of 2026-12-29)
+    const p = spawn(process.execPath, [entry, "--config", cfg, "--exclude", "Bash", "--exclude", "Fetch", "--allow", "Write", "-p", task.prompt], { cwd: project, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "", late = false;
     const timer = setTimeout(() => { late = true; p.kill("SIGKILL"); }, timeoutMs);
     p.stdout.on("data", (d) => (out += d));

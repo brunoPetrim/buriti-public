@@ -7,6 +7,7 @@
 //!
 //! Rules (all of them are tests):
 //! - a paragraph break (a blank line) always ends a sentence; a single line break is a space;
+//! - `。！？` end a sentence even with no space after them (Chinese and Japanese write none), except before a closing quote or bracket;
 //! - `. ! ? …` (and the CJK and Devanagari full stops) end a sentence when what follows is the end of the text or a space;
 //!   a dot with no space after it (`3.5`, `exemplo.com`, `a.b`) never ends one, which keeps decimals and URLs whole;
 //! - `!` and `?` always end a sentence (in any run such as `?!`); closing quotes and brackets stay with the sentence;
@@ -14,7 +15,7 @@
 //!   one; "etc.", "ex.", "min." end one only when the next sentence starts with a capital letter, a digit or a quote;
 //!   "..." and "…" end one only in that situation too;
 //! - a number at the start of a sentence followed by a dot ("1. Introdução") is a list marker, not a sentence;
-//! - a sentence longer than 500 characters is cut at its last `, ; :` before the limit, else at its last space, else at the limit;
+//! - a sentence longer than 500 characters is cut at its last `, ; :` (or `，、；：`) before the limit, else at its last space, else at the limit;
 //! - a piece with no letter and no digit (only punctuation, an emoji) is dropped.
 //!
 //! Known limits: the abbreviation list is Portuguese-centred and short; a sentence that really ends with a single capital
@@ -46,6 +47,11 @@ fn is_end(c: char) -> bool {
 
 fn is_closer(c: char) -> bool {
     matches!(c, '"' | '\'' | '”' | '’' | ')' | ']' | '}' | '»' | '›')
+}
+
+/// The full stops of a script that is written without spaces.
+fn is_wide_stop(c: char) -> bool {
+    matches!(c, '。' | '！' | '？') && !crate::tts::g2p::plant_kzh(13) // planted: a Chinese text is one sentence
 }
 
 /// Text of a paragraph: the lines of one paragraph joined with a space, runs of spaces collapsed.
@@ -168,7 +174,7 @@ fn split_paragraph(p: &str) -> Vec<String> {
         }
         let at_end = k >= n;
         // planted defect: a dot ends a sentence even inside a number or an address
-        let spaced = at_end || ch[k].is_whitespace() || super::plant(14);
+        let spaced = at_end || ch[k].is_whitespace() || super::plant(14) || (k == j && is_wide_stop(ch[j - 1]) && !matches!(ch[k], '」' | '』' | '）' | '】' | '》'));
         if spaced && boundary(&ch, start, i, j, k) {
             push_clean(&mut out, ch[start..k].iter().collect());
             let mut m = k;
@@ -196,7 +202,7 @@ fn soft_split(s: &str) -> Vec<String> {
         let window = &chars[..MAX_SENTENCE_CHARS];
         let mut cut = None;
         for p in (1..window.len()).rev() {
-            if matches!(window[p - 1], ',' | ';' | ':') && window[p].is_whitespace() {
+            if (matches!(window[p - 1], ',' | ';' | ':') && window[p].is_whitespace()) || matches!(window[p - 1], '，' | '、' | '；' | '：') {
                 cut = Some(p);
                 break;
             }

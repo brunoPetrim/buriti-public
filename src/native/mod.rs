@@ -48,7 +48,8 @@ mod slots;
 mod lora_pool; // the adapters that a request chooses (a70)
 mod warm;
 mod chat_stash; // the KV of the conversation left behind, in memory (P25)
-pub(crate) mod expert_split; // which experts of a MoE would live on the card (ROADMAP 153, a71): not used by the engine yet
+pub(crate) mod expert_split; // which experts of a MoE live on the card (ROADMAP 153, a71): the pure decisions
+mod expert_start; // the same split at the load, off unless BURITI_EXPERT_SPLIT=1 (a72)
 pub(crate) mod expert_load; // DS-6: tokens per expert per layer of the last answer, off by default (A55)
 pub(crate) mod chat_generic; // the generic Jinja chat path, a fallback (A33)
 #[cfg(test)]
@@ -126,6 +127,7 @@ pub(crate) mod qwen3_asr; // Qwen3-ASR 0.6B and 1.7B, speech to text beside Whis
 pub(crate) mod mla;
 #[path = "deepseek2/pretok.rs"]
 mod ds2_pretok;
+pub(crate) use ds2_pretok::split as ds2_pretok_split; // the same cut for the vocabulary trainer of `crate::tinydata` (a72)
 pub(crate) mod vision;
 pub(crate) mod vmath;
 
@@ -181,6 +183,8 @@ struct Loaded {
     identity: Option<String>,
     /// adapters read because a request asked for them (a70)
     adapters: lora_pool::Pool,
+    /// experts of a mixture that live on the card (a72); `None` unless it was asked for and possible
+    expert_split: Option<expert_start::Split>,
     /// MUST stay the LAST field: fields drop in declaration order, so the heap is trimmed after everything above is freed, also when the
     /// last `Arc<Loaded>` is held by a request or the warm-up thread and the model dies after `stop()` (A34-MEM-1)
     _trim: TrimOnDrop,
@@ -529,7 +533,7 @@ fn load_fim(job: &FimJob) -> Result<Loaded, String> {
     let ctx = job.ctx.min(model.cfg.n_ctx_train).max(256);
     let session = Arc::new(Mutex::new(model.new_session(ctx)));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(job.threads.max(1)).build().map_err(|e| format!("pool de threads: {e}"))?;
-    Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, adapters: Default::default(), _trim: Default::default() })
+    Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, adapters: Default::default(), expert_split: None, _trim: Default::default() })
 }
 
 /// Decide o modo do FIM pela memória medida (função pura `fim::fim_plan`) e prepara o slot. Roda depois que o modelo do chat está
@@ -592,6 +596,7 @@ impl NativeEngine {
             // one generator per slot (each slot keeps its KV cache between the turns of a conversation); one slot = one at a time
             let gpu = loaded.gpu.as_ref().filter(|_| !matches!(adapters, Some(Some(_)))); // adapters run on the CPU
             loaded.with_slot(&slots::with_set(slots::chat_key(&req.messages), lora_pool::slot_set(&adapters)), &tx, |sess, pool| {
+                sess.expert_card = loaded.expert_split.as_ref().filter(|_| !matches!(adapters, Some(Some(_)))).and_then(|s| s.for_request()); // a72
                 sess.set_adapters(adapters);
                 pool.install(|| {
                     let _draft = draft::enter(loaded.draft.clone()); // the draft model of this engine for the requests run on this thread
@@ -619,6 +624,9 @@ impl NativeEngine {
                     }
                 })
             });
+            if let Some(s) = &loaded.expert_split {
+                s.after_answer(); // a72: the counts for the next load
+            }
             let _ = tx.blocking_send(Bytes::from_static(b"data: [DONE]\n\n"));
         });
         Ok(receiver_stream(rx))
@@ -638,6 +646,8 @@ impl Engine for NativeEngine {
     async fn start(&self, s: &Settings) -> Result<(), String> {
         self.stop().await;
         crate::hfmodel::gate::check_engine_start(s, "native", &self.paths)?; // MLX/HF: macOS gate
+        let soft = crate::health::gentle::apply(s); // the gentle mode: half of the threads
+        let s = &*soft;
         let path = s.model_file(&self.paths)?;
         // a split model (`name-00001-of-0000N.gguf`): the reader (`gguf_split.rs`) opens every shard and says which one is missing
         let threads_auto = s.threads == 0;
@@ -749,6 +759,8 @@ impl Engine for NativeEngine {
                     .map_err(|e| format!("pool de threads: {e}"))?;
                 // a processor with two kinds of cores: the model itself says whether the slow ones help
                 let (pool, threads) = if threads_auto && gpu.is_none() { threadtune::settle(&model, pool, threads) } else { (pool, threads) };
+                // macOS on Apple Silicon (a72): how this model reads its prompts on this Mac, tried once per model file and chip; nothing elsewhere
+                model::macauto::settle(model::macauto::Ask { model: &model, pool: &pool, threads, ctx, on_cpu: gpu.is_none(), identity: crate::convstate::model_identity(&path).as_deref(), dir: prefix_dir.with_file_name("mac-read") });
                 // the draft model (own session, CPU, text only); the chat model is already usable without it
                 let mut draft = None;
                 let draft_why = match &draft_cfg {
@@ -773,6 +785,7 @@ impl Engine for NativeEngine {
                         note = crate::errcode::coded("err_draft_skipped", &[&why], format!("Draft model not used ({why})."));
                     }
                 }
+                let gpus = &plan; // the adapters: the name is taken by the slots from here on
                 let plan = crate::parallel::slots_plan(&crate::parallel::SlotsInput {
                     setting: &parallel,
                     ram_total_mb,
@@ -789,7 +802,18 @@ impl Engine for NativeEngine {
                 eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
                 slot_plan = Some(crate::parallel::Live { engine: "native", setting: parallel.clone(), ctx: want_ctx as u32, model: file_label(&path), plan });
                 let identity = crate::convstate::model_identity(&path);
-                Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft, identity, adapters: Default::default(), _trim: Default::default() })
+                // a72: experts of a mixture on the card while the processor computes the others; one check when it is off
+                let expert_split = expert_start::open(expert_start::Ask {
+                    model: &model,
+                    mode: &mode,
+                    device: &device,
+                    plan: gpus.as_ref(),
+                    pool: &pool,
+                    identity: identity.as_deref(),
+                    dir: prefix_dir.with_file_name("expert-use"),
+                    busy: if gpu.is_some() { Some("a model that is on the GPU") } else if vision.is_some() || audio.is_some() || g4audio.is_some() { Some("images or audio") } else if draft.is_some() { Some("a draft model") } else { None },
+                });
+                Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft, identity, adapters: Default::default(), expert_split, _trim: Default::default() })
             })();
             if epoch.load(Ordering::SeqCst) == my_epoch {
                 if res.is_ok() {
@@ -938,12 +962,16 @@ impl Engine for NativeEngine {
             let key = slots::with_set(slots::text_key(&req.prompt, req.suffix.is_some()), lora_pool::slot_set(&adapters));
             let gpu = loaded.gpu.as_ref().filter(|_| !matches!(adapters, Some(Some(_)))); // adapters run on the CPU
             loaded.with_slot(&key, &tx, |sess, pool| {
+                sess.expert_card = loaded.expert_split.as_ref().filter(|_| !matches!(adapters, Some(Some(_)))).and_then(|s| s.for_request()); // a72
                 sess.set_adapters(adapters);
                 pool.install(|| {
                     let _draft = draft::enter(loaded.draft.clone());
                     complete(&loaded.model, gpu, sess, &req, &tx)
                 })
             });
+            if let Some(s) = &loaded.expert_split {
+                s.after_answer(); // a72: the counts for the next load
+            }
             let _ = tx.blocking_send(Bytes::from_static(b"data: [DONE]\n\n"));
         });
         Ok(receiver_stream(rx))
@@ -1185,6 +1213,12 @@ pub(crate) fn force_generic() -> bool {
 fn prefill_batch() -> usize {
     static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var("BURITI_PREFILL_BATCH").ok().and_then(|s| s.parse::<usize>().ok()).filter(|&n| (1..=1024).contains(&n)).unwrap_or_else(model::blas::default_batch))
+}
+
+/// The tokens per pass of the prompts of THIS model: what the trial at its load chose on a Mac (`model::macauto`, a72; only when no switch
+/// fixed the pass or the library), else `prefill_batch()`.
+fn prefill_batch_of(model: &Model) -> usize {
+    model::macauto::pass_of(model).unwrap_or_else(prefill_batch)
 }
 
 /// Amostragem, na ordem padrão do llama.cpp: penalidades (repetição, frequência, presença) → top-k → top-p →
@@ -1726,7 +1760,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     if let Some(c) = &conv {
         let t = Instant::now();
         let key = if lora::plant70(6) { model.lora_key() } else { lora_key };
-        let n = crate::convstate::restore(c, sess, &prompt, key, &model.prefix_arch());
+        let arch = model::expert_card::state_arch(model.prefix_arch(), sess);
+        let n = crate::convstate::restore(c, sess, &prompt, key, &arch);
         if n > 0 {
             eprintln!("[native] saved conversation state: {n} tokens restored in {:.1}s", t.elapsed().as_secs_f32());
         }
@@ -1801,7 +1836,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             }
             continue;
         }
-        let mut end = (i + prefill_batch()).min(prompt.len());
+        let mut end = (i + prefill_batch_of(model)).min(prompt.len());
         if i < rec_cut && end > rec_cut {
             end = rec_cut;
         }
@@ -1888,7 +1923,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let mtp_on = model.is_g4() && draft::current().is_some_and(|d| d.is_mtp());
     // DeepSeek-V2 family: the model's own multi-token-prediction head is a third draft source (A56 DS-5; `spec_supported()` is true for it), as the block of a Qwen3.5 file is (A68)
     let dsm_on = model.ds_mtp_on();
-    let spec_on = spec::enabled() && gpu.is_none() && media.is_none() && (model.spec_supported() || mtp_on);
+    let spec_on = spec::enabled() && gpu.is_none() && media.is_none() && (model.spec_supported() || mtp_on) && model::expert_card::drafts_allowed(sess);
     let mut gov = spec::Governor::default().budgeted(spec::clock_on());
     // the multi-token-prediction block of the file, when it has one
     let mut hgov = spec::Governor::for_head().budgeted(spec::clock_on());
@@ -1906,11 +1941,13 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     // A64: a limit on the thinking, or the "answer now" button; a grammar decides every token itself, so it is not used with one
     let mut limiter = if kind == Kind::Chat && constraint.is_none() { think_limit::Limiter::here(&model.tok, &prompt, max_new) } else { None };
 
+    let mut rests = crate::health::gentle::Rests::new();
     while generated < max_new && sess.tokens.len() < ctx {
         if tx.is_closed() {
             finish = "cancelled"; // o cliente (editor) fechou a conexão: não gasta mais CPU
             break;
         }
+        rests.tick(); // the gentle mode; off, it is one atomic load
         if let Some(t) = &share {
             t.progress(sess);
         }
@@ -2205,8 +2242,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         // A44: `common` is the prompt prefix that was NOT recomputed (KV cache, saved conversation, disk prefix, ring checkpoint); reported to API clients
         let _ = tx.blocking_send(sse_final(kind, finish, prompt.len(), generated, common, lp));
     }
+    model::expert_card::end_of_answer(sess, prompt.len()); // a72: nothing without a card
     if let Some(c) = &conv {
-        if let Some(s) = crate::convstate::snapshot(c, sess, lora_key, &model.prefix_arch()) {
+        if let Some(s) = crate::convstate::snapshot(c, sess, lora_key, &model::expert_card::state_arch(model.prefix_arch(), sess)) {
             crate::convstate::save_later(c, s);
         }
     }

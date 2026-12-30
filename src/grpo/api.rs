@@ -469,6 +469,7 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Start
 
 /// The whole job on its own thread: runs the child, then settles the adapter folder and the state. The slot is freed last.
 fn run_job(job: &Job, runner: &dyn Runner, spec: &Spec, home: &Path, adapter_id: &str, name: &str, model_name: &str) {
+    let _work = crate::health::begin("training", ""); // the mark of the flight recorder, without a name
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runner.run(spec, &job.ctl, &mut |u: &Update| job.apply(u))));
     let cancelled = job.ctl.cancel.load(Ordering::SeqCst);
     let _ = std::fs::remove_dir_all(&spec.work_dir);

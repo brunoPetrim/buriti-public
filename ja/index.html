@@ -97,7 +97,7 @@
     <p data-i18n="dc3f72fb" class="sub">約 45〜50 MB の実行ファイル 1 つだけです。チャットは暗号化されてお使いのコンピューターに保存されます。テレメトリーはありません。ネットワークを使うのは、ダウンロードをクリックしたときだけです。</p>
     <div class="btns-row">
       <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub リポジトリ</a> <a class="btn primary" href="download/">ダウンロード</a> <a class="btn secondary" href="#build">ソースからビルド</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.9.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.9.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="はじめ方、3つのステップ">
       <li data-i18n="3cb46ebe"><strong>入手方法。</strong>約 45〜50 MB の実行ファイル 1 つです。<a href="download/">お使いのシステム向けのテスト版をダウンロード</a>するか（まだ署名されていません）、ソースからビルドしてください（<a href="#build">ソースからビルド</a>を参照）。</li>
@@ -207,6 +207,7 @@
       <li data-i18n="958bf14a">英語の小型埋め込みモデル3つ (BGE Small, all-MiniLM-L6-v2, mxbai-embed-large) がBuriti独自のエンジンで検証済みになりました。これらにはこのエンジンが推奨です。</li>
       <li data-i18n="855f1d98">内蔵Whisperの長い音声と、Gemma 4の音声入力を修正しました。小さなファイルと少数の音声を使ったテストでは、whisper.cppおよびllama.cppと一致するようになりました。すべてのファイルや言語で証明されたわけではありません。</li>
       <li data-i18n="7b9e3445"><strong>音声生成（実験的）:</strong>上部バーのスピーカーボタンから「音声を作成」画面を開くと、お使いのコンピューター上の小さな音声モデル（16 言語対応の Kitten TTS 2 とポルトガル語の Canora（Apache 2.0）、7 言語対応の Kokoro（Apache 2.0）、または 31 言語対応の Supertonic 3（OpenRAIL-M、使用上の制限はアプリに表示されます））でテキストを .wav ファイルに変換できます。プログラムからは <code>POST /v1/audio/speech</code> を呼び出せます。ファイルには合成音声であることが記されます。実在の人物になりすますためにこれらの声を使わないでください。ポルトガル語では Canora が第一候補です。ブラジル人 1 名が聞いて良いと評価しました。Supertonic のポルトガル語はポルトガルのアクセントで、Kokoro のポルトガル語にはわずかに外国語なまりがあります。ほかの言語はネイティブスピーカーによる確認を受けていません。他のコンピューターでの速度は不明です。</li>
+      <li data-i18n="67e67c65"><strong>中国語（普通話）の音声</strong>（実験的）：Kokoro v1.1-zh が中国語（普通話）を話します。発音はネイティブスピーカーによる評価を受けていません。</li>
       <li data-i18n="b8460791"><strong>Hugging Face ツールのアダプター(実験的):</strong> 独自エンジンが PEFT 形式の LoRA アダプター(<code>adapter_model.safetensors</code> と、その隣の <code>adapter_config.json</code>)を、Qwen2、Qwen3、Qwen3-MoE、OLMoE、Gemma 3、Phi-3、Llama の各モデルで読み込めるようになりました。エキスパート混合モデルのエキスパートとルーターも対象です。OLMoE 用の実際のエキスパートアダプターを読み込み、出力が変わり、バッチでも 1 トークンずつでも同じ結果になりました。作成者が意図した効果があるかは確認していません。llama.cpp は引き続き <code>.gguf</code> アダプターのみ読み込みます。</li>
       <li data-i18n="6d45b601"><strong>その他の小さな追加:</strong> API 画面に、Claude Code など Anthropic API 形式を使うツールを接続するボタンを追加(そのツールの設定ファイルで何を変更するかを表示し、先にバックアップを作成します。書き込み後は、バックアップを復元するまで、そのツールは通常のサービスの代わりに Buriti を使います)。メモリに収まらないインストール済みモデル向けの Estimate the speed ボタン(ディスク速度から求めた上限であり、モデルの実測ではありません)。カスタマイズ用のツール付き学習データとコマンド <code>buriti lora toolcheck</code>(合成データでのみテスト済み)。プロンプトのトークンのうちキャッシュから再利用された数を返す API 応答。</li>
       <li data-i18n="d90449f1"><strong>判断モデル(実験的):</strong>判断モデルは文章を書きません。状況と、型付きの質問(はい・いいえ、選択、スコア)を与えると、1回読み込んだだけで各答えの確率を返します。Cloudflare の Clef-Flash(9B、Apache 2.0、6.7 GB のファイル)は独自エンジン向けに書かれており、Clef(27B)と Clef 2 も一覧にあり、<code>POST /v1/systemone</code> の背後にあります。実際の Clef ファイルでは何も実行されておらず、確率はモデルのスコアであって保証ではありません。</li>
@@ -222,6 +223,9 @@
       <li data-i18n="9a08785c"><strong>API を使うプログラム向け</strong>：リクエストごとに LoRA アダプターを選び、ファイルを一度送って後で参照し（<code>/v1/files</code>、暗号化され、別の日数を選ばない限り30日後に削除）、サーバーの数値を Prometheus で読み取れます（<code>GET /metrics</code>）。</li>
       <li data-i18n="cfdaed35"><strong>画像ツール</strong>（実験的）：自分のコンピューターで、背景を削除したり、画像を4倍に拡大したりできます。背景用の2つ目のモデル BEN3 は、1枚の写真をより上手に切り抜き、ノートPCで2分かかりました。そのライセンスは軍事や武器への利用を禁じており、カードにもそう書かれています。写真の中の物体を指して選択することもできます。写真を開くのに28秒、その後は1点ごとに0.5秒です。</li>
       <li data-i18n="bad964a9"><strong>グラフィックスカードとプロセッサーの併用</strong>：モデルの一部の層をグラフィックスカードに置き、残りをプロセッサーに任せることができます。ここで試した古いカードでは、この方法だと回答が遅くなったため、Buriti が自動でこれを行うことはありません。</li>
+      <li data-i18n="e63bffd9"><strong>ハードウェアの健康状態とフライトレコーダー</strong>を実行ログのウィンドウに表示します（Windows、Linux、macOS）：コンピューターの構成と現在の状態、モデルが動いている間の小さな記録（質問や回答の文章は含みません）、そしてコンピューターが作業の途中で止まった場合の次回起動時のお知らせです。読み取った内容を報告するだけで、診断はしません。</li>
+      <li data-i18n="13a55663"><strong>ごく小さなモデルをゼロから学習させる</strong>（実験的）：DeepSeek 風の非常に小さなモデルが、あなたのプロセッサー上でプレーンテキストファイルから学習します。学習用です：結果はアシスタントではありません。</li>
+      <li data-i18n="48bdce56"><strong>低精度パネル</strong>：8 ビット浮動小数点にすると、あなたのモデルの重みで何が変わり、どれだけ節約できるかを示します。説明であり、速度テストではありません。</li>
     </ul>
     <p data-i18n="8fa42e71">カタログには、0.5B から非常に大きな実験的モデルまでの Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat、LFM、DeepSeek、Mellum、Nemotron、gpt-oss、SmolVLM のモデルと、埋め込み、リランキング、翻訳のモデルが含まれ、いずれも SHA-256 で検証されます（一覧は README にあります）。macOS では、MLX タブに厳選した 42 の MLX モデルが加わります（Qwen3 0.6B から 14B、Qwen3.5、Qwen2.5、Qwen2.5-Coder、Qwen3-Coder 30B、Llama 3.1 と 3.2、Mistral 7B v0.3、Ministral 3、Gemma 3、Phi、SmolLM3 と MiniCPM 5。ほとんどが 4-bit で、一部は 8-bit または DWQ。いくつかは実際のファイルで一度も動かしていません）。商用利用の前に各モデルのライセンスを確認してください。制限があるものや独自の条件を持つものがあります。</p>
     <p data-i18n="7f8a57af">Buriti の独自エンジンではまだ実験的で、llama.cpp 経由でも動作するカタログのモデル: <strong>GLM-OCR</strong>（文書画像の文字を読み取ります。MIT ライセンス）、<strong>Granite Docling 258M</strong>（合成ページでのみ確認）、<strong>gpt-oss 20B</strong>（12 GB の推論モデル。16 GB のコンピューターでは読み込みに約 11 分かかり、短いテストでは毎秒約 1〜3 トークンを生成しました）。</p>

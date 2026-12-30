@@ -319,3 +319,87 @@ fn the_prompt_check_of_the_compare_screen_is_the_one_of_create_video() {
     let long = "x".repeat(crate::imagegen::api::PROMPT_MAX_CHARS + 1);
     assert!(super::check_prompt(&long).is_err());
 }
+
+// ------------------------------------------------------------------------------------------------ the real files (a72)
+
+/// The first clip on the real weights. `BURITI_TEST_WAN_DIR` = the folder of the model (`text_encoder.gguf`, `dit.gguf`, `vae.safetensors`,
+/// `spiece.model`); optional `BURITI_TEST_WAN_OUT` (a folder for the clip and the stage marks), `BURITI_TEST_WAN_SIZE` (`WxH`, multiples
+/// of 32, default 160x96), `BURITI_TEST_WAN_FRAMES` (4k+1, default 5), `BURITI_TEST_WAN_STEPS` (default 2), `BURITI_TEST_WAN_GUIDANCE`
+/// (default 1 = one forward per step), `BURITI_TEST_WAN_PROMPT`. Every stage is marked on the disk, written through, BEFORE it starts,
+/// so a frozen computer leaves the name of the stage. One heavy job at a time.
+#[test]
+#[ignore]
+fn a72_real_wan_clip() {
+    use std::io::Write;
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let Some(dir) = var("BURITI_TEST_WAN_DIR") else {
+        println!("BURITI_TEST_WAN_DIR must be set: nothing to do");
+        return;
+    };
+    let out = PathBuf::from(var("BURITI_TEST_WAN_OUT").unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned()));
+    std::fs::create_dir_all(&out).unwrap();
+    let num = |k: &str, d: u32| var(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(d);
+    let size = var("BURITI_TEST_WAN_SIZE").unwrap_or_else(|| "160x96".into());
+    let (w, h) = size.split_once('x').map(|(a, b)| (a.parse::<u32>().unwrap(), b.parse::<u32>().unwrap())).expect("WxH");
+    let guidance = var("BURITI_TEST_WAN_GUIDANCE").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+    let req = GenRequest {
+        prompt: var("BURITI_TEST_WAN_PROMPT").unwrap_or_else(|| "a red ball rolling on green grass, sunny day".into()),
+        negative_prompt: (guidance > 1.0).then(|| super::catalog::WAN_DEFAULT_NEGATIVE.to_string()),
+        width: w,
+        height: h,
+        frames: num("BURITI_TEST_WAN_FRAMES", 5),
+        steps: num("BURITI_TEST_WAN_STEPS", 2),
+        seed: 42,
+        guidance,
+        shift: 5.0,
+        fps: 24,
+        first_frame: None,
+        sampler: Default::default(),
+    };
+    let marks = out.join("wan-stages.txt");
+    let at = std::time::Instant::now();
+    let last = Mutex::new((String::new(), std::time::Instant::now()));
+    let mark = |line: String| {
+        println!("{line}");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&marks) {
+            let _ = writeln!(f, "{line}");
+            let _ = f.sync_all();
+        }
+    };
+    mark(format!("START {w}x{h} frames {} steps {} guidance {guidance}", req.frames, req.steps));
+    let progress = |p: Progress| {
+        let mut l = last.lock().unwrap();
+        let name = format!("{} {}/{}", p.stage, p.step, p.steps);
+        mark(format!("{:8.1} s  {name}  (the stage before, {}, took {:.1} s)", at.elapsed().as_secs_f64(), l.0, l.1.elapsed().as_secs_f64()));
+        *l = (name, std::time::Instant::now());
+    };
+    let b = super::real_backend().expect("the real backend exists");
+    let r = b.generate(Path::new(&dir), &req, &AtomicBool::new(false), &progress);
+    mark(format!("{:8.1} s  END ok={}", at.elapsed().as_secs_f64(), r.is_ok()));
+    let r = r.expect("the clip");
+    assert_eq!((r.frames.len() as u32, r.width, r.height), (req.frames, w, h));
+    let mut flat = 0;
+    for (i, f) in r.frames.iter().enumerate() {
+        assert_eq!(f.len(), (w * h * 3) as usize, "frame {i}");
+        let n = f.len() as f64;
+        let mean = f.iter().map(|&v| f64::from(v)).sum::<f64>() / n;
+        let sd = (f.iter().map(|&v| (f64::from(v) - mean).powi(2)).sum::<f64>() / n).sqrt();
+        let px = (w * h) as f64;
+        let ch = |c: usize| f.iter().skip(c).step_by(3).map(|&v| f64::from(v)).sum::<f64>() / px;
+        println!("frame {i}: mean {mean:.1}, spread {sd:.1}, red {:.1}, green {:.1}, blue {:.1}", ch(0), ch(1), ch(2));
+        if sd < 2.0 {
+            flat += 1;
+        }
+    }
+    for fmt in ["webp", "apng"] {
+        let (bytes, ct) = real::RealOut.write(&r.frames, r.width, r.height, r.fps, fmt).expect("the writer");
+        let p = out.join(format!("wan-{w}x{h}-{}f-{}s.{}", req.frames, req.steps, real::extension_of_mime(ct)));
+        std::fs::write(&p, &bytes).unwrap();
+        println!("wrote {} bytes ({ct})", bytes.len());
+    }
+    // a first frame as a plain PPM, which any viewer and any script reads
+    let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+    ppm.extend_from_slice(&r.frames[0]);
+    std::fs::write(out.join("wan-frame0.ppm"), ppm).unwrap();
+    assert_eq!(flat, 0, "{flat} frame(s) of one colour: the clip is empty");
+}

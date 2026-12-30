@@ -1,6 +1,6 @@
 //! The parts of a split of a mixture of experts BY EXPERT between the card and the processor that are right whatever the measurement says
 //! (ROADMAP item 153, round a71): which experts live on the card, how the picks of a token are divided, the sum in expert order, and the time
-//! rule that says when a layer gains. NOTHING of the engine calls this module yet: `expert_split_tests.rs` measures one layer first.
+//! rule that says when a layer gains. The engine uses them through `expert_card.rs` (a72, off by default); `expert_split_tests.rs` measured one layer first.
 //!
 //! The idea (the busiest experts stay in the memory of the card, ranked again for every conversation, while the processor computes the others at the
 //! same time) is the one of LocalMaxxer (MIT, github.com/LocalMaxxer/LocalMaxxer, revision 9e79fe7884d0c8d0e74fcb51e85db691d7022f88), read in
@@ -10,9 +10,9 @@
 //! router alone chooses, and a missing part is an error.
 //!
 //! An expert on the card is computed with float activations and one on the processor with int8 activations, so the answer depends (within the usual
-//! rounding noise) on where each expert lives. Whoever integrates this has to keep one placement for a whole conversation, prompt and answer.
+//! rounding noise) on where each expert lives. `expert_card.rs` keeps one placement for as long as the model is loaded.
 
-#![allow(dead_code)] // consumed by the tests and the measurement; the integration waits for its result
+#![allow(dead_code)] // `break_even_trip` and the replacement of a placement (`now`) serve the measurement and the tests only
 
 use super::expert_load::Load;
 
@@ -27,7 +27,7 @@ fn plant(_n: u32) -> bool {
     on
 }
 
-/// `BURITI_EXPERT_SPLIT=1` (environment only, never from the web page). Off by default; an integration must ask this first.
+/// `BURITI_EXPERT_SPLIT=1` (environment only, never from the web page). Off by default; `expert_start.rs` asks this first.
 pub(crate) fn enabled() -> bool {
     switch(std::env::var("BURITI_EXPERT_SPLIT").ok().as_deref())
 }

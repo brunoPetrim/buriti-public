@@ -36,6 +36,9 @@ pub fn variants(small: bool) -> Vec<Variant> {
         v.push(("repacked kernels off", vec![("BURITI_NO_REPACK", "1")]));
         v.push(("legacy NEON kernels (BURITI_NEON_MODE=legacy)", vec![("BURITI_NEON_MODE", "legacy")]));
     }
+    // a72: the load of a chat model on a Mac may choose Apple's library for long prompts; this one keeps the engine's own kernels
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    v.push(("own kernels for the prompt, no trial at the load (BURITI_NO_MAC_TRIAL=1)", vec![("BURITI_NO_MAC_TRIAL", "1")]));
     #[cfg(not(target_arch = "aarch64"))]
     {
         v.push(("repacked kernels off", vec![("BURITI_NO_REPACK", "1")]));

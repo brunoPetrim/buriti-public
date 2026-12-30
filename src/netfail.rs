@@ -35,7 +35,7 @@ pub const HOSTS: &[Host] = &[
     Host { host: "hf.co", subdomains: true, group: "hf", why_key: "net_h_hfcdn", why: "where Hugging Face redirects the file downloads (for example cdn-lfs.hf.co, us.aws.cdn.hf.co, cas-bridge.xethub.hf.co)", probe: None, in_code: true },
     Host { host: "api.github.com", subdomains: false, group: "github", why_key: "net_h_api", why: "the release lists of llama.cpp (engine and CUDA package) and of whisper.cpp, with the SHA-256 of each file", probe: Some("https://api.github.com/"), in_code: true },
     Host { host: "github.com", subdomains: false, group: "github", why_key: "net_h_gh", why: "the download links of the llama.cpp and whisper.cpp packages", probe: None, in_code: true },
-    Host { host: "githubusercontent.com", subdomains: true, group: "github", why_key: "net_h_ghcdn", why: "where GitHub redirects the package downloads (objects.githubusercontent.com, release-assets.githubusercontent.com); this is GitHub's own behaviour, not written in Buriti", probe: None, in_code: false },
+    Host { host: "githubusercontent.com", subdomains: true, group: "github", why_key: "net_h_ghcdn", why: "where GitHub redirects the package downloads (objects.githubusercontent.com, release-assets.githubusercontent.com), and the word lists of the Chinese voice (raw.githubusercontent.com)", probe: None, in_code: true },
 ];
 
 fn covers(h: &Host, host: &str) -> bool {

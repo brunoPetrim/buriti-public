@@ -56,6 +56,12 @@ function validateModels(list, known) {
 
 const bool = (v) => /^(1|true|yes|on)$/i.test(String(v == null ? "" : v).trim());
 
+// "voice:kokoro-82m-zh,whisper:base" -> the keys; anything else is refused (the program checks the ids again)
+function validateAdd(list) {
+  const bad = list.filter((k) => !/^(voice|whisper):[a-z0-9][a-z0-9._-]{0,63}$/.test(k));
+  return { add: [...new Set(list)], errors: bad.map((k) => "not a voice or a Whisper: " + cut(k, 40)).concat(list.length > 8 ? ["at most 8 voices and Whisper models in one run"] : []) };
+}
+
 // The body of POST /api/helpme/start (src/helpme/mod.rs StartBody). Models are DOWNLOADED through the battery (it checks the SHA-256 and
 // tests a model that is already installed as an installed one); nothing is installed on a fresh runner, so `models`, `images`, `videos`
 // stay empty.
@@ -68,6 +74,7 @@ function buildStartBody(o) {
     mlx: [],
     mlx_download: (o.mlxDownload || []).slice(),
     clip: !!o.clip,
+    add: (o.add || []).slice(), // `voice:<id>` and `whisper:<id>`: downloaded, then the speech step uses them
     images: [],
     videos: [],
     speed: !!o.speed, // "fastest settings of this computer" (src/helpme/steps/speed.rs)
@@ -238,7 +245,7 @@ async function run(opts) {
   let redact = makeRedact(secrets, (() => { try { return os.userInfo().username; } catch (_) { return null; } })());
   const R = {
     schema: SCHEMA, platform: process.platform, arch: process.arch, node: process.version, binary: null,
-    options: { models: opts.models, llama: !!opts.llama, gpu: !!opts.gpu, clip: !!opts.clip, speed: !!opts.speed, checks: !!opts.checks, mlx_download: opts.mlxDownload || [], timeout_min: opts.timeoutMin },
+    options: { models: opts.models, llama: !!opts.llama, gpu: !!opts.gpu, clip: !!opts.clip, speed: !!opts.speed, checks: !!opts.checks, mlx_download: opts.mlxDownload || [], add: opts.add || [], timeout_min: opts.timeoutMin },
     machine_at_start: null, steps: [], job: null, summary: null, report_txt: null, report_json: null, notes: [],
   };
   const rec = L.recorder((s) => redact(s));
@@ -436,11 +443,13 @@ if (require.main === module) {
     if (v.errors.length) { console.error("ci-helpme: " + v.errors.join("; ")); process.exit(2); }
     const mlx = splitList(arg("mlx-download", ""));
     for (const id of mlx) if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) { console.error("ci-helpme: not an MLX catalog id: " + cut(id, 40)); process.exit(2); }
+    const more = validateAdd(splitList(arg("add", "")));
+    if (more.errors.length) { console.error("ci-helpme: " + more.errors.join("; ")); process.exit(2); }
     let tmin = parseInt(arg("timeout-min", "90"), 10); if (!(tmin >= 5 && tmin <= 300)) tmin = 90;
     let poll = parseInt(arg("poll-ms", "3000"), 10); if (!(poll >= 200 && poll <= 60000)) poll = 3000;
-    const R = await run({ exe: arg("bin", "target/release/buriti"), out: arg("out", "ci-out"), models: v.ids, llama: bool(arg("llama", "false")), gpu: bool(arg("gpu", "false")), clip: bool(arg("clip", "false")), speed: bool(arg("speed", "false")), checks: bool(arg("checks", "false")), mlxDownload: mlx, timeoutMin: tmin, pollMs: poll });
+    const R = await run({ exe: arg("bin", "target/release/buriti"), out: arg("out", "ci-out"), models: v.ids, llama: bool(arg("llama", "false")), gpu: bool(arg("gpu", "false")), clip: bool(arg("clip", "false")), speed: bool(arg("speed", "false")), checks: bool(arg("checks", "false")), mlxDownload: mlx, add: more.add, timeoutMin: tmin, pollMs: poll });
     process.exit(R.steps.some((s) => s.ok === false) ? 1 : 0);
   })().catch((e) => { console.error("ci-helpme: " + e.message); process.exit(1); });
 }
 
-module.exports = { SCHEMA, splitList, catalogIds, validateModels, bool, buildStartBody, mapStrings, makeRedact, summarizeReport, makeClient, progressLine, pollJob, machineFacts, run, readHelpme, renderMd, engineLines, NOT_COVERED };
+module.exports = { SCHEMA, splitList, catalogIds, validateModels, validateAdd, bool, buildStartBody, mapStrings, makeRedact, summarizeReport, makeClient, progressLine, pollJob, machineFacts, run, readHelpme, renderMd, engineLines, NOT_COVERED };

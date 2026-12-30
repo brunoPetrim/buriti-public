@@ -752,8 +752,7 @@ impl GpuDevice {
     }
 
     /// Records several prepared sequences in one compute pass and copies the first `each` bytes of every buffer of `outs` into `staging`, one after the
-    /// other (the measurement of the split by expert, a71).
-    #[cfg(test)]
+    /// other (the split of a mixture by expert, `expert.rs`).
     pub(crate) fn encode_sets(&self, sets: &[&Prepared], outs: &[&GpuBuffer], staging: &wgpu::Buffer, each: u64) -> wgpu::CommandBuffer {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sets") });
         {
@@ -836,7 +835,6 @@ impl Prepared {
     }
 
     /// `a` and then `b` as one sequence.
-    #[cfg(test)]
     pub(crate) fn join(mut a: Prepared, b: Prepared) -> Prepared {
         a.items.extend(b.items);
         a

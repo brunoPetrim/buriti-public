@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// (language of the catalog, code for Whisper, sentence)
-const SAY: [(&str, &str, &str); 17] = [
+const SAY: [(&str, &str, &str); 18] = [
     ("en-US", "en", "The small boat crossed the quiet river early in the morning."),
     ("en", "en", "The small boat crossed the quiet river early in the morning."),
     ("pt-BR", "pt", "O pequeno barco atravessou o rio calmo de manh\u{e3} cedo."),
@@ -34,6 +34,7 @@ const SAY: [(&str, &str, &str); 17] = [
     ("tr", "tr", "Küçük tekne sabah erkenden sakin nehri geçti."),
     ("hi", "hi", "छोटी नाव ने सुबह जल्दी शांत नदी पार की।"),
     ("ja", "ja", "小さな船が朝早く静かな川を渡りました。"),
+    ("zh", "zh", "清晨，一条小船驶过平静的河面。"),
     ("ko", "ko", "작은 배가 아침 일찍 조용한 강을 건넜습니다."),
     ("sv", "sv", "Den lilla båten korsade den lugna floden tidigt på morgonen."),
     ("da", "da", "Den lille båd krydsede den stille flod tidligt om morgenen."),
@@ -139,7 +140,7 @@ pub async fn run(ctx: &Ctx) {
     j.step("speech", "Speech: spoken audio and transcription");
     j.touch("speech");
     ctx.stop_engine().await;
-    let mut spoken: Option<Spoken> = None;
+    let mut spoken: Vec<Spoken> = vec![];
     if v.is_empty() {
         j.item("speech", Status::Skipped, "spoken audio", "no voice model is installed", None);
     }
@@ -148,7 +149,7 @@ pub async fn run(ctx: &Ctx) {
             return;
         }
         match speak(ctx, e).await {
-            Ok(Some(s)) => spoken = spoken.or(Some(s)),
+            Ok(Some(s)) => spoken.push(s),
             Ok(None) => {}
             Err(_) => return,
         }
@@ -157,21 +158,24 @@ pub async fn run(ctx: &Ctx) {
         j.item("speech", Status::Skipped, "transcription", "no Whisper model is installed", None);
         return;
     }
-    let spoken = match spoken {
-        Some(s) => s,
-        None => match system_voice(ctx).await {
-            Some(s) => s,
+    if spoken.is_empty() {
+        match system_voice(ctx).await {
+            Some(s) => spoken.push(s),
             None => {
                 j.item("speech", Status::Skipped, "transcription", "there is no spoken sentence to transcribe: install a voice model (tab Models, Audio) and run again", None);
                 return;
             }
-        },
-    };
-    for m in w {
-        if j.stopped() {
-            return;
         }
-        transcribe(ctx, m, &spoken).await;
+    }
+    // every Whisper hears the first voice, and the largest one hears them all: that is the only check of WHAT the other voices say
+    let sizes: Vec<u64> = w.iter().map(|m| m.size).collect();
+    for (m, voices) in w.into_iter().zip(hears(&sizes, spoken.len())) {
+        for s in &spoken[..voices] {
+            if j.stopped() {
+                return;
+            }
+            transcribe(ctx, m, s).await;
+        }
     }
     ctx.st.whisper.stop().await;
 }
@@ -243,6 +247,12 @@ async fn system_voice(ctx: &Ctx) -> Option<Spoken> {
     Some(Spoken { text, lang, by: "the voice of macOS (it speaks the language of the system: an English sentence can be hard to read for it)".to_string(), wav: wav16(&pcm) })
 }
 
+/// How many of the spoken voices each Whisper hears.
+fn hears(sizes: &[u64], voices: usize) -> Vec<usize> {
+    let top = sizes.iter().copied().max();
+    sizes.iter().map(|&s| if Some(s) == top && !plant(9) { voices } else { voices.min(1) }).collect()
+}
+
 async fn transcribe(ctx: &Ctx, m: &'static WhisperModel, s: &Spoken) {
     let j = &ctx.job;
     let g = Some(m.file);
@@ -278,6 +288,14 @@ mod tests {
         assert!(heard(t, "The small boat crossed a quiet river early this morning") >= 0.6);
         assert!(heard(t, "Thank you for watching") < 0.2);
         assert_eq!(heard(t, ""), 0.0);
+    }
+
+    /// Fails with plant 9.
+    #[test]
+    fn the_largest_whisper_hears_every_voice() {
+        assert_eq!(hears(&[10, 30, 20], 4), [1, 4, 1]);
+        assert_eq!(hears(&[10], 1), [1]);
+        assert_eq!(hears(&[10, 20], 0), [0, 0]);
     }
 
     /// Fails with plant 4.

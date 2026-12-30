@@ -137,6 +137,9 @@ impl Engine for LlamaServerEngine {
         if !is_retry {
             super::mmproj_retry::set_note(false);
         }
+        // the gentle mode: half of the threads. After `last_start`, so that the retry does not halve them again
+        let soft = crate::health::gentle::apply(s);
+        let s = &*soft;
         crate::hfmodel::gate::check_engine_start(s, "llama", &self.paths)?; // MLX/HF: needs the own engine
 
         let bin = self.engine_binary();

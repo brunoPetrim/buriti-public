@@ -22,6 +22,8 @@ pub mod bench;
 #[cfg(feature = "gpu")]
 pub mod batch;
 pub mod choose;
+#[cfg(feature = "gpu")]
+pub mod expert; // the experts of a mixture that live on the card (a72)
 pub mod fast;
 #[cfg(feature = "gpu")]
 pub mod gemm;
@@ -163,6 +165,29 @@ pub async fn detect() -> Vec<GpuInfo> {
     gpus
 }
 
+/// Free and total memory in MiB of the NVIDIA card called `name`, asked now (`nvidia-smi`; wgpu 30 has no such question). `None` for every other card.
+#[cfg(feature = "gpu")]
+pub async fn free_memory(name: &str) -> Option<(u64, u64)> {
+    let mut cmd = Command::new(crate::hardening::system_exe(if cfg!(windows) { "nvidia-smi.exe" } else { "nvidia-smi" }));
+    cmd.args(["--query-gpu=name,memory.free,memory.total", "--format=csv,noheader,nounits"]).kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let out = tokio::time::timeout(Duration::from_secs(3), cmd.output()).await.ok()?.ok().filter(|o| o.status.success())?;
+    free_memory_line(&String::from_utf8_lossy(&out.stdout), name)
+}
+
+#[cfg(feature = "gpu")]
+fn free_memory_line(text: &str, name: &str) -> Option<(u64, u64)> {
+    text.lines().find_map(|line| {
+        let p: Vec<&str> = line.split(',').map(str::trim).collect();
+        let [n, free, total] = p[..] else { return None };
+        if !same_gpu(n, name) {
+            return None;
+        }
+        Some((free.parse().ok()?, total.parse().ok()?))
+    })
+}
+
 /// Runs the discovery in a child process (the binary itself with `--gpu-info --json`) and caches the result.
 /// Loading GPU drivers can crash or hang; like the PDF reader (D55) this must not take the server down.
 pub async fn discover_isolated() -> &'static Discovery {
@@ -266,6 +291,17 @@ mod tests {
 
     fn smi(name: &str, vram: u64) -> GpuInfo {
         GpuInfo { name: name.into(), vram_mb: Some(vram), hint: "CUDA / Vulkan".into() }
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn a72_expert_free_memory_is_read_from_the_line_of_that_card() {
+        let nl = char::from(10);
+        let text = format!("NVIDIA Other, 100, 200{nl}NVIDIA GeForce 940MX, 3950, 4096{nl}NVIDIA X, [N/A], 8192{nl}");
+        assert_eq!(free_memory_line(&text, "NVIDIA GeForce 940MX"), Some((3950, 4096)));
+        assert_eq!(free_memory_line(&text, "NVIDIA X"), None, "a card that does not say");
+        assert_eq!(free_memory_line(&text, "AMD Radeon"), None);
+        assert_eq!(free_memory_line("", "NVIDIA X"), None);
     }
 
     #[test]

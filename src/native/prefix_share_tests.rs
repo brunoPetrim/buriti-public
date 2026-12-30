@@ -188,7 +188,7 @@ fn a69_an_extra_slot_has_memory_only_while_it_is_used() {
     let session = Arc::new(Mutex::new(model.new_session(CTX)));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     let slots = slots::Slots::new(&model, &session, CTX, 1, 2).unwrap();
-    let l = Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, adapters: Default::default(), _trim: Default::default() };
+    let l = Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, adapters: Default::default(), expert_split: None, _trim: Default::default() };
     let held = || l.slots.extra_session(1).lock().unwrap().kv_bytes();
     assert_eq!(held(), 0, "no request yet, no memory");
     let (tx, _rx) = mpsc::channel::<Bytes>(1);

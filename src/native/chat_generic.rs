@@ -425,8 +425,17 @@ impl GenericChat {
     }
 
     pub(crate) fn render(&self, msgs: &[ChatMsg], thinking: bool, effort: Option<&str>, now: Option<Civil>) -> Result<Segments, String> {
+        self.render_opts(msgs, thinking, false, effort, now)
+    }
+
+    /// `truncate` = the template variable `truncate_history_thinking` (Nemotron 3 Nano). Always written when the template reads it: the default
+    /// of the file is true, llama.cpp b13683 renders false (compared with `/apply-template` on the real file, 2026-12-29), so false is ours too.
+    pub(crate) fn render_opts(&self, msgs: &[ChatMsg], thinking: bool, truncate: bool, effort: Option<&str>, now: Option<Civil>) -> Result<Segments, String> {
         let (messages, tools) = decode_msgs(msgs);
         let mut extra = vec![("enable_thinking".to_string(), Value::Bool(thinking))];
+        if self.template.contains("truncate_history_thinking") && !trunc_plant(1) {
+            extra.push(("truncate_history_thinking".to_string(), Value::Bool(truncate)));
+        }
         // Mistral 5 (a66): thinking is a separate field of the message, and the effort is one of three words (anything else would make the template refuse the chat)
         let messages = if self.template.contains("'[THINK]'") { split_thinking(&messages) } else { messages };
         if let (Some(e @ ("low" | "high" | "max")), true) = (effort, self.template.contains("['low', 'high', 'max']")) {
@@ -434,4 +443,15 @@ impl GenericChat {
         }
         render_chat_at(&self.template, &messages, tools.as_ref(), true, self.bos_text.as_deref().unwrap_or(""), &self.eos_text, &extra, now)
     }
+}
+
+/// Planted defect (tests only, `BURITI_PLANT_A72_TRUNC=1`): the variable is left to the default of the file.
+#[cfg(test)]
+fn trunc_plant(n: u32) -> bool {
+    static P: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *P.get_or_init(|| std::env::var("BURITI_PLANT_A72_TRUNC").ok().and_then(|v| v.parse().ok())) == Some(n)
+}
+#[cfg(not(test))]
+fn trunc_plant(_n: u32) -> bool {
+    false
 }

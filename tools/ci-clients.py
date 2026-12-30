@@ -90,13 +90,13 @@ def o_errors():
 
 
 def a_message():
-    r = A.messages.create(model=MODEL, messages=ASK, max_tokens=24, temperature=0, system="You are brief.")
+    r = A.messages.create(model=MODEL, messages=ASK, max_tokens=24, extra_body={"temperature": 0}, system="You are brief.")
     need(r.content[0].text and r.usage.input_tokens > 0, "no text or no usage")
     return r.content[0].text
 
 
 def a_stream():
-    with A.messages.stream(model=MODEL, messages=ASK, max_tokens=24, temperature=0, system="You are brief.") as s:
+    with A.messages.stream(model=MODEL, messages=ASK, max_tokens=24, extra_body={"temperature": 0}, system="You are brief.") as s:
         text = "".join(s.text_stream)
         last = s.get_final_message()
     need(text == a_message() == last.content[0].text, "the stream and the whole answer differ")
@@ -105,11 +105,11 @@ def a_stream():
 
 def a_tool():
     tools = [{"name": "get_weather", "description": "The weather of a city", "input_schema": SCHEMA}]
-    r = A.messages.create(model=MODEL, messages=[{"role": "user", "content": "What is the weather in Paris?"}], tools=tools, tool_choice={"type": "any"}, max_tokens=80, temperature=0)
+    r = A.messages.create(model=MODEL, messages=[{"role": "user", "content": "What is the weather in Paris?"}], tools=tools, tool_choice={"type": "any"}, max_tokens=80, extra_body={"temperature": 0})
     use = [b for b in r.content if b.type == "tool_use"][0]
     need(use.name == "get_weather" and "city" in use.input and r.stop_reason == "tool_use", "not the call that was forced")
     more = [{"role": "user", "content": "What is the weather in Paris?"}, {"role": "assistant", "content": [b.model_dump(exclude_none=True) for b in r.content]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use.id, "content": "18 degrees"}]}]
-    need(A.messages.create(model=MODEL, messages=more, tools=tools, max_tokens=24, temperature=0).content is not None, "no answer after the result of the tool")
+    need(A.messages.create(model=MODEL, messages=more, tools=tools, max_tokens=24, extra_body={"temperature": 0}).content is not None, "no answer after the result of the tool")
 
 
 def a_count():
@@ -118,7 +118,7 @@ def a_count():
 
 def a_errors():
     raises(anthropic.AuthenticationError, lambda: anthropic.Anthropic(base_url=BASE, api_key="wrong", max_retries=0).messages.create(model=MODEL, messages=ASK, max_tokens=4))
-    raises(anthropic.BadRequestError, lambda: A.messages.create(model=MODEL, messages=ASK, max_tokens=4, temperature=-5))
+    raises(anthropic.BadRequestError, lambda: A.messages.create(model=MODEL, messages=ASK, max_tokens=4, extra_body={"temperature": -5}))
 
 
 print("openai", openai.__version__, "anthropic", anthropic.__version__, "python", sys.version.split()[0])

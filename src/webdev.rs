@@ -10,11 +10,11 @@ use std::sync::OnceLock;
 /// The only names that can come from the folder (with the files of `page_files::LANG`): the same files that are compiled in.
 pub const NAMES: &[&str] = &[
     "index.html", "search.js", "photos.js", "report.js", "organize.js", "markdown.js",
-    "licence.js", "scores.js", "tried.js", "memory.js", "speak.js", "quantize.js", "qr.js", "linktest.js", "lan.js", "dev.js", "named-models.js", "helpme.js",
+    "licence.js", "scores.js", "tried.js", "memory.js", "lowprec.js", "speak.js", "quantize.js", "qr.js", "linktest.js", "lan.js", "dev.js", "named-models.js", "helpme.js",
     "imagegen.js", "audiogen.js", "imgtools.js", "imgselect.js", "diar.js", "videogen.js", "videogen-create.js", "recipes-steps.js", "recipes.js", "compare.js", "machines.js",
     "chatio.js", "sheets.js", "interp.js", "forecast.js", "lora.js", "autostart.js", "connect.js", "json-answer.js", "adapters.js", "advisor.js", "transcribe-chat.js", "runlog.js",
-    "fit-speed.js", "remember.js", "mcp.js", "agent.js", "translate-models.js", "opus-mt.js", "batchjob.js", "distill.js", "grpo.js", "guard.js", "cohere.js", "qwenasr.js", "teach.js", "evals.js",
-    "api-files.js",
+    "fit-speed.js", "remember.js", "mcp.js", "agent.js", "translate-models.js", "opus-mt.js", "batchjob.js", "distill.js", "grpo.js", "tinytrain.js", "guard.js", "cohere.js", "qwenasr.js", "teach.js", "evals.js",
+    "api-files.js", "health.js",
 ];
 
 /// The folder of the variable (read once; it must exist). A line on the console says that the mode is on.

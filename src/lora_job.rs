@@ -869,6 +869,7 @@ fn coded_fail(e: &str) -> String {
 }
 
 fn run_thread(job: Arc<Job>, trainer: Arc<dyn Trainer>) {
+    let _work = crate::health::begin("training", ""); // the mark of the flight recorder; the base model is a file of the person: no name
     let (name, model_path, params, ckpt_layers, train, valid, have_sha) = {
         let g = job.lock();
         (g.name.clone(), g.model_path.clone(), g.params.clone(), g.ckpt_layers, g.train.clone(), g.valid.clone(), g.base_sha.clone())

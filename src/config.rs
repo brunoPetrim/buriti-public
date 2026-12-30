@@ -137,6 +137,11 @@ pub struct Settings {
     pub run_log: bool,
     /// Give the chat of the page the facts the person saved about themselves (`remember/`). OFF by default; changed only by `/api/remember/enable`.
     pub remember: bool,
+    /// While a model works, write one line of readings of the computer every few seconds in `health/` of the data folder, so that the last ones are
+    /// known if the computer stops (`health/recorder.rs`; never the content). Changed only by `/api/health/recorder`.
+    pub health_recorder: bool,
+    /// Half of the threads and short rests (`health/gentle.rs`). OFF by default; changed only by `/api/health/gentle`.
+    pub gentle: bool,
     /// Days that a file sent to `/v1/files` is kept when the request does not say (1 to 90; `v1_files.rs`). Only for files sent after the change.
     pub api_file_days: u32,
 }
@@ -202,6 +207,8 @@ impl Default for Settings {
             chat_template: "auto".into(),
             run_log: false,
             remember: false,
+            health_recorder: crate::health::recorder::ON_BY_DEFAULT,
+            gentle: false,
             api_file_days: crate::v1_files::DEFAULT_KEEP_DAYS,
         }
     }

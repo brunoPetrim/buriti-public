@@ -433,6 +433,7 @@ impl Core {
             (settings, s.generation)
         };
         crate::devpanel::log(format!("[engine] {} loading {} again after the idle unload", self.inner.name(), crate::openai::model_id(&settings)));
+        let _work = crate::health::loading(&*self.inner, &settings).await; // the mark of the flight recorder, until the model is ready
         self.inner.start(&settings).await?;
         while self.st().generation == generation && self.inner.status().await.state == "starting" {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -499,6 +500,12 @@ impl IdleEngine {
         run.processor = processor;
         run.ctx = settings.as_ref().map(|s| u64::from(s.ctx_size));
         run
+    }
+
+    /// The mark of the flight recorder for one request, on the disk before the engine starts (or the wait for it is over).
+    async fn mark(&self, stage: &'static str) -> crate::health::Work {
+        let settings = self.core.st().settings.clone();
+        crate::health::asking(&*self.core.inner, settings.as_ref(), stage).await
     }
 
     fn busy(&self) -> Busy {
@@ -665,11 +672,14 @@ struct Held {
     errored: bool,
     /// counted as waiting until the first word (`metrics.rs`)
     wait: Option<crate::metrics::Waiting>,
+    /// the mark of the flight recorder (`health/`): "prompt" until the first word, then "answer"; its end is the end of the stream
+    work: crate::health::Work,
+    spoke: bool,
 }
 
 impl Held {
-    fn new(inner: ByteStream, busy: Busy, model: String, asked: Instant, run: Option<crate::runlog::Run>, wait: crate::metrics::Waiting) -> Self {
-        Self { inner, _busy: busy, stats: Some(AnswerStats::new(model, asked, Instant::now())), run, ended: false, errored: false, wait: Some(wait) }
+    fn new(inner: ByteStream, busy: Busy, model: String, asked: Instant, run: Option<crate::runlog::Run>, wait: crate::metrics::Waiting, work: crate::health::Work) -> Self {
+        Self { inner, _busy: busy, stats: Some(AnswerStats::new(model, asked, Instant::now())), run, ended: false, errored: false, wait: Some(wait), work, spoke: false }
     }
 }
 
@@ -695,6 +705,10 @@ impl Stream for Held {
             if st.word.is_some() && !crate::metrics::plant(5) {
                 self.wait = None;
             }
+        }
+        if !self.spoke && self.stats.as_ref().is_some_and(|s| s.word.is_some()) {
+            self.spoke = true;
+            self.work.stage("answer"); // a message to another thread: the stream never waits for the disk
         }
         if self.stats.is_some() {
             match &r {
@@ -784,7 +798,11 @@ impl Engine for IdleEngine {
             s.last = self.core.clock.now();
         }
         crate::devpanel::log(format!("[engine] {} loading {}", self.core.inner.name(), crate::openai::model_id(settings)));
+        let work = crate::health::loading(&*self.core.inner, settings).await;
         let r = self.core.inner.start(settings).await;
+        if r.is_ok() {
+            crate::health::until_loaded(work, self.core.inner.clone());
+        }
         if let Err(e) = &r {
             self.core.st().settings = None;
             crate::devpanel::log(format!("[engine] load failed: {e}"));
@@ -865,9 +883,10 @@ impl Engine for IdleEngine {
         let wait = crate::metrics::waiting();
         let busy = self.busy();
         self.wake().await?;
+        let work = self.mark(if req.images.is_empty() && req.audios.is_empty() { "prompt" } else { "encoder" }).await;
         let inner = self.core.inner.chat(req).await?;
         let run = if crate::runlog::enabled() { Some(self.run_template().await) } else { None };
-        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run, wait)))
+        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run, wait, work)))
     }
 
     async fn complete(&self, req: CompletionRequest) -> Result<ByteStream, String> {
@@ -875,16 +894,18 @@ impl Engine for IdleEngine {
         let wait = crate::metrics::waiting();
         let busy = self.busy();
         self.wake().await?;
+        let work = self.mark("prompt").await;
         let inner = self.core.inner.complete(req).await?;
         let run = if crate::runlog::enabled() { Some(self.run_template().await) } else { None };
-        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run, wait)))
+        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run, wait, work)))
     }
 
     async fn transcribe(&self, job: crate::engine::TranscribeJob) -> Result<ByteStream, String> {
         let busy = self.busy();
         self.wake().await?;
+        let work = self.mark("transcription").await;
         let inner = self.core.inner.transcribe(job).await?;
-        Ok(Box::pin(Held { inner, _busy: busy, stats: None, run: None, ended: false, errored: false, wait: None }))
+        Ok(Box::pin(Held { inner, _busy: busy, stats: None, run: None, ended: false, errored: false, wait: None, work, spoke: false }))
     }
 
     async fn embed(&self, job: crate::embeddings::EmbedJob) -> Result<crate::embeddings::EmbedOutput, String> {

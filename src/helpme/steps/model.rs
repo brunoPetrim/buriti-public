@@ -138,6 +138,11 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
     out.loaded = true;
     let rss_load = ctx.rss_mb().await;
     j.item("models", Status::Pass, "load", &format!("ready in {load_s:.1} s (measured now, disk speed and cache included)"), g);
+    // a72 (macOS on Apple Silicon): how this load reads its prompts, so that a golden finding below is read with the way in sight
+    let mac_way = crate::native::model::macauto::report_line();
+    if let Some(l) = &mac_way {
+        j.line("models", &format!("{}: {l}", m.name));
+    }
     j.model_state(&m.name, "testing", "");
 
     let me = ctx.me();
@@ -182,6 +187,12 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
                     ),
                 };
                 j.item("models", st, &format!("golden, prompt '{}'", c.prompt_id), &d, g);
+                if c.first_divergence.is_some() {
+                    if let Some((_, toks)) = runs.iter().find(|(id, _)| id == &c.prompt_id) {
+                        // hashes and numbers only (no text of the answer): what `tools/fixtures/models/*.json` keeps for an accepted result
+                        j.line("models", &format!("{}: run of prompt '{}', to record it as an accepted result: {}", m.name, c.prompt_id, golden::run_json(toks)));
+                    }
+                }
             }
             let st = if verdict == "same" { Status::Pass } else { Status::Finding };
             let detail = match family {
@@ -189,6 +200,9 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
                 None => format!("{verdict} (golden recorded on {} on {} with the same file)", gd.platform, gd.date),
             };
             j.item("models", st, "golden comparison", &detail, g);
+            if verdict != "same" && mac_way.as_deref().is_some_and(|l| l.starts_with(crate::native::model::macauto::LIBRARY_MARK)) {
+                j.line("models", &format!("{}: for the finding above: this load sends a pass of the prompt to Apple's Accelerate library only from the number of tokens its line 'prompt on this Mac' gives (64 at the least); a prompt with fewer tokens (see the counts below) was read by the engine's own kernels, as when the golden was recorded, so the library is not the cause", m.name));
+            }
             out.verdict = verdict.to_string();
             // the prompt token counts (tokenizer and chat template)
             let bad: Vec<String> = prompt_tokens

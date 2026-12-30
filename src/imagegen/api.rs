@@ -462,6 +462,7 @@ fn run(job: Arc<Job>, backend: Arc<dyn ImageBackend>, dir: std::path::PathBuf, r
     // the log line names the model and the numbers, never the prompt
     let model = job.model();
     // the run log: the model, the numbers and how it ended, never the prompt
+    let _work = crate::health::begin("picture", &model); // the mark of the flight recorder
     let t0 = std::time::Instant::now();
     let log_run = |outcome: &'static str, code: &str| {
         if crate::runlog::enabled() {

@@ -319,9 +319,11 @@ impl ImgRunner {
         let pic_cancel = Arc::new(AtomicBool::new(false));
         let guard = InFlight::new(self.params.port);
         let (be2, pc, dir, view) = (be.clone(), pic_cancel.clone(), m.dir.clone(), self.view.clone());
+        let id = m.id.clone();
         let t0 = Instant::now();
         let mut h = tokio::task::spawn_blocking(move || {
             let _guard = guard;
+            let _work = crate::health::begin("picture", &id); // the mark of the flight recorder
             let on = |p: Progress| {
                 let mut v = view.lock().unwrap_or_else(|e| e.into_inner());
                 v.sides[i].stage = p.stage;

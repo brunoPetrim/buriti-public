@@ -39,6 +39,9 @@ fn every_url_of_the_program_is_on_the_one_list_of_hosts() {
     for e in crate::catalog_mlx::MLX_CATALOG {
         urls.extend(e.files.iter().map(|f| f.url.to_string()));
     }
+    for e in crate::audiogen_catalog::all() {
+        urls.extend(e.files.iter().map(|f| f.url.to_string()));
+    }
     assert!(urls.len() > 40);
     for u in &urls {
         let h = host_of(u);
@@ -47,9 +50,9 @@ fn every_url_of_the_program_is_on_the_one_list_of_hosts() {
     }
     // the hosts really used by the code are exactly the ones marked as written in the code
     let used: std::collections::BTreeSet<String> = urls.iter().map(|u| host_of(u)).collect();
-    assert_eq!(used.iter().map(String::as_str).collect::<Vec<_>>(), ["api.github.com", "github.com", "huggingface.co"]);
-    // the host that is not written in the code is the only one marked so
-    assert_eq!(HOSTS.iter().filter(|h| !h.in_code).map(|h| h.host).collect::<Vec<_>>(), ["githubusercontent.com"]);
+    assert_eq!(used.iter().map(String::as_str).collect::<Vec<_>>(), ["api.github.com", "github.com", "huggingface.co", "raw.githubusercontent.com"]);
+    // every host of the list is written somewhere in the code (the last one since a72: the word lists of the Chinese voice)
+    assert!(HOSTS.iter().all(|h| h.in_code));
 }
 
 #[test]
@@ -73,7 +76,7 @@ fn the_redirect_allowlist_and_the_probe_urls_come_from_the_list() {
     let j = hosts_json();
     assert_eq!(j.as_array().unwrap().len(), HOSTS.len());
     assert!(j[0]["why_key"].as_str().unwrap().starts_with("net_h_"));
-    assert_eq!(j[4]["in_code"], false, "the GitHub redirect host is not in the code and says so");
+    assert_eq!(j[4]["in_code"], true, "the word lists of the Chinese voice come straight from it");
 }
 
 #[tokio::test]

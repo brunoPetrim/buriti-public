@@ -237,7 +237,11 @@ impl Loaded {
             if !keep {
                 s.set_adapters(None); // also when the request before ended in a panic
             }
+            s.expert_card = None; // a72: the same for the experts on the card
             let r = f(s, pool);
+            if !super::model::expert_card::plant(8) {
+                s.expert_card = None;
+            }
             if !keep {
                 s.set_adapters(None);
             }

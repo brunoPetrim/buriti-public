@@ -30,8 +30,14 @@ const STEP: Duration = Duration::from_secs(15 * 60);
 pub const EST_MINUTES: u32 = 10;
 
 /// The largest of the tested models that is still small: the smallest ones fail tasks like these whatever the computer.
+/// Never a model that the catalog marks as made for one job (translation, embeddings, ranking, a decision): on a real Mac the step took a
+/// translation model because it was the largest file, and it got 2 of 7 (report of 2026-12-29).
 fn pick(done: &[(ModelRef, Outcome)]) -> Option<&ModelRef> {
-    done.iter().filter(|(m, o)| o.loaded && m.size / 1_048_576 <= MAX_MB).max_by_key(|(m, _)| m.size).map(|(m, _)| m)
+    pick_by(done, |name| crate::catalog::CATALOG.iter().any(|c| c.file == name && (c.translation || c.embedding || c.rerank || c.decision)))
+}
+
+fn pick_by(done: &[(ModelRef, Outcome)], one_job: impl Fn(&str) -> bool) -> Option<&ModelRef> {
+    done.iter().filter(|(m, o)| o.loaded && m.size / 1_048_576 <= MAX_MB && (super::memory::plant(11) || !one_job(&m.name))).max_by_key(|(m, _)| m.size).map(|(m, _)| m)
 }
 
 /// The line of the report for one task.
@@ -118,6 +124,12 @@ mod tests {
         let done = [m("a", 400, true), m("b", 1900, true), m("c", 2500, false), m("d", MAX_MB + 1, true)];
         assert_eq!(pick(&done).map(|m| m.name.as_str()), Some("b"));
         assert!(pick(&done[2..]).is_none());
+        // fails with `BURITI_PLANT_A68_CHECKS=11`: the largest file is a translation model, the next one does the tasks
+        assert_eq!(pick_by(&done, |n| n == "b").map(|m| m.name.as_str()), Some("a"));
+        assert!(pick_by(&done, |_| true).is_none());
+        let hy = crate::catalog::CATALOG.iter().find(|c| c.translation).expect("the catalog has a translation model");
+        let real = [m(hy.file, 1100, true), m("some-chat-model.gguf", 700, true)];
+        assert_eq!(pick(&real).map(|m| m.name.as_str()), Some("some-chat-model.gguf"));
     }
 
     #[tokio::test]

@@ -246,9 +246,26 @@ fn from_entry(ctx: &Ctx, e: &'static crate::catalog::CatalogEntry) -> ModelRef {
     ModelRef { id: e.id.to_string(), name: e.file.to_string(), path: ctx.st.paths.models.join(e.file), size: e.size, setting_model: e.file.to_string(), setting_path: String::new(), sha: Some(e.sha256.to_string()) }
 }
 
+/// A part of the battery with the readings of the computer before, during and after it.
+async fn watched<T>(ctx: &Ctx, name: &str, part: impl std::future::Future<Output = T>) -> T {
+    let j = &ctx.job;
+    if let Some(l) = crate::health::battery_before().await {
+        j.line("health", &format!("{name}, before: {l}"));
+    }
+    let r = part.await;
+    if let Some((during, after)) = crate::health::battery_after().await {
+        j.line("health", &format!("{name}, while it worked: {during}"));
+        j.line("health", &format!("{name}, after: {after}"));
+    }
+    r
+}
+
 async fn battery(ctx: &Ctx, saved: &Settings) {
     let j = &ctx.job;
     steps::machine::run(ctx).await;
+    for l in crate::health::battery_facts().await {
+        j.line("health", &l);
+    }
     if j.stopped() {
         return;
     }
@@ -321,7 +338,7 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
         if j.stopped() {
             return;
         }
-        let o = steps::model::run_model(ctx, m, !api_ran, saved).await;
+        let o = watched(ctx, &m.name, steps::model::run_model(ctx, m, !api_ran, saved)).await;
         if o.loaded {
             api_ran = true;
         }
@@ -339,7 +356,11 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     }
     if !j.stopped() {
         let mut api_wanted = !api_ran;
-        steps::mlx::run(ctx, &mlx_refs, saved, &mut api_wanted).await;
+        if mlx_refs.is_empty() {
+            steps::mlx::run(ctx, &mlx_refs, saved, &mut api_wanted).await;
+        } else {
+            watched(ctx, "MLX folders", steps::mlx::run(ctx, &mlx_refs, saved, &mut api_wanted)).await;
+        }
         if !api_wanted {
             api_ran = true;
         }
@@ -358,11 +379,11 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     }
     if !images.is_empty() && !j.stopped() {
         ctx.stop_engine().await;
-        steps::extra::image_models(ctx, &images).await;
+        watched(ctx, "image models", steps::extra::image_models(ctx, &images)).await;
     }
     if !j.opts.videos.is_empty() && !j.stopped() {
         ctx.stop_engine().await;
-        steps::video::run(ctx).await;
+        watched(ctx, "video models", steps::video::run(ctx)).await;
     }
     if !embedders.is_empty() && !j.stopped() {
         ctx.stop_engine().await;

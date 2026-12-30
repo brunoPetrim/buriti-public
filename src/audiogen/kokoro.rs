@@ -20,7 +20,14 @@
 //! The voices are 510 x 256 float32 values (`voices/<id>.bin`), row `phonemes - 1` (`pack[len(ps) - 1]` in `kokoro/pipeline.py`), as in Canora. The
 //! first letter of a voice id is the language and the second is `f` or `m`.
 //!
-//! Not offered: Mandarin (no text front end), and British English (the dictionary is the American one).
+//! **Mandarin (a72) is another model of the same maker, Kokoro-82M v1.1-zh** (`onnx-community/Kokoro-82M-v1.1-zh-ONNX`): same inputs and architecture, other
+//! symbols (`tts/g2p/zh.rs`), read from the full-precision file (`GRAPH_ZH`). Its graph was read the same way: it already has the noise and no window constant, so neither correction applies; it calls the
+//! second output `duration` and gives whole frames; and its inverse transform is the maker's `CustomSTFT`, which does not divide by the sum of the
+//! windows. By arithmetic the speech should come out at about three quarters of the reference's level: NOT corrected and not measured.
+//! The maker slows long texts down in the published samples (`samples/make_zh.py`, "rushing caused by lack of training data beyond ~100 tokens"):
+//! `zh_pace` does the same.
+//!
+//! Not offered: the eight Mandarin voices of v1.0 (the maker grades all of them D), and British English (the dictionary is the American one).
 //!
 //! Planted defects (tests only, `BURITI_PLANT_A71_KOKORO=<n>`): 1 to 3 in `tts/g2p/ja_kokoro.rs`, 4 to 10 here.
 
@@ -50,6 +57,20 @@ fn plant(_n: u32) -> bool {
 }
 
 pub(crate) const GRAPH: &str = "model_fp16.onnx";
+/// The graph of the Mandarin model, in FULL precision (`onnx/model.onnx`, 339 MB). Its half-precision export is hoarse in every voice even when computed
+/// in float32, as the v1.0 one is: heard by the owner on 2026-12-29 next to the maker's own sample, and measured (harmonics-to-noise of zf_001 on one
+/// sentence: 6.4 dB with `model_fp16.onnx`, 14.4 dB with `model.onnx`; the maker's sample 12.3 dB). Why the constants of that export do not survive the
+/// rounding was not looked for.
+pub(crate) const GRAPH_ZH: &str = "model.onnx";
+
+/// The file of the graph for a language.
+pub(crate) fn graph_name(code: &str) -> &'static str {
+    if code == "zh" && !crate::tts::g2p::plant_kzh(19) {
+        GRAPH_ZH // planted: the hoarse half-precision graph is read
+    } else {
+        GRAPH
+    }
+}
 
 /// The voices offered for each language, the default first (the order of the maker's grades). The eight American voices the maker grades D or
 /// lower are left out.
@@ -61,6 +82,8 @@ pub(crate) const VOICES: &[(&str, &[&str])] = &[
     ("hi", &["hf_alpha", "hf_beta", "hm_omega", "hm_psi"]),
     ("it", &["if_sara", "im_nicola"]),
     ("ja", &["jf_alpha", "jf_gongitsune", "jf_tebukuro", "jf_nezumi", "jm_kumo"]),
+    // v1.1-zh: 100 numbered voices, no grades; zf_001 and zm_010 are the ones of the maker's own samples
+    ("zh", &["zf_001", "zf_002", "zf_003", "zm_010", "zm_009", "zm_011"]),
 ];
 
 /// The voices of a language that are in the folder.
@@ -70,7 +93,7 @@ fn voices_in(dir: &Path, code: &str) -> Vec<&'static str> {
 
 /// A Kokoro folder: the graph and at least one of the voices above.
 pub(crate) fn is_folder(dir: &Path) -> bool {
-    dir.join(GRAPH).is_file() && VOICES.iter().any(|(c, _)| !voices_in(dir, c).is_empty())
+    VOICES.iter().any(|(c, _)| dir.join(graph_name(c)).is_file() && !voices_in(dir, c).is_empty())
 }
 
 /// Label and gender from the id (`pf_dora` is Dora, female).
@@ -97,10 +120,41 @@ impl FrontEnd for JaKokoro {
     }
 }
 
+/// Mandarin (`tts/g2p/zh.rs`), with the dictionaries of the folder.
+struct ZhKokoro(crate::tts::g2p::ZhFront);
+
+impl FrontEnd for ZhKokoro {
+    fn langs(&self) -> &'static [&'static str] {
+        &["zh", "zh-CN"]
+    }
+    fn phonemes(&self, sentence: &str, _lang: &str) -> Result<String, String> {
+        self.0.phonemes(sentence)
+    }
+    /// The model was trained on short sentences: past about 183 symbols the maker's pace has nothing left to give.
+    fn max_phonemes(&self) -> usize {
+        180
+    }
+}
+
+/// `speed_callable` of `samples/make_zh.py` (hexgrad/Kokoro-82M-v1.1-zh), without its last factor of 1.1, which is a taste of the sample.
+pub(crate) fn zh_pace(symbols: usize) -> f32 {
+    if crate::tts::g2p::plant_kzh(14) {
+        return 1.0; // planted: a long sentence is not slowed down
+    }
+    match symbols {
+        0..=83 => 1.0,
+        84..=182 => 1.0 - (symbols - 83) as f32 / 500.0,
+        _ => 0.8,
+    }
+}
+
 fn front(code: &str, dir: &Path) -> Result<Box<dyn FrontEnd>, String> {
     if code == "ja" && !plant(4) {
         // planted: the Japanese of the Kitten voices, with symbols Kokoro does not know
         return Ok(Box::new(JaKokoro));
+    }
+    if code == "zh" {
+        return Ok(Box::new(ZhKokoro(crate::tts::g2p::ZhFront::load(dir)?)));
     }
     super::front_langs::front_for(code, dir)
 }
@@ -128,7 +182,7 @@ pub(crate) fn load(dir: &Path, lang: &str) -> Result<AudioModel, String> {
     }
     let cfg = std::fs::read_to_string(dir.join("config.json")).map_err(|e| format!("cannot read config.json: {e}"))?;
     let vocab = Vocab::from_config_json(&cfg)?;
-    let runner = KokoroRunner::load(&dir.join(GRAPH))?;
+    let runner = KokoroRunner::load(&dir.join(graph_name(&code)), code == "zh")?;
     let infos = ids.iter().map(|id| info_of(id)).collect();
     Ok(AudioModel::from_parts("Kokoro 82M".to_string(), Box::new(runner), vocab, VoiceSet::from_voices(list), infos, front, 24000).with_kokoro_rules())
 }
@@ -234,10 +288,12 @@ fn frames_of(d: f32) -> i64 {
 struct KokoroRunner {
     session: Session,
     window_sum: Vec<f32>,
+    /// The pace of the Mandarin model (`zh_pace`).
+    paced: bool,
 }
 
 impl KokoroRunner {
-    fn load(path: &Path) -> Result<KokoroRunner, String> {
+    fn load(path: &Path, paced: bool) -> Result<KokoroRunner, String> {
         // computed in float32, like Canora: the running phase of the sine source does not fit in float16
         let session = Session::load_edited(path, &add_source_noise)?.compute_in_f32();
         for need in ["input_ids", "style", "speed"] {
@@ -245,9 +301,10 @@ impl KokoroRunner {
                 return Err(format!("this graph has no input '{need}': it is not the Kokoro graph"));
             }
         }
-        for need in ["waveform", "durations"] {
-            if !session.outputs().iter().any(|s| s.name == need) {
-                return Err(format!("this graph has no output '{need}': it is not the Kokoro graph with durations"));
+        // v1.1-zh calls the second one `duration`
+        for need in [&["waveform"][..], &["durations", "duration"]] {
+            if !session.outputs().iter().any(|s| need.contains(&s.name.as_str())) {
+                return Err(format!("this graph has no output '{}': it is not the Kokoro graph with durations", need[0]));
             }
         }
         // an export without this constant normalises by itself: then nothing is corrected
@@ -259,12 +316,13 @@ impl KokoroRunner {
             },
             None => Vec::new(),
         };
-        Ok(KokoroRunner { session, window_sum })
+        Ok(KokoroRunner { session, window_sum, paced })
     }
 }
 
 impl Runner for KokoroRunner {
     fn run(&self, ids: &[i64], style: &[f32], speed: f32, seed: u64, cancel: &AtomicBool) -> Result<RunOut, String> {
+        let speed = if self.paced { speed * zh_pace(ids.len().saturating_sub(2)) } else { speed };
         let inputs = [
             ("input_ids", Tensor { shape: vec![1, ids.len()], data: TensorData::I64(ids.to_vec()) }),
             ("style", Tensor { shape: vec![1, style.len()], data: TensorData::F32(style.to_vec()) }),
@@ -274,8 +332,8 @@ impl Runner for KokoroRunner {
         for (name, t) in self.session.run(&inputs, seed, cancel)? {
             match (name.as_str(), t.data) {
                 ("waveform", TensorData::F32(v)) => wave = Some(v),
-                ("durations", TensorData::F32(v)) => durations = Some(v.into_iter().map(frames_of).collect()),
-                ("durations", TensorData::I64(v)) => durations = Some(v),
+                ("durations" | "duration", TensorData::F32(v)) => durations = Some(v.into_iter().map(frames_of).collect()),
+                ("durations" | "duration", TensorData::I64(v)) => durations = Some(v),
                 _ => {}
             }
         }

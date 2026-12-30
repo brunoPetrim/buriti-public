@@ -9,3 +9,8 @@ src/native/nemochonk/template.jinja (a test fixture) comes from llama.cpp
 src/forecast/chronos3.rs and src/forecast/predict.rs are a rewrite in Rust of parts of chronos-forecasting
 (https://github.com/amazon-science/chronos-forecasting), Apache License 2.0,
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+src/tts/g2p/zh.rs, zh_norm.rs, zh_sandhi.rs and zh_symbols.rs are a rewrite in Rust of the Mandarin front end of misaki
+(https://github.com/hexgrad/misaki, Apache License 2.0), which adapts PaddleSpeech
+(https://github.com/PaddlePaddle/PaddleSpeech, Apache License 2.0),
+Copyright (c) 2021 PaddlePaddle Authors. All Rights Reserved.

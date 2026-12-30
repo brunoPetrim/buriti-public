@@ -553,6 +553,14 @@ const CHECKS_PER_KEY: u32 = 4;
 /// The tolerance of the self-test: relative to `1 + |scalar|`.
 const CHECK_TOL: f32 = 2e-5;
 
+/// The tolerance of the runtime check for one head size. The rounding of a dot product grows with its number of terms, so heads longer than 256
+/// get proportionally more: heads of 512 gave 2.94e-5 and 2.98e-5 on an Apple M1 with a correct kernel (CI of 0.9.8), which switched the NEON
+/// attention off for nothing. A wrong kernel is far outside (the planted ones differ by about 1e-2).
+fn check_tol(hd: usize) -> f32 {
+    let long = if chk_plant(8) { 1.0 } else { (hd as f32 / 256.0).max(1.0) };
+    CHECK_TOL * long
+}
+
 /// What distinguishes a call for the check: head size, group size, kv width, soft capping on/off and a coarse class of the number of positions
 /// (the bit length of it: 1, 2-3, 4-7, ...). The sliding window of a layer shows up as a different number of positions.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -642,7 +650,7 @@ impl Guard {
     /// Runs one attention call. `check`: apply the runtime check (`needs_check`); `neon` runs the NEON kernel (writes scores and output).
     /// A checked call that agrees returns the NEON result, the same bits as every later call: until 0.9.6 it returned the scalar one, so the first calls of a
     /// shape differed in the last digits from the next ones, and the same prompt gave other bits the second time (seen in the macOS CI). Any difference
-    /// beyond `CHECK_TOL` returns the scalar result, trips the process-wide flag and logs once; every later call uses the scalar code.
+    /// beyond `check_tol` returns the scalar result, trips the process-wide flag and logs once; every later call uses the scalar code.
     pub(crate) fn attend(&self, check: bool, c: &Call, neon: &dyn Fn(&mut [f32], &mut [f32]), scores: &mut [f32], out: &mut [f32]) -> Verdict {
         use std::sync::atomic::Ordering::Relaxed;
         let scalar = |s: &mut [f32], o: &mut [f32]| super::attend_group_scalar(c.q, c.kc, c.vc, c.pos, c.g, c.group, c.hd, c.kv_dim, c.scale, c.cap, s, o);
@@ -669,7 +677,7 @@ impl Guard {
                 neon(scores, out);
                 let (mut s2, mut o2) = (vec![0f32; c.group * np], vec![0f32; c.group * c.hd]);
                 scalar(&mut s2, &mut o2);
-                let tol = if chk_plant(3) { CHECK_TOL * 1e6 } else { CHECK_TOL };
+                let tol = if chk_plant(3) { CHECK_TOL * 1e6 } else { check_tol(c.hd) };
                 let mut worst = 0f32;
                 let mut bad = false;
                 for (a, b) in out[..c.group * c.hd].iter().zip(&o2) {
@@ -701,7 +709,7 @@ impl Guard {
                     if !self.logged.swap(true, Relaxed) {
                         eprintln!(
                             "[native] NEON attention switched off for this process: the runtime check found a difference from the scalar code (head size {}, group {}, positions {}, kv_dim {}, cap {}): relative difference {} is above {}; the scalar attention runs from now on",
-                            c.hd, c.group, np, c.kv_dim, c.cap, worst, CHECK_TOL
+                            c.hd, c.group, np, c.kv_dim, c.cap, worst, tol
                         );
                     }
                 }
@@ -954,6 +962,23 @@ mod tests {
         let (mut s, mut o) = (vec![0f32; d.group * (d.pos + 1)], vec![0f32; d.group * d.hd]);
         assert_eq!(g3.attend(true, &c, &nan, &mut s, &mut o), Verdict::Checked { ok: false });
         assert!(o.iter().all(|x| x.is_finite()), "the scalar result replaced the NaN");
+    }
+
+    /// The rounding seen on an M1 with heads of 512 (2.98e-5) is accepted there, not with heads of 256; twice that is refused with both.
+    #[test]
+    fn a72_neonchk_the_tolerance_follows_the_length_of_the_head() {
+        for (hd, err, want) in [(256usize, 1.5e-5f32, true), (256, 2.98e-5, false), (512, 2.98e-5, true), (512, 6e-5, false), (64, 2.98e-5, false)] {
+            let g = Guard::new();
+            let d = data(2, hd, 8, 1, 0.0);
+            let c = Call { q: &d.q, kc: &d.kc, vc: &d.vc, pos: d.pos, g: 0, group: d.group, hd: d.hd, kv_dim: d.kv_dim, scale: 0.0625, cap: 0.0 };
+            let off = |s: &mut [f32], o: &mut [f32]| {
+                super::super::attend_group_scalar(&d.q, &d.kc, &d.vc, d.pos, 0, d.group, d.hd, d.kv_dim, 0.0625, 0.0, s, o);
+                o[1] += err * (1.0 + o[1].abs());
+            };
+            let (mut s, mut o) = (vec![0f32; d.group * (d.pos + 1)], vec![0f32; d.group * d.hd]);
+            assert_eq!(g.attend(true, &c, &off, &mut s, &mut o), Verdict::Checked { ok: want }, "head {hd}, difference {err}");
+            assert_eq!(g.is_tripped(), !want);
+        }
     }
 
     /// (c) The key table is bounded: past MAX_KEYS distinct shapes it does not grow and an unknown shape runs the scalar code (never the unchecked kernel).

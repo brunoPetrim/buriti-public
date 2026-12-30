@@ -12,6 +12,10 @@ pub const NO_AVX512: &str = "BURITI_NO_AVX512";
 pub const PREFILL_BATCH: &str = "BURITI_PREFILL_BATCH";
 /// macOS: the prompt goes through Apple's Accelerate library (`src/native/blas.rs`, 256 tokens per pass unless PREFILL_BATCH says otherwise).
 pub const ACCELERATE: &str = "BURITI_ACCELERATE";
+/// macOS on Apple Silicon: no trial at the load, so the engine's own kernels read the prompt (`src/native/macauto.rs`, round a72).
+pub const NO_MAC_TRIAL: &str = "BURITI_NO_MAC_TRIAL";
+/// How the engine's line starts (after `[native]`) when the trial at the load chose Apple's library for the prompts of a model.
+pub const MAC_LIBRARY_MARK: &str = crate::native::model::macauto::LIBRARY_MARK;
 /// The fast GPU kernels off, all of them (`src/gpu/fast.rs`, round a68).
 pub const NO_GPU_FAST: &str = "BURITI_NO_GPU_FAST";
 /// ARM64: no rearranged copies at all, and the older rearranging of the cores without i8mm (`src/native/repack.rs`; ROADMAP item 117).

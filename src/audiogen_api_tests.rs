@@ -305,14 +305,20 @@ fn a40_ttsapi_the_catalog_is_well_formed() {
                 assert!(names.insert(f.name.to_ascii_lowercase()), "{}: a file twice: {}", e.id, f.name);
                 assert!(f.sha256.len() == 64 && f.sha256.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)), "{}: {} needs a SHA-256", e.id, f.name);
                 assert!(f.size > 0 && !f.name.contains(['/', '\\', ':']) && !f.name.starts_with('.'), "{}: {}", e.id, f.name);
-                let own = kokoro && ["onnx-community/Kokoro-82M-v1.0-ONNX-timestamped/", "hexgrad/Kokoro-82M/"].iter().any(|r| f.url.starts_with(&format!("https://huggingface.co/{r}")));
+                let own = kokoro && ["onnx-community/Kokoro-82M-v1.0-ONNX-timestamped/", "hexgrad/Kokoro-82M/", "onnx-community/Kokoro-82M-v1.1-zh-ONNX/", "hexgrad/Kokoro-82M-v1.1-zh/"].iter().any(|r| f.url.starts_with(&format!("https://huggingface.co/{r}")));
+                // a72: the word lists of the Chinese voice are files of three GitHub repositories, pinned to a commit
+                if let Some(rest) = f.url.strip_prefix("https://raw.githubusercontent.com/") {
+                    let commit = rest.split('/').nth(2).unwrap_or("");
+                    assert!(e.id == "kokoro-82m-zh" && f.name.ends_with(".txt") && commit.len() == 40 && commit.bytes().all(|c| c.is_ascii_hexdigit()), "{}: {}", e.id, f.url);
+                    continue;
+                }
                 assert!(own || f.url.starts_with("https://huggingface.co/KittenML/") || f.url.starts_with("https://huggingface.co/empiriolabsai/canora-portuguese/"), "{}: {}", e.id, f.url);
                 assert!(f.url.contains("/resolve/") && !f.url.contains("/resolve/main/"), "{}: the revision is pinned: {}", e.id, f.url);
             }
             let needs: Vec<String> = if e.id == "canora-portuguese" {
                 ["model_fp16.onnx", "beatriz.bin", "rafael.bin", "config.json", "NOTICE", "LICENSE"].iter().map(|s| s.to_string()).collect()
             } else if kokoro {
-                vec!["model_fp16.onnx".into(), "config.json".into()] // the voices: a71_kokoro_the_catalog_offers_what_the_loader_reads
+                vec![crate::audiogen::kokoro::graph_name(code).into(), "config.json".into()] // the voices: a71_kokoro_the_catalog_offers_what_the_loader_reads
             } else {
                 vec![format!("voices_{code}.npz"), "vocab.json".into(), "config.json".into()]
             };
@@ -334,9 +340,9 @@ fn a40_ttsapi_the_catalog_is_well_formed() {
     assert_eq!(real.iter().filter(|e| e.id.starts_with("kitten-tts-2-nano-")).count(), 8);
     assert_eq!(real.iter().filter(|e| e.id.starts_with("kitten-tts-2-pico-")).count(), 8);
     assert_eq!(real.iter().filter(|e| e.id.starts_with("kitten-tts-2-mini-")).count(), 16);
-    assert_eq!(real.iter().filter(|e| e.id.starts_with("kokoro-82m-")).count(), 7);
-    // Mandarin is not offered: the Kitten models have no Mandarin voices and Buriti has no Mandarin text front end for the ones of Kokoro
-    assert!(!real.iter().any(|e| e.langs.iter().any(|l| l.starts_with("zh"))));
+    assert_eq!(real.iter().filter(|e| e.id.starts_with("kokoro-82m-")).count(), 8);
+    // Mandarin is offered by one voice only: the Kitten models have none
+    assert_eq!(real.iter().filter(|e| e.langs.iter().any(|l| l.starts_with("zh"))).map(|e| e.id).collect::<Vec<_>>(), ["kokoro-82m-zh"]);
 }
 
 /// Supertonic 3: the catalog entry agrees with what the engine reads (languages, voices, sample rate, the files the loader opens) and carries its licence.
@@ -391,10 +397,10 @@ fn a40_ttsapi_the_download_plan_has_a_hash_for_every_file_and_follows_the_fake_s
         assert_eq!(specs.len(), e.files.len());
         for s in &specs {
             assert_eq!(s.sha256.len(), 64, "{}: {}", e.id, s.name);
-            assert!(s.url.starts_with("https://huggingface.co/"), "{}", s.url);
+            assert!(s.url.starts_with("https://huggingface.co/") || (e.id == "kokoro-82m-zh" && s.url.starts_with("https://raw.githubusercontent.com/")), "{}", s.url);
         }
         let fake = api::specs_of(e, Some("http://127.0.0.1:9999/"));
-        assert!(fake.iter().all(|s| s.url.starts_with("http://127.0.0.1:9999/KittenML/") || s.url.starts_with("http://127.0.0.1:9999/empiriolabsai/") || s.url.starts_with("http://127.0.0.1:9999/Supertone/") || s.url.starts_with("http://127.0.0.1:9999/onnx-community/") || s.url.starts_with("http://127.0.0.1:9999/hexgrad/")), "the test origin replaces the Hub: {:?}", fake.iter().map(|s| s.url.clone()).collect::<Vec<_>>());
+        assert!(fake.iter().filter(|s| !s.url.starts_with("https://raw.githubusercontent.com/")).all(|s| s.url.starts_with("http://127.0.0.1:9999/KittenML/") || s.url.starts_with("http://127.0.0.1:9999/empiriolabsai/") || s.url.starts_with("http://127.0.0.1:9999/Supertone/") || s.url.starts_with("http://127.0.0.1:9999/onnx-community/") || s.url.starts_with("http://127.0.0.1:9999/hexgrad/")), "the test origin replaces the Hub: {:?}", fake.iter().map(|s| s.url.clone()).collect::<Vec<_>>());
     }
 }
 

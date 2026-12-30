@@ -34,6 +34,7 @@ pub mod registry;
 pub mod sigint;
 pub mod talk;
 pub mod termraw;
+pub mod tinytrain_cmd;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -111,6 +112,7 @@ pub fn handlers() -> Vec<(&'static str, Handler)> {
         ("engine", h!(admin::engine)),
         ("history", h!(admin::history)),
         ("lora", h!(lora_cmd::lora)),
+        ("tinytrain", h!(tinytrain_cmd::tinytrain)),
         ("doctor", h!(admin::doctor)),
         ("exit", h!(prompt_only)),
         ("shutdown", h!(prompt_only)),

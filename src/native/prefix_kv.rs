@@ -186,6 +186,7 @@ impl Model {
         let a = self.gguf.meta.get("general.architecture").and_then(|v| v.as_str()).unwrap_or("?");
         let c = &self.cfg;
         let kv = self.kv_kind().tag();
-        format!("{a}/{}/{}/{}/{}/{}/{}/kv={kv}", c.n_layer, c.n_embd, c.n_head, c.n_kv, c.head_dim, c.n_vocab)
+        // a72: a model that reads its prompts through Apple's library (`macauto.rs`) writes other values; nothing is added otherwise
+        format!("{a}/{}/{}/{}/{}/{}/{}/kv={kv}{}", c.n_layer, c.n_embd, c.n_head, c.n_kv, c.head_dim, c.n_vocab, self.mac_read().tag())
     }
 }

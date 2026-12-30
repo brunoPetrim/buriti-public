@@ -38,6 +38,7 @@ test("the verdict: a broken connection fails, a weak model is a finding", () => 
   const call = { calls: [{ name: "Read", args: "{}" }], finish: "tool_calls" };
   const good = [e({}, call), e({ results: 1 })];
   assert.strictEqual(C.judge(task, r, good).kind, "PASS");
+  assert.match(C.judge(task, r, good).text, /tools offered: Read; calls: Read/);
   assert.strictEqual(C.judge(task, { ...r, out: "no idea" }, good).kind, "FINDING");
   const bad = {
     "code 1": [{ ...r, code: 1 }, good], "in time": [{ ...r, late: true }, good], "never asked": [r, []],
@@ -79,7 +80,7 @@ test("a stand-in client works through the recorder, in an empty environment", as
   fs.writeFileSync(fake, `
     const fs = require("fs"), a = process.argv, cfg = fs.readFileSync(a[a.indexOf("--config") + 1], "utf8");
     const base = /apiBase: (\\S+)/.exec(cfg)[1], key = /apiKey: (\\S+)/.exec(cfg)[1];
-    if (process.env.SECRET_OF_THE_JOB || process.env.CONTINUE_METRICS_ENABLED !== "0" || a.filter((x) => x === "--exclude").length !== 2) process.exit(9);
+    if (process.env.SECRET_OF_THE_JOB || process.env.CONTINUE_METRICS_ENABLED !== "0" || a.filter((x) => x === "--exclude").length !== 2 || a[a.indexOf("--allow") + 1] !== "Write") process.exit(9);
     const ask = async (messages) => (await fetch(base + "/chat/completions", { method: "POST", headers: { authorization: "Bearer " + key }, body: JSON.stringify({ messages, stream: true, tools: [{ type: "function", function: { name: "Read" } }] }) })).text();
     (async () => {
       await ask([{ role: "user", content: a.at(-1) }]);

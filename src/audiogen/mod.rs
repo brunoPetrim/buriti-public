@@ -33,6 +33,8 @@ mod engine_tests;
 #[cfg(test)]
 mod kokoro_tests;
 #[cfg(test)]
+mod kokoro_zh_tests;
+#[cfg(test)]
 mod npy_tests;
 #[cfg(test)]
 mod split_tests;

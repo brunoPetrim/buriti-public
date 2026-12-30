@@ -156,6 +156,8 @@ pub fn configs(f: &Facts) -> (Vec<Config>, Vec<String>) {
         v.push(c);
     }
     if f.macos {
+        // a72: on Apple Silicon the load itself tries Apple's library and may choose it, so the default is not known here; this row forces the engine's own kernels
+        v.push(Config::new("own kernels for the prompt (no trial at the load)").env(hooks::NO_MAC_TRIAL, "1").floats().how("start Buriti with BURITI_NO_MAC_TRIAL=1"));
         v.push(Config::new("Apple Accelerate, 256 tokens per pass").env(hooks::ACCELERATE, "1").floats().how("start Buriti with BURITI_ACCELERATE=1"));
         v.push(Config::new("Apple Accelerate, 512 tokens per pass").env(hooks::ACCELERATE, "1").env(hooks::PREFILL_BATCH, "512").floats().how("start Buriti with BURITI_ACCELERATE=1 BURITI_PREFILL_BATCH=512"));
         v.push(Config::new("Apple Accelerate, 128 tokens per pass").env(hooks::ACCELERATE, "1").env(hooks::PREFILL_BATCH, "128").floats().how("start Buriti with BURITI_ACCELERATE=1 BURITI_PREFILL_BATCH=128"));
@@ -503,7 +505,9 @@ pub fn analyze(cfgs: &[Config], d: &Drive) -> Option<Table> {
         };
         // the GPU as asked: whole, or divided
         let on_gpu = s.iter().all(|s| matches!((c.place, s.on_gpu), (Place::Gpu, hooks::OnGpu::Whole) | (Place::Split(_), hooks::OnGpu::Part(..))));
-        judge(c, &mut row, i == 0, on_gpu, noise_prefill, noise_gen);
+        // a72 (macOS): when the load of the default or of this configuration chose Apple's library, the numbers are those of another order of sums
+        let library = base.iter().chain(s.iter()).any(|s| mac_library(s));
+        judge(c, &mut row, i == 0, on_gpu, library, noise_prefill, noise_gen);
         rows.push(row);
     }
     // the first plain run against the last one: heat, or something else that started meanwhile
@@ -525,7 +529,13 @@ fn times(x: Option<f64>) -> String {
 }
 
 /// The verdict of one configuration: status, words, and whether it may be named as the fastest.
-fn judge(c: &Config, row: &mut Row, plain: bool, on_gpu: bool, np: f64, ng: f64) {
+/// Did the engine of this run say that its load chose Apple's library for the prompt (macOS, `src/native/macauto.rs`)?
+fn mac_library(s: &Sample) -> bool {
+    s.notes.iter().any(|n| n.starts_with(hooks::MAC_LIBRARY_MARK))
+}
+
+/// `library`: see `mac_library`; the promise of the very same numbers does not hold against such a run.
+fn judge(c: &Config, row: &mut Row, plain: bool, on_gpu: bool, library: bool, np: f64, ng: f64) {
     if plain {
         row.verdict = format!("the reference; it differs from itself by {:.0}% (prompt) and {:.0}% (answer): that is the noise", np * 100.0, ng * 100.0);
         return;
@@ -549,10 +559,11 @@ fn judge(c: &Config, row: &mut Row, plain: bool, on_gpu: bool, np: f64, ng: f64)
         let word = |up: bool, down: bool, x: Option<f64>| if up { format!("FASTER {}", times(x)) } else if down { format!("slower {}", times(x)) } else { format!("no difference above the noise ({})", times(x)) };
         format!("prompt {}, answer {}", word(up, dp, row.prefill_x), word(ug, dg, row.gen_x))
     };
-    let bits_differ = c.same_bits && !matches!(row.answer, Some(Answer::Same(d)) if d == 0.0);
+    let same_bits = c.same_bits && !library;
+    let bits_differ = same_bits && !matches!(row.answer, Some(Answer::Same(d)) if d == 0.0);
     match &row.answer {
         Some(Answer::Differs { .. }) if !plant(2) => {
-            row.status = if c.same_bits { Status::Fail } else { Status::Finding };
+            row.status = if same_bits { Status::Fail } else { Status::Finding };
             row.verdict = format!("the ANSWER IS DIFFERENT, so no speed counts here ({speed})");
         }
         None => {
@@ -858,6 +869,10 @@ fn report(ctx: &Ctx, cfgs: &[Config], skipped: &[String], d: &Drive, g: Option<&
     };
     for l in best_lines(cfgs, &t).into_iter().chain(table_lines(cfgs, &t)) {
         j.line("speed", &l);
+    }
+    // a72 (macOS): which way the load of the default chose for the prompt, with the times of its trial
+    if let Some(n) = d.runs.iter().rev().filter(|r| r.cfg == 0).flat_map(|r| r.sample.notes.iter()).find(|n| n.starts_with("prompt on this Mac")) {
+        j.line("speed", &format!("What the default chose when it loaded: {n}. Each run is a new program with an empty data folder, so each one ran this trial again."));
     }
     j.line("speed", &format!("Prompt of {} tokens. Noise (the default against itself, {} runs): prompt {:.0}%, answer {:.0}%. A difference counts from {:.0}% and {:.0}%.", d.runs[0].sample.prompt_tokens, t.rows[0].runs, t.noise_prefill * 100.0, t.noise_gen * 100.0, threshold(t.noise_prefill) * 100.0, threshold(t.noise_gen) * 100.0));
     if let Some(h) = &t.hot {

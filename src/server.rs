@@ -241,6 +241,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::compare::api::routes())
         // memory of the conversation (cache bytes by layer kind) and the expert-load counter, loopback owner only (`src/memory_panel.rs`)
         .merge(crate::memory_panel::routes())
+        // what 8-bit floating point would do to the weights of the chosen file, loopback owner only (`src/lowprec/`)
+        .merge(crate::lowprec::api::routes())
         // make training data from a model, loopback owner only (`src/distill/`; its routes sit under /api/compare/distill)
         .merge(crate::distill::api::routes())
         // batch job over many prompts (P13, a56), loopback owner only
@@ -255,6 +257,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::mcp::api::routes())
         // GRPO: training a small model from rule-based rewards, in a child process, loopback owner only (`src/grpo/`, `src/native/lora_grpo.rs`)
         .merge(crate::grpo::api::routes())
+        // a tiny model trained from zero on a text file, in a child process, loopback owner only (`src/tinytrain/api.rs`)
+        .merge(crate::tinytrain::api::routes())
         // a model split between computers: the helper side (a paired device may call it) and the owner's Machines routes (loopback only; a23)
         .merge(crate::stage_service::routes())
         .merge(crate::machines_api::routes())
@@ -263,6 +267,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::one_time::code_routes())
         // facts the person saved about themselves, loopback owner only (`src/remember/`)
         .merge(crate::remember::api::routes())
+        // how the computer is, the last unexpected stop and the gentle mode (owner only; `src/health/`)
+        .merge(crate::health::api::routes())
         // the files that programs sent to `/v1/files`: list and delete from Settings (owner only; `v1_files.rs`)
         .merge(crate::v1_files::page_routes())
         // "Answer now": ends the thinking of a chat request that is running (A64)
@@ -287,6 +293,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/translate-models.js", get(|| async { js(web!("translate-models.js")) }))
         .route("/opus-mt.js", get(|| async { js(web!("opus-mt.js")) }))
         .route("/memory.js", get(|| async { js(web!("memory.js")) }))
+        .route("/lowprec.js", get(|| async { js(web!("lowprec.js")) }))
         .route("/speak.js", get(|| async { js(web!("speak.js")) }))
         .route("/quantize.js", get(|| async { js(web!("quantize.js")) }))
         .route("/qr.js", get(|| async { js(web!("qr.js")) }))
@@ -323,7 +330,9 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/guard.js", get(|| async { js(web!("guard.js")) }))
         .route("/teach.js", get(|| async { js(web!("teach.js")) }))
         .route("/remember.js", get(|| async { js(web!("remember.js")) }))
+        .route("/health.js", get(|| async { js(web!("health.js")) }))
         .route("/grpo.js", get(|| async { js(web!("grpo.js")) }))
+        .route("/tinytrain.js", get(|| async { js(web!("tinytrain.js")) }))
         .route("/autostart.js", get(|| async { js(web!("autostart.js")) }))
         .route("/api-files.js", get(|| async { js(web!("api-files.js")) }))
         .route("/mcp.js", get(|| async { js(web!("mcp.js")) }))
@@ -500,6 +509,7 @@ pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Setti
         new.ui_lang = cur.ui_lang.clone();
         new.autostart = cur.autostart;
         new.remember = cur.remember; // the switch of the saved facts has a route of its own (`remember/api.rs`)
+        (new.health_recorder, new.gentle) = (cur.health_recorder, cur.gentle); // and these two (`health/api.rs`)
     }
     st.paths.save_settings(&new).map_err(err500)?;
     let old = std::mem::replace(&mut *st.settings.write().await, new.clone());

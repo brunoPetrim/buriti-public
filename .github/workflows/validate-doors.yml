@@ -92,6 +92,7 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: |
+          echo "::notice title=doors python::$(python3 --version)"
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir --only-binary :all: --require-hashes -r tools/ci-clients-requirements.txt
       - name: The official libraries against the program

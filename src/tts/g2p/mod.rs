@@ -243,6 +243,19 @@ mod ko_tests;
 pub use ko::{g2p as g2p_ko, g2p_text as g2p_text_ko, normalize as normalize_ko, try_normalize as try_normalize_ko};
 pub use ko_symbols::to_model_symbols_ko;
 
+// Mandarin for Kokoro v1.1-zh (a72): it writes the symbols of the model itself, not `Seg`
+mod zh;
+mod zh_dict;
+mod zh_norm;
+mod zh_sandhi;
+mod zh_symbols;
+
+#[cfg(test)]
+pub(crate) mod zh_tests; // the small dictionaries are used by the tests of the voice too
+
+pub(crate) use zh::plant_kzh;
+pub use zh::ZhFront;
+
 /// One phone of the closed inventory (IPA, see `ph`). The stress mark is a phone of its own and
 /// stands right before the ONSET of the stressed syllable (standard IPA); `to_model_symbols`
 /// moves it to the espeak position (right before the vowel).

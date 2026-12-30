@@ -126,6 +126,7 @@ pub fn other_busy(port: u16) -> bool {
         || crate::compare::api::any_running()
         || crate::recipes::api::any_running()
         || crate::grpo::api::is_running_on(port)
+        || crate::tinytrain::api::is_running_on(port)
         || crate::idle::requests_in_progress() > 0
 }
 

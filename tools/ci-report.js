@@ -88,6 +88,10 @@ const REAL_PHASES = {
 };
 // other extra phases (not real models)
 const EXTRA_PHASE_NAMES = {
+  health_mac_check_aarch64: "type check of the macOS health readers (tools/verify-health) for Apple Silicon",
+  health_mac_check_x86_64: "type check of the macOS health readers (tools/verify-health) for Intel Macs",
+  health: "hardware health: one reading of this machine, which values it gives (tools/ci-health.js reading)",
+  health_kill: "hardware health: the program killed in the middle of a prompt and started again tells what was running (tools/ci-health.js kill)",
   tray_mac_check_aarch64: "type check of the macOS menu bar code (tools/verify-tray-mac) for Apple Silicon",
   tray_mac_check_x86_64: "type check of the macOS menu bar code (tools/verify-tray-mac) for Intel Macs",
   platform_probe: "operating-system probes: battery, rename over an existing file, mmap, file mode, case sensitivity",

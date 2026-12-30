@@ -281,6 +281,22 @@
   #rl-tip { position:fixed; z-index:30; width:max-content; max-width:min(320px, 90vw); padding:6px 10px; border-radius:8px; background:var(--card); color:var(--fg); border:1px solid var(--line); box-shadow:0 4px 14px rgba(0,0,0,.18); font-size:.8rem; line-height:1.35; text-align:start; pointer-events:none; }
   #rl-tip[hidden], #rl-toast[hidden] { display:none; }
   #rl-toast { position:fixed; z-index:31; bottom:28px; left:50%; transform:translateX(-50%); padding:8px 18px; border-radius:8px; background:var(--accent); color:var(--accent-fg); box-shadow:0 4px 14px rgba(0,0,0,.25); font-size:.95rem; pointer-events:none; max-width:90vw; }
+  /* hardware health (health.js): the group inside the run log window and the card after a run that was cut */
+  #hl-box { border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin:10px 0; }
+  #hl-box h3 { margin:0 0 4px; font-size:1.05rem; }
+  #hl-box h4 { margin:10px 0 4px; font-size:.95rem; }
+  #hl-body { max-height:50vh; overflow:auto; }
+  #hl-body ul { margin:4px 0; padding-inline-start:1.2em; }
+  #hl-box .hl-table { width:100%; border-collapse:collapse; font-size:.9rem; margin:10px 0; }
+  #hl-box .hl-table caption { text-align:start; font-weight:600; padding:4px 0; }
+  #hl-box .hl-table th, #hl-box .hl-table td { text-align:start; vertical-align:top; padding:3px 8px 3px 0; border-bottom:1px solid var(--line); font-weight:400; overflow-wrap:anywhere; }
+  #hl-box .hl-table th { width:45%; }
+  #hl-box .hl-na { color:var(--muted); }
+  #hl-card { margin:0 0 12px; overflow-wrap:anywhere; }
+  #hl-card[hidden] { display:none; }
+  #hl-card h2 { margin:0 0 4px; font-size:1.05rem; }
+  #hl-card ul { margin:6px 0; padding-inline-start:1.2em; }
+  #hl-card .row { flex-wrap:wrap; }
   #rldlg .rl-detail { margin:4px 0 8px; padding-inline-start:1.2em; white-space:normal; }
   #rldlg #rl-spark { width:120px; height:24px; vertical-align:middle; color:var(--muted); margin-inline-start:8px; }
   /* Help us test battery (helpme.js) */
@@ -527,6 +543,18 @@
 <div id="m-backdrop" hidden></div>
 <main id="main" tabindex="-1">
   <div id="announce" class="sr" role="status" aria-live="polite"></div>
+  <!-- The last run ended while a model was working (health.js); shown only then -->
+  <div class="card" id="hl-card" role="region" aria-labelledby="hl-card-title" hidden>
+    <h2 id="hl-card-title"></h2>
+    <p class="hint" id="hl-card-when"></p>
+    <ul id="hl-card-list"></ul>
+    <p class="hint" data-i18n="hl_card_note"></p>
+    <div class="row">
+      <button class="btn sec sm" type="button" id="hl-card-copy" data-i18n="hl_copy"></button>
+      <button class="btn sec sm" type="button" id="hl-card-gentle" data-i18n="hl_card_gentle"></button>
+      <button class="btn sec sm" type="button" id="hl-card-dismiss" data-i18n="hl_card_dismiss"></button>
+    </div>
+  </div>
   <!-- CHAT -->
   <section id="s-chat" class="on" aria-labelledby="t-chat">
     <h2 class="sr" data-i18n="tab_chat"></h2>
@@ -576,6 +604,10 @@
         <details id="mem-box">
           <summary data-i18n="mem_title"></summary>
           <div id="mem-body"></div>
+        </details>
+        <details id="lowp-box">
+          <summary data-i18n="lowp_title"></summary>
+          <div id="lowp-body"></div>
         </details>
         <details id="js-box">
           <summary><span data-i18n="js_title"></span> <span id="js-badge"></span></summary>
@@ -661,6 +693,7 @@
     <div id="dist-screen"></div>
     <div id="teach-screen"></div>
     <div id="grpo-screen"></div>
+    <div id="tiny-screen"></div>
     <div id="batch-screen"></div>
   </section>
 
@@ -1345,7 +1378,7 @@
     </ol>
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
-      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_think"></li><li data-i18n="help_f_longchat"></li><li data-i18n="help_f_facts"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_offline"></li>
+      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_think"></li><li data-i18n="help_f_longchat"></li><li data-i18n="help_f_facts"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_health"></li><li data-i18n="help_f_tinytrain"></li><li data-i18n="help_f_offline"></li>
       <li data-i18n="help_f_translate"></li><li data-i18n="help_f_translate2"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_sheet"></li><li data-i18n="help_f_agent"></li><li data-i18n="help_f_recipes"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_teach"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_split"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_video"></li><li data-i18n="help_f_compare"></li><li data-i18n="help_f_evals"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li><li data-i18n="help_f_connect"></li><li data-i18n="help_f_speed"></li><li data-i18n="help_f_tools"></li><li data-i18n="help_f_cached"></li>
     </ul>
 
@@ -1389,6 +1422,7 @@
     <h3 data-i18n="dsh_low_h"></h3>
     <p data-i18n="dsh_low"></p>
     <p><button type="button" class="linkbtn" data-goto="models" data-i18n="dsh_go_models"></button></p>
+    <p><button type="button" class="linkbtn" data-goto="chat" data-open="lowp-box" data-i18n="dsh_go_low"></button></p>
     <h3 data-i18n="dsh_dist_h"></h3>
     <p data-i18n="dsh_dist"></p>
     <p><button type="button" class="linkbtn" data-goto="lora" data-i18n="dsh_go_lora"></button></p>
@@ -1450,6 +1484,20 @@
 <dialog id="rldlg" aria-labelledby="rl-title">
   <div class="mi">
     <h2 id="rl-title" tabindex="-1" data-i18n="rl_title"></h2>
+    <div id="hl-box" role="group" aria-labelledby="hl-title">
+      <h3 id="hl-title" data-i18n="hl_title"></h3>
+      <p class="hint" data-i18n="hl_hint"></p>
+      <p class="hint" id="hl-err" role="alert" style="color:var(--err)" hidden></p>
+      <div id="hl-body" role="region" tabindex="0" data-i18n-aria="hl_title"><p class="hint" data-i18n="hl_loading"></p></div>
+      <label class="row" for="hl-rec"><input type="checkbox" id="hl-rec" role="switch" aria-describedby="hl-rec-hint"> <span data-i18n="hl_rec"></span></label>
+      <p class="hint" id="hl-rec-hint" data-i18n="hl_rec_hint"></p>
+      <label class="row" for="hl-gentle"><input type="checkbox" id="hl-gentle" role="switch" aria-describedby="hl-gentle-hint"> <span data-i18n="hl_gentle"></span></label>
+      <p class="hint" id="hl-gentle-hint" data-i18n="hl_gentle_hint"></p>
+      <div class="rl-bar">
+        <button class="btn sec sm" type="button" id="hl-refresh" data-i18n="hl_refresh"></button>
+        <button class="btn sec sm" type="button" id="hl-copy" data-i18n="hl_copy"></button>
+      </div>
+    </div>
     <label class="row" for="rl-sw"><input type="checkbox" id="rl-sw" role="switch" aria-describedby="rl-sw-hint"> <span data-i18n="rl_sw"></span></label>
     <p class="hint" id="rl-sw-hint" data-i18n="rl_sw_hint"></p>
     <p class="hint" id="rl-err" role="alert" style="color:var(--err)" hidden></p>
@@ -5357,6 +5405,7 @@ applyLang(); tab("chat");
 <script src="/lan.js"></script>
 <script src="/dev.js"></script>
 <script src="/runlog.js"></script>
+<script src="/health.js"></script>
 <script src="/helpme.js"></script>
 <script src="/imagegen.js"></script>
 <script src="/audiogen.js"></script>
@@ -5391,9 +5440,11 @@ applyLang(); tab("chat");
 <script src="/fit-speed.js"></script>
 <script src="/advisor.js"></script>
 <script src="/memory.js"></script>
+<script src="/lowprec.js"></script>
 <script src="/remember.js"></script>
 <script src="/teach.js"></script>
 <script src="/grpo.js"></script>
+<script src="/tinytrain.js"></script>
 <script src="/batchjob.js"></script>
 </body>
 </html>

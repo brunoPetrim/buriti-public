@@ -47,6 +47,7 @@ mod fit_api;
 mod media_order; // where pictures and sound sit in the text of a request that has both (a69)
 mod metrics; // GET /metrics: counts for monitoring programs (a70)
 mod mcp; // MCP client: tools of other programs and servers, off by default, owner only (a64, ROADMAP 86)
+mod lowprec; // what 8-bit floating point would do to the weights of the chosen file (a72, DS-7): GET /api/lowprec/model
 mod memory_panel; // "Memory of this conversation" and the expert-load view (A55 DS-1, DS-6): GET /api/memory/*
 mod fit_data;
 mod fit_speed; // how slow a model that does not fit in memory will be: an upper bound from the disk (a44)
@@ -120,6 +121,7 @@ mod pdf_scan;
 #[allow(dead_code)] // API for the Models tab (D123); the server wiring comes from the main session
 mod quantize;
 mod recipes;
+mod health; // the hardware: what it is, how it is, what was running when it stopped; owner only (a72): /api/health
 mod remember; // facts the person saved about themselves, used across conversations; off by default, owner only (A64): /api/remember
 mod compare;
 mod distill;
@@ -144,6 +146,7 @@ mod photos;
 mod search;
 mod server;
 mod split;
+mod tinytrain; // a mini-DeepSeek trained from zero: blocks with a hand-written backward, AdamW and checkpoints (a72, DS-8a and DS-8b); no command or route yet
 mod tools;
 mod transcribe;
 mod tray;
@@ -158,6 +161,7 @@ mod translate_opus; // the Opus-MT models of the Translate window (a71)
 mod translate_tiers;
 mod translate_tiers_data;
 mod translate_typed;
+mod tinydata; // data of the tiny from-scratch trainer: BPE vocabulary trainer, text loader, token file, batches (a72, DS-8c)
 mod v1_files; // /v1/files: files sent once and cited by id, encrypted on disk (a70)
 mod v1_images;
 #[allow(dead_code)] // video writers (a23 w5); the generation route wiring comes from the lead
@@ -205,6 +209,14 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Importance-matrix child (A33-IMATRIX): the calibration runs here so that a bug of the model code cannot take the app down.
     if std::env::args_os().nth(1).is_some_and(|a| a == imatrix::child::CHILD_ARG) {
         std::process::exit(imatrix::child::child_main());
+    }
+    // Tiny from-scratch training child (a72, DS-8d): the driver runs here so that a defect of it cannot take the caller down.
+    if std::env::args_os().nth(1).is_some_and(|a| a == tinytrain::child::CHILD_ARG) {
+        std::process::exit(tinytrain::child::child_main());
+    }
+    // `buriti --health [--json]` (a72): one reading of the computer, then exits; no server and nothing written.
+    if std::env::args_os().nth(1).is_some_and(|a| a == health::HEALTH_ARG) {
+        std::process::exit(health::cli_main());
     }
     // `buriti --gpu-info [--json]` (G1, D62): lists GPU adapters and exits; also used as the isolated child of /api/system.
     if std::env::args_os().nth(1).is_some_and(|a| a == gpu::GPU_INFO_ARG) {

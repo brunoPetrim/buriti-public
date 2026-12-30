@@ -1,6 +1,6 @@
 # The official OpenAI and Anthropic Python libraries and everything they need, for .github/workflows/validate-doors.yml ONLY (a throw-away machine of
 # GitHub). Nothing here is needed to build or use Buriti. Wheels only, exact versions, SHA-256 published by PyPI (read 2026-12-27);
-# Python 3.12 to 3.14 on Linux x86-64, Linux ARM64 and macOS ARM64. A file with another hash is refused by pip (--require-hashes).
+# Python 3.12 to 3.15 on Linux x86-64, Linux ARM64 and macOS ARM64. A file with another hash is refused by pip (--require-hashes).
 openai==3.76.1 \
     --hash=sha256:7f19d5b371e35f9b95d78b1c2102ce50081dae78ff322d920bdc5b1a9de25eb8
 anthropic==2.25.0 \
@@ -26,7 +26,10 @@ jiter==0.21.0 \
     --hash=sha256:509aab1b15f117ea350d908ed1c04d8907cb1a54e46a5668f0a03cc7aeec5570 \
     --hash=sha256:c60e2c890b6597cb4e7c1e38eaf9c1657ea51893c6e5fde6f873de7c7a1444e4 \
     --hash=sha256:05a41dc6f2bc6c27d436384b9fd4f564e9ac411f0955d46fe3b3f3321319a061 \
-    --hash=sha256:60c07388a4a4222a42d8b3dc9f003ef051436f546a7674ab85163c9e771cea9e
+    --hash=sha256:60c07388a4a4222a42d8b3dc9f003ef051436f546a7674ab85163c9e771cea9e \
+    --hash=sha256:cf563677cbe2cf777e765e903ed33c5c6e6471b0a9c778c3c36f44559a627be5 \
+    --hash=sha256:19034fa171be07db95bbba66deeecd9342c3696a1a497539107999a28e171a94 \
+    --hash=sha256:25c2c7644a515cdf9a26ecdc58210bec485110cc4d4c2d26b48d1d66f481210b
 pydantic==2.14.4 \
     --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc
 pydantic-core==2.50.5 \
@@ -38,7 +41,10 @@ pydantic-core==2.50.5 \
     --hash=sha256:cbfde3ad127786f1dea1a6cd89a5eb824a16203f24743ad2b4e07506f43bc844 \
     --hash=sha256:e8fe516a4b3b06e4ff83b9adee4a786d28a617e5fb5fe90bda49fb6f52a5ac19 \
     --hash=sha256:27bc22dc8d50335bc62296261a7dc4c2572149910ba7c274ef0f945b5be0d570 \
-    --hash=sha256:88b543705849d0c59343f97c38296dbf59eb7b3c9565bd4fe1ed638ba38da5ed
+    --hash=sha256:88b543705849d0c59343f97c38296dbf59eb7b3c9565bd4fe1ed638ba38da5ed \
+    --hash=sha256:e93587aaa5660536b9188686e8fe0544b577ec57d896d424b5b2118b151a6845 \
+    --hash=sha256:568e928322f0b6b94671fc1a4dbc867627af74695b0c060ac6d4f25b6a7425d8 \
+    --hash=sha256:0d6e614776c8c99495dcfc6ce8f826277fb4388a5e5cbee23c199cbe39e6dcb3
 annotated-types==0.8.0 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
 typing-inspection==0.4.5 \

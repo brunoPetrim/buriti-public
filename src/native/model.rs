@@ -21,6 +21,9 @@ mod gpu_split_tests;
 #[cfg(test)]
 #[path = "expert_split_tests.rs"]
 mod expert_split_tests;
+// The experts of a mixture that live on the card (a72): own file, same child-module pattern.
+#[path = "expert_card.rs"]
+pub(crate) mod expert_card;
 #[cfg(test)]
 #[path = "stage_tests.rs"]
 pub(crate) mod stage_tests;
@@ -209,6 +212,9 @@ mod mmblock_tests;
 /// Prompt reading through Apple's Accelerate library, off by default (`BURITI_ACCELERATE=1`, macOS only, a65).
 #[path = "blas.rs"]
 pub(crate) mod blas;
+/// macOS on Apple Silicon: the way a loaded model reads its prompts, chosen by a short trial at the load (a72).
+#[path = "macauto.rs"]
+pub(crate) mod macauto;
 
 use super::{
     gguf::{Dtype, Gguf, Value},
@@ -737,6 +743,8 @@ pub struct Session {
     /// the adapters the request that holds this session asked for (a70): `None` = those of the settings (`Model::lora`),
     /// `Some(None)` = no adapter. Set by `set_adapters`, back to `None` when the request ends (`with_slot`).
     adapters: Option<Option<std::sync::Arc<LoraSet>>>,
+    /// the experts on the card for the request that holds this session (a72): only `forward` uses it, `None` otherwise and by default
+    pub(crate) expert_card: Option<std::sync::Arc<expert_card::Card>>,
     /// images in the current sequence, for the 3D positions of Qwen3-VL (empty for text and for other models). Whoever
     /// feeds image vectors sets it for the whole sequence before the first of them.
     pub spans: Vec<ImageSpan>,
@@ -1656,6 +1664,7 @@ impl Model {
             cache_owner: 0,
             lora_key: self.lora_key(),
             adapters: None,
+            expert_card: None,
             spans: Vec::new(),
             rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))).or_else(|| self.ink.as_ref().map(|k| inkling2::new_rec(k, ctx))).or_else(|| self.nh.as_ref().map(|n| nh::new_rec(n, ctx))).or_else(|| self.nc.as_ref().map(|n| nc::new_rec(n, ctx))),
             ix: (0..c.n_layer).map(|i| vec![0u16; self.q4x.as_ref().map_or(0, |q| q.ix_len(i, ctx))]).collect(),
@@ -1773,7 +1782,8 @@ impl Model {
     /// Cada linha de pesos é lida uma vez e usada para os `n` vetores: o prefill deixa de ser
     /// limitado pela banda da RAM.
     fn matmat(&self, t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32]) {
-        matmat_mm(&self.gguf.mmap[..], t, xs, n, rows_out, out)
+        // a72: on a Mac the loaded model may carry its own choice between the kernels and Apple's library (`macauto.rs`); `None` everywhere else
+        matmat_mm_lib(&self.gguf.mmap[..], t, xs, n, rows_out, out, None, self.gguf.mac_read.library_for(n))
     }
 
     /// Processa `tokens` (posições `start..start+n`) de uma vez — usado no prefill. Escreve o KV
@@ -2605,7 +2615,10 @@ impl Model {
             // ---- feed-forward (SwiGLU, ou GeGLU no Gemma; MoE: os especialistas do token)
             rmsnorm(&mut s.xn, &s.x, &l.ffn_norm, c.eps);
             if let Some(moe) = &l.moe {
-                self.moe_token_l(set.as_deref(), li, moe, &s.xn, &mut s.tmp);
+                match (&s.expert_card, &set) {
+                    (Some(card), None) => self.moe_token_card(card, li, moe, &s.xn, &mut s.tmp), // a72
+                    _ => self.moe_token_l(set.as_deref(), li, moe, &s.xn, &mut s.tmp),
+                }
                 for (x, d) in s.x.iter_mut().zip(&s.tmp) {
                     *x += c.residual_scale * d;
                 }
@@ -3747,6 +3760,13 @@ pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: u
 /// `matmat_mm` with the tile shapes given (`Some`, the tests of `mmblock_tests.rs`) or chosen (`None`: the old shapes, or the cache-sized ones of `mmblock`).
 /// The result is bit for bit the same for every shape: a tile only changes which task computes an output and in which order the outputs are made.
 pub(crate) fn matmat_mm_tiled(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32], force: Option<mmblock::Tiling>) {
+    matmat_mm_lib(mm, t, xs, n, rows_out, out, force, None)
+}
+
+/// `matmat_mm_tiled` with the choice of a loaded model about Apple's library (`lib`, see `macauto::Slot::library_for`): `None` = the
+/// process decides (`BURITI_ACCELERATE`), `Some(false)` = the kernels of the engine, `Some(true)` = the library.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn matmat_mm_lib(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32], force: Option<mmblock::Tiling>, lib: Option<bool>) {
     // importance-matrix hook (src/imatrix/collect.rs): one relaxed load when no collector is installed; never changes xs outside a planted test
     let pert = crate::imatrix::collect::hook(mm, t.off, t.cols, xs, n);
     let xs = pert.as_deref().unwrap_or(xs);
@@ -3762,7 +3782,7 @@ pub(crate) fn matmat_mm_tiled(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_
     debug_assert_eq!(out.len(), n * rows_out);
     debug_assert!(rows_out <= t.rows);
     let t0 = std::time::Instant::now();
-    if force.is_none() && blas::use_for(rows_out, cols, n) {
+    if force.is_none() && blas::use_for_way(rows_out, cols, n, lib) {
         blas::matmat(t.dtype, &|r| t.row(mm, r), rows_out, cols, xs, n, out);
         let di = t.dtype as usize;
         MV_NS[di].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);

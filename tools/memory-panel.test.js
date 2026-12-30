@@ -88,7 +88,7 @@ test("the page has the box, the script and the Help links, and no HTML strings a
   const keys = [...help.matchAll(/data-i18n="(dsh_[a-z_]+)"/g)].map((m) => m[1]);
   for (const k of ["dsh_cache", "dsh_mla", "dsh_moe", "dsh_mtp", "dsh_low", "dsh_dist", "dsh_rl"]) assert.ok(keys.includes(k), k + " missing from the Help section");
   const gotos = [...help.matchAll(/<button type="button" class="linkbtn" data-goto="(\w+)"/g)].map((m) => m[1]);
-  assert.strictEqual(gotos.length, 7, "one link per paragraph");
+  assert.strictEqual(gotos.length, 8, "one link per paragraph, and a second one for low precision (a72)");
   for (const g of gotos) assert.ok(new RegExp('<section id="s-' + g + '"').test(INDEX), "the screen s-" + g + " exists");
   for (const id of [...help.matchAll(/data-(?:open|focus)="([\w-]+)"/g)].map((m) => m[1])) assert.ok(INDEX.includes('id="' + id + '"'), "the target #" + id + " exists");
   assert.ok(!/<section/.test(help), "no <section> inside the Help screen");

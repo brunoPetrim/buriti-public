@@ -1923,9 +1923,9 @@ impl Tokenizer {
 
     /// The generic chat path (A33): the Jinja template of the file renders the conversation; special-token text is parsed ONLY in the pieces
     /// that the template itself wrote, never in the pieces that came from the messages (a user typing `<|im_end|>` gets plain text).
-    fn generic_prompt(&self, gc: &super::chat_generic::GenericChat, msgs: &[ChatMsg], thinking: bool, effort: Option<&str>) -> Vec<u32> {
+    fn generic_prompt(&self, gc: &super::chat_generic::GenericChat, msgs: &[ChatMsg], thinking: bool, truncate: bool, effort: Option<&str>) -> Vec<u32> {
         let now = crate::jinja::Civil::from_unix(local_unix_now());
-        let rendered = match gc.render(msgs, thinking, effort, Some(now)) {
+        let rendered = match gc.render_opts(msgs, thinking, truncate, effort, Some(now)) {
             Ok(r) => r,
             Err(e) => {
                 // a template that refuses this conversation (raise_exception) or runs out of budget: log it and send the plain chat
@@ -2063,7 +2063,7 @@ impl Tokenizer {
     pub fn chat_prompt_full(&self, msgs: &[ChatMsg], expand: Option<&dyn Fn(usize) -> Vec<u32>>, thinking: bool, truncate_history: bool, effort: Option<&str>) -> Vec<u32> {
         let thinking = if crate::reasoning_effort::plant(8) && effort.is_some() { false } else { thinking }; // planted defect (tests only)
         if let Some(gc) = &self.generic {
-            return self.generic_prompt(gc, msgs, thinking, effort);
+            return self.generic_prompt(gc, msgs, thinking, truncate_history, effort);
         }
         if let (Some(q4), Chat::ChatMl { im_start, im_end, .. }) = (self.q4_tpl, &self.chat) {
             return self.encode_segments(&qwen4_segs(msgs, thinking, q4, *im_start, *im_end));

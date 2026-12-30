@@ -108,12 +108,19 @@ pub fn current(port: u16) -> Option<Arc<Job>> {
     jobs().lock().unwrap_or_else(|e| e.into_inner()).get(&port).cloned()
 }
 
+const RECORDER_NOTE: &str = "flight recorder: ";
+
 /// The job of this server or, when the program was restarted since, the report the last battery left on disk.
 pub fn current_or_saved(port: u16, home: &Path, private: &Private) -> Option<Arc<Job>> {
     if let Some(j) = current(port) {
         return Some(j);
     }
-    let j = Job::from_saved(saved::read(home)?);
+    let mut s = saved::read(home)?;
+    // cut in the middle: what the flight recorder has of that moment. Once: the report is written again with these lines in it
+    if s.state == "interrupted" && !s.report.notes.iter().any(|n| n.starts_with(RECORDER_NOTE)) {
+        s.report.notes.extend(crate::health::cut_battery(s.started_unix).into_iter().map(|l| format!("{RECORDER_NOTE}{l}")));
+    }
+    let j = Job::from_saved(s);
     j.keep_at(home, private.clone());
     let mut m = jobs().lock().unwrap_or_else(|e| e.into_inner());
     Some(m.entry(port).or_insert(j).clone())

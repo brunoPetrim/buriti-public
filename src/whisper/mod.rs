@@ -459,6 +459,8 @@ impl Whisper {
         let r = {
             let _busy = Busy::new(self);
             *self.limit.lock().unwrap_or_else(|e| e.into_inner()) = limit;
+            let id = if s.transcribe_engine == "whisper" { &s.whisper_model } else { &s.transcribe_engine };
+            let _work = crate::health::begin_wait("transcription", "other", id, s.threads).await; // the mark of the flight recorder
             self.transcribe_job(s, job).await
         };
         if limit == Some(Duration::ZERO) {

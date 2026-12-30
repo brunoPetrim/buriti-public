@@ -53,6 +53,14 @@ pub(super) async fn ensure_package(ctx: &Ctx) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Files whose chat prompt differs from llama.cpp's ON PURPOSE, by the start of the file name: why the chat comparison says nothing about them.
+/// MobileLLaMA has no chat template in the file: llama.cpp falls back to ChatML and the own engine writes the Vicuna format of the model card (the
+/// plain-text tokens and the logits were compared apart). A real Mac reported 12 more prompt tokens and three different answers for it.
+fn other_chat_format(file: &str) -> Option<&'static str> {
+    let f = file.to_ascii_lowercase();
+    (f.starts_with("mobilellama") && !super::memory::plant(12)).then_some("the file has no chat template: llama.cpp falls back to ChatML and the own engine writes the Vicuna format of the model card, on purpose, so the two chat prompts are different texts")
+}
+
 pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
     let j = &ctx.job;
     j.step("llama", "Comparison with llama.cpp");
@@ -119,8 +127,13 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
         let neutral = super::model::neutral_sampler();
         let mut extra = neutral.clone();
         extra[NO_CACHE] = json!(false);
-        for p in &fixed.prompts {
+        let known = other_chat_format(&m.name);
+        if let Some(why) = known {
+            j.item("llama", Status::Skipped, "chat prompt and greedy continuation", &format!("not comparable: {why}"), g);
+        }
+        for p in fixed.prompts.iter().filter(|_| known.is_none()) {
             let Some((_, own_toks, own_prompt)) = own.neutral.iter().find(|(id, _, _)| id == &p.id) else { continue };
+            let mut same_prompt = true;
             // the chat prompt: template, then token count
             let tpl = ctx.post(&t, "/apply-template", json!({ "messages": [{ "role": "user", "content": p.text }] }), SHORT_TIMEOUT).await;
             match tpl {
@@ -131,7 +144,10 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
                             let n = tk.json.as_ref().and_then(|v| v["tokens"].as_array()).map(|a| a.len() as u64);
                             match (n, own_prompt) {
                                 (Some(a), Some(b)) if a == *b => j.item("llama", Status::Pass, &format!("chat prompt tokens, '{}'", p.id), &format!("{a} tokens in both engines (a count; the ids themselves are compared by the CI tool, not here)"), g),
-                                (Some(a), Some(b)) => j.item("llama", Status::Finding, &format!("chat prompt tokens, '{}'", p.id), &format!("llama.cpp counts {a} tokens, the own engine {b}"), g),
+                                (Some(a), Some(b)) => {
+                                    same_prompt = false;
+                                    j.item("llama", Status::Finding, &format!("chat prompt tokens, '{}'", p.id), &format!("llama.cpp counts {a} tokens, the own engine {b}: the two engines write the chat prompt of this model in different ways"), g)
+                                }
                                 _ => j.item("llama", Status::Skipped, &format!("chat prompt tokens, '{}'", p.id), "a count was not available", g),
                             }
                         }
@@ -145,6 +161,10 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
                 Err(e) => j.item("llama", Status::Skipped, &format!("chat prompt tokens, '{}'", p.id), &clip(&e, 160), g),
             }
             // the continuation
+            if !same_prompt {
+                j.item("llama", Status::Skipped, &format!("greedy continuation, '{}'", p.id), "not compared: the two prompts are different, so the answers say nothing", g);
+                continue;
+            }
             match ctx.chat(&t, &p.text, fixed.n_tokens, fixed.top_logprobs, Some(extra.clone())).await {
                 Ok(c) => {
                     let cmp = golden::compare_tokens(&p.id, own_toks, &c.tokens);
@@ -215,5 +235,22 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
             _ => j.item("llama", Status::Finding, "speed (noisy)", "could not measure the llama.cpp speed", g),
         }
         ctx.stop_engine().await;
+    }
+}
+
+#[cfg(test)]
+mod a72_tests {
+    use super::*;
+
+    /// Fails with `BURITI_PLANT_A68_CHECKS=12`.
+    #[test]
+    fn a_file_without_a_chat_template_is_not_compared_in_chat() {
+        assert!(other_chat_format("MobileLLaMA-1.4B-Chat.Q4_K_M.gguf").is_some());
+        assert!(other_chat_format("mobilellama-2.7b-chat.Q4_K_M.gguf").is_some());
+        assert!(other_chat_format("Llama-3.2-1B-Instruct-Q4_K_M.gguf").is_none());
+        assert!(other_chat_format("tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf").is_none());
+        // the two catalog files of that family are the ones named
+        let n = crate::catalog::CATALOG.iter().filter(|c| other_chat_format(c.file).is_some()).count();
+        assert_eq!(n, 2, "MobileLLaMA 1.4B and 2.7B");
     }
 }

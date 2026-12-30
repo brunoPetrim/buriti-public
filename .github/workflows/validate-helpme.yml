@@ -40,6 +40,10 @@ on:
         description: "Also run the GPU step (standard runners have no real GPU: expect SKIPPED)"
         type: boolean
         default: false
+      speech:
+        description: "Voices and Whisper models to download for the speech step, comma separated (voice:<id>, whisper:<id>; empty = none). A voice says one sentence and the largest Whisper must hear it"
+        type: string
+        default: "voice:kokoro-82m-zh,whisper:base"
       clip:
         description: "Also install and test the photo search model (CLIP)"
         type: boolean
@@ -125,6 +129,7 @@ jobs:
           IN_LLAMA: ${{ inputs.llama }}
           IN_GPU: ${{ inputs.gpu }}
           IN_CLIP: ${{ inputs.clip }}
+          IN_SPEECH: ${{ inputs.speech }}
           IN_SPEED: ${{ inputs.speed }}
           IN_CHECKS: ${{ inputs.checks }}
           IN_MLX: ${{ inputs.mlx_download }}
@@ -134,6 +139,7 @@ jobs:
           # the inputs are text: only plain, checked values go on the command line (the driver checks the ids again)
           case "$IN_MODELS" in ''|*[!a-z0-9._,\ -]*) IN_MODELS="qwen3-0.6b" ;; esac
           case "$IN_MLX" in *[!a-z0-9._,\ -]*) IN_MLX="" ;; esac
+          case "$IN_SPEECH" in *[!a-z0-9._,:\ -]*) IN_SPEECH="" ;; esac
           case "$IN_TIMEOUT" in ''|*[!0-9]*) IN_TIMEOUT=90 ;; esac
           if [ "$IN_TIMEOUT" -lt 5 ] || [ "$IN_TIMEOUT" -gt 300 ]; then IN_TIMEOUT=90; fi
           case "$IN_LLAMA" in true) LL=true ;; *) LL=false ;; esac
@@ -142,7 +148,7 @@ jobs:
           case "$IN_SPEED" in true) SP=true ;; *) SP=false ;; esac
           case "$IN_CHECKS" in true) CK=true ;; *) CK=false ;; esac
           df -Pk . | tail -1
-          node tools/ci-report.js run helpme_run -- node tools/ci-helpme.js --bin target/release/buriti --out ci-out --models "$IN_MODELS" --llama "$LL" --gpu "$GP" --clip "$CL" --speed "$SP" --checks "$CK" --mlx-download "$IN_MLX" --timeout-min "$IN_TIMEOUT"
+          node tools/ci-report.js run helpme_run -- node tools/ci-helpme.js --bin target/release/buriti --out ci-out --models "$IN_MODELS" --llama "$LL" --gpu "$GP" --clip "$CL" --speed "$SP" --checks "$CK" --mlx-download "$IN_MLX" --add "$IN_SPEECH" --timeout-min "$IN_TIMEOUT"
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash

@@ -64,9 +64,18 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)]) {
         return;
     }
     let shapes: Vec<Option<(String, u32)>> = cand.iter().map(|(m, _)| hooks::shape_of(&m.path)).collect();
-    let chosen = families(&shapes.iter().map(|s| s.as_ref().map(|x| x.0.as_str())).collect::<Vec<_>>());
+    let archs: Vec<Option<&str>> = shapes.iter().map(|s| s.as_ref().map(|x| x.0.as_str())).collect();
+    let chosen = families(&archs);
+    // the ones after the first MAX_FAMILIES wait in line: a family that has no GPU path in the own engine gives its place to the next
+    let in_line = families_n(&archs, usize::MAX);
+    let mut ran = 0;
     j.line("gpu", &format!("Models tested on the GPU: {} (one of each family, at most {MAX_FAMILIES}); each one whole with the fast kernels, whole without them, and divided with the processor", chosen.iter().map(|&i| format!("{} ({})", cand[i].0.name, shapes[i].as_ref().map_or("family unknown", |s| s.0.as_str()))).collect::<Vec<_>>().join(", ")));
-    for (n, &i) in chosen.iter().enumerate() {
+    for &i in &in_line {
+        if ran >= MAX_FAMILIES {
+            break;
+        }
+        let n = ran;
+        ran += 1;
         let (m, cpu) = cand[i];
         for v in ways(shapes[i].as_ref().map(|s| s.1)) {
             if j.stopped() {
@@ -80,7 +89,12 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)]) {
                 kill(&mut c).await;
             }
             match res {
-                Ok(()) => {}
+                Ok(true) => {}
+                Ok(false) => {
+                    // not a model for the GPU: it does not count, and its other ways would say the same
+                    ran -= 1;
+                    break;
+                }
                 Err(e) if is_stop(&e) => return,
                 Err(e) => j.item("gpu", Status::Fail, &format!("model on the GPU{}", v.label), &clip(&e, 300), g),
             }
@@ -112,17 +126,32 @@ const MAX_FAMILIES: usize = 3;
 
 /// The first (smallest) of each family, in order; a file whose family is not known counts as one of its own.
 fn families(archs: &[Option<&str>]) -> Vec<usize> {
+    families_n(archs, if super::memory::plant(7) { 1 } else { MAX_FAMILIES })
+}
+
+fn families_n(archs: &[Option<&str>], most: usize) -> Vec<usize> {
     let mut out: Vec<usize> = vec![];
     for (i, a) in archs.iter().enumerate() {
         let known = a.is_some() && out.iter().any(|&k| archs[k] == *a);
-        if !known && out.len() < if super::memory::plant(7) { 1 } else { MAX_FAMILIES } {
+        if !known && out.len() < most {
             out.push(i);
         }
     }
     out
 }
 
-async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, way: &Way, first: bool, slot: &mut Option<tokio::process::Child>) -> Result<(), String> {
+/// The reason the engine gave for keeping a model on the processor (`Model::gpu_view`: "... runs on the CPU only"), from the log of the child.
+/// Such a model is not a finding about the card.
+fn cpu_only(log: &str) -> Option<String> {
+    if super::memory::plant(10) {
+        return None;
+    }
+    let l = log.lines().find(|l| l.contains("runs on the CPU only"))?;
+    Some(l.rsplit(": ").next().unwrap_or(l).trim().to_string())
+}
+
+/// `Ok(false)` = the own engine has no GPU path for this model (said in the report as skipped).
+async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, way: &Way, first: bool, slot: &mut Option<tokio::process::Child>) -> Result<bool, String> {
     let j = &ctx.job;
     let v = &way.label;
     let mut s = Settings {
@@ -158,6 +187,10 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, way:
     let on_gpu = if way.layers == 0 { place == hooks::OnGpu::Whole } else { matches!(place, hooks::OnGpu::Part(..)) };
     for l in log_text.lines().filter(|l| l.contains("[native]") && (l.contains("GPU") || l.contains("gpu"))).take(6) {
         j.line("gpu", &format!("child log{v}: {}", clip(l, 200)));
+    }
+    if let Some(why) = cpu_only(&log_text).filter(|_| !on_gpu) {
+        j.item("gpu", Status::Skipped, "model on the GPU", &format!("the own engine has no GPU path for this model ({}); another family is tried in its place", clip(&why, 160)), g);
+        return Ok(false);
     }
     if on_gpu {
         j.item("gpu", Status::Pass, &format!("model on the GPU{v}"), &format!("loaded and computing on the GPU in {load_s:.1} s"), g);
@@ -232,7 +265,7 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, way:
         ),
         _ => j.item("gpu", Status::Finding, &format!("speed on the GPU{v}"), "could not measure", g),
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -245,6 +278,17 @@ mod tests {
         assert_eq!(families(&[Some("qwen2"), Some("qwen2"), Some("llama"), None, Some("gemma3")]), [0, 2, 3]);
         assert_eq!(families(&[Some("qwen2")]), [0]);
         assert!(families(&[]).is_empty());
+    }
+
+    /// Fails with `BURITI_PLANT_A68_CHECKS=10`. The lines are the ones a real Mac wrote for Ternary Bonsai 2 (report of 2026-12-29).
+    #[test]
+    fn a_model_without_a_gpu_path_is_known_from_the_log_of_the_child() {
+        let log = "[native] layers on the GPU: 12 asked for, but this model cannot be divided: Qwen3.5 (recurrent state) runs on the CPU only\n[native] GPU Apple M1 Pro: failed to load the model: Qwen3.5 (recurrent state) runs on the CPU only\n";
+        assert_eq!(cpu_only(log).as_deref(), Some("Qwen3.5 (recurrent state) runs on the CPU only"));
+        assert_eq!(cpu_only("[native] computing on the GPU: Apple M1 Pro (374 MiB of weights)\n"), None);
+        assert_eq!(cpu_only(""), None);
+        // the line of families that wait: every family once, without the limit of three
+        assert_eq!(families_n(&[Some("qwen3"), Some("qwen35"), Some("llama"), Some("lfm2"), Some("llama")], usize::MAX), [0, 1, 2, 3]);
     }
 
     #[test]

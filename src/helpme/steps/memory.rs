@@ -124,7 +124,8 @@ async fn cycles(ctx: &Ctx, m: &ModelRef, what: &str, env: &[(&'static str, Strin
 
 /// Test-only, `BURITI_PLANT_A68_CHECKS=<n>`: 1 a growing memory is not reported, 2 a file others can read is not reported, 3 words that are wrong count
 /// as right, 4 silence counts as speech, 5 a limited licence is not marked, 6 the disk rule ignores the biggest file, 7 a second family is not taken
-/// for the GPU, 8 an error that does not go down counts as training. Never true outside tests.
+/// for the GPU, 8 an error that does not go down counts as training, 9 the largest Whisper hears only one voice, 10 a model without a GPU path is not
+/// known from the log, 11 a translation model does the file tasks, 12 a file without a chat template is compared in chat. Never true outside tests.
 pub fn plant(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_A68_CHECKS").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }

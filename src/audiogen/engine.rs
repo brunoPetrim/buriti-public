@@ -198,15 +198,16 @@ fn secs_to_samples(secs: f64, rate: u32) -> usize {
     (secs * rate as f64).round() as usize
 }
 
-/// The vendor's `_wrap`: a phoneme string longer than `max` characters is cut at its last space before `max` (or at `max`).
+/// The vendor's `_wrap`: a phoneme string longer than `max` characters is cut at its last space before `max` (or at `max`). Mandarin has a space only
+/// after a punctuation mark: without one the cut is at the `/` between two words.
 pub(crate) fn wrap_phonemes(ps: &str, max: usize) -> Vec<String> {
     let mut chars: Vec<char> = ps.trim().chars().collect();
     let mut out = Vec::new();
     while chars.len() > max {
-        let cut = chars[..max].iter().rposition(|c| *c == ' ').filter(|&p| p > 0).unwrap_or(max);
+        let cut = chars[..max].iter().rposition(|c| *c == ' ').filter(|&p| p > 0).or_else(|| chars[..max].iter().rposition(|c| *c == '/').filter(|&p| p > 0)).unwrap_or(max);
         out.push(chars[..cut].iter().collect::<String>());
         let rest: String = chars[cut..].iter().collect();
-        chars = rest.trim().chars().collect();
+        chars = rest.trim().trim_start_matches('/').chars().collect();
     }
     if !chars.is_empty() {
         out.push(chars.iter().collect());
@@ -217,8 +218,13 @@ pub(crate) fn wrap_phonemes(ps: &str, max: usize) -> Vec<String> {
 /// Packs the phoneme strings of the sentences into chunks of at most `MAX_PHON` characters. Each unit is
 /// `(phonemes, ends_a_paragraph)`; a paragraph end closes the chunk. Returns `(phonemes, gap_after_seconds)`.
 pub(crate) fn pack_chunks(units: &[(String, bool)]) -> Vec<(String, f64)> {
+    pack_chunks_max(units, MAX_PHON)
+}
+
+/// `pack_chunks` with another limit (`FrontEnd::max_phonemes`).
+pub(crate) fn pack_chunks_max(units: &[(String, bool)], limit: usize) -> Vec<(String, f64)> {
     // planted defect: chunks 50 characters over the limit
-    let max = if super::plant(15) { MAX_PHON + 50 } else { MAX_PHON };
+    let max = if super::plant(15) { limit + 50 } else { limit };
     let mut out: Vec<(String, f64)> = Vec::new();
     let mut cur = String::new();
     for (ps, para) in units {
@@ -505,7 +511,9 @@ impl AudioModel {
         if units.is_empty() {
             return Err(err("err_tts_empty_text", "there is nothing to say: the front end gave no sound for this text"));
         }
-        let chunks = pack_chunks(&units);
+        // planted (a72): the long chunks of the other languages for Mandarin too
+        let limit = if crate::tts::g2p::plant_kzh(17) { MAX_PHON } else { self.front.max_phonemes().clamp(1, MAX_PHON) };
+        let chunks = pack_chunks_max(&units, limit);
         let total = chunks.len();
         report.chunks = total;
         sink(StreamEvent::Planned { total });

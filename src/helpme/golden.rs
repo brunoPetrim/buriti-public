@@ -193,6 +193,13 @@ pub struct PromptCmp {
     pub max_drift_at: Option<usize>,
 }
 
+/// The tokens of a run in the layout of the golden files: `[[key, logprob, [[key, logprob], ...]], ...]`, numbers to 4 places.
+pub fn run_json(toks: &[Tok]) -> String {
+    let r = |x: f64| (x * 1e4).round() / 1e4;
+    let v: Vec<serde_json::Value> = toks.iter().map(|t| serde_json::json!([t.k, r(t.lp), t.top.iter().map(|(k, lp)| serde_json::json!([k, r(*lp)])).collect::<Vec<_>>()])).collect();
+    serde_json::Value::Array(v).to_string()
+}
+
 /// One golden prompt against the run of the same prompt (the first different token, the drift of the log-probabilities before it).
 pub fn compare_tokens(id: &str, g: &[Tok], r: &[Tok]) -> PromptCmp {
     let n = g.len().min(r.len());

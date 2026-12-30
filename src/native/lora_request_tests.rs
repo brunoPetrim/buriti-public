@@ -150,7 +150,7 @@ fn engine(f: &Fix, slots: usize) -> (NativeEngine, Arc<Loaded>) {
     let session = Arc::new(Mutex::new(model.new_session(ctx)));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     let slots = slots::Slots::new(&model, &session, ctx, 1, slots).unwrap();
-    let l = Arc::new(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, adapters: Default::default(), _trim: Default::default() });
+    let l = Arc::new(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, adapters: Default::default(), expert_split: None, _trim: Default::default() });
     let e = NativeEngine::new(Paths::from_env());
     *e.state.lock().unwrap() = State::Ready(l.clone());
     (e, l)

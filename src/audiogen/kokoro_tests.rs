@@ -214,10 +214,13 @@ fn a71_kokoro_the_catalog_offers_what_the_loader_reads() {
             assert_eq!((i.label.as_str(), i.gender.as_str()), (v.label, v.gender), "{}", v.id);
             assert!(e.files.iter().any(|f| f.name == format!("{}.bin", v.id) && f.size == 522_240), "{}", v.id);
         }
-        for need in ["model_fp16.onnx", "config.json"] {
+        for need in [super::kokoro::graph_name(code), "config.json"] {
             assert!(e.files.iter().any(|f| f.name == need), "{}: {need}", e.id);
         }
-        assert_eq!(e.files.iter().any(|f| f.name == "cmu_misaki_us.json"), *code == "en");
+        assert_eq!(e.files.iter().any(|f| f.name == "cmu_misaki_us.json"), matches!(*code, "en" | "zh"));
+        for need in ["jieba_dict.txt", "pinyin_phrases.txt", "pinyin_chars.txt"] {
+            assert_eq!(e.files.iter().any(|f| f.name == need), *code == "zh", "{}: {need}", e.id);
+        }
         // the Creative Commons credits are shown with the voices that were made from those recordings
         let credits = e.credits.join("\n");
         assert!(credits.contains("SIWIS") && credits.contains("CC BY 4.0"), "{}", e.id);
