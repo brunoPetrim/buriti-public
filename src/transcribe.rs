@@ -427,11 +427,19 @@ async fn serve_inner(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool
             return bad(crate::whisper::api_text(&e));
         }
     }
-    let other = cohere || qwen.is_some();
+    // TinyASR does not detect the language: the request's own, else the one chosen in Settings
+    let tiny = settings.transcribe_engine == crate::whisper::tinyasr::ENGINE;
+    let language = if tiny { crate::whisper::tinyasr::language_of(language, &settings) } else { language };
+    if tiny {
+        if let Err(e) = crate::whisper::tinyasr::check(language.as_deref(), translate, prompt.is_some(), words.0, beam_size) {
+            return bad(crate::whisper::api_text(&e));
+        }
+    }
+    let other = cohere || qwen.is_some() || tiny;
     if built_in(&settings.transcribe_engine) {
         if let Some(p) = pend.as_mut() {
             let engine = if !other && settings.whisper_engine == "server" { "whisper.cpp" } else { "own" };
-            p.run.model = if cohere { crate::whisper::cohere::ID.to_string() } else if let Some(m) = qwen { m.id.to_string() } else if settings.whisper_model.is_empty() { "default".to_string() } else { settings.whisper_model.clone() };
+            p.run.model = if cohere { crate::whisper::cohere::ID.to_string() } else if tiny { crate::whisper::tinyasr::ID.to_string() } else if let Some(m) = qwen { m.id.to_string() } else if settings.whisper_model.is_empty() { "default".to_string() } else { settings.whisper_model.clone() };
             p.run.engine = engine.to_string();
             p.run.processor = "cpu".to_string();
         }
@@ -526,7 +534,7 @@ fn render(format: Format, segments: &[(f64, f64, String)], text: String, duratio
 
 /// The engines of the `Whisper` front: they have their own model and need no chat model.
 fn built_in(engine: &str) -> bool {
-    engine == "whisper" || engine == crate::whisper::cohere::ENGINE || crate::whisper::qwen_asr::find(engine).is_some()
+    engine == "whisper" || engine == crate::whisper::cohere::ENGINE || engine == crate::whisper::tinyasr::ENGINE || crate::whisper::qwen_asr::find(engine).is_some()
 }
 
 /// Transcription by whisper.cpp (D122): no chat model is needed, the segments carry the server's own times and the

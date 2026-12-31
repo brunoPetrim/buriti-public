@@ -138,7 +138,7 @@ test("the field names the page reads are the ones the server writes", () => {
   // the reasons the route can give all have a text
   const apiRs = read("src", "lowprec", "api.rs");
   const reasons = new Set([...apiRs.matchAll(/unavailable\("([a-z_]+)"\)/g)].map((m) => m[1]));
-  assert.deepStrictEqual([...reasons].sort(), ["busy", "cancelled", "failed", "no_model", "not_gguf"]);
+  assert.deepStrictEqual([...reasons].sort(), ["busy", "busy_other", "cancelled", "failed", "memory", "no_model", "not_gguf"]);
 });
 
 test("the page has the box, the script and the Help link; the server has the routes; no HTML strings are built", () => {
@@ -154,7 +154,7 @@ test("the page has the box, the script and the Help link; the server has the rou
   // every text the script asks for has an English fallback, and every fallback is used
   const P = load(SRC);
   const asked = new Set([...SRC.matchAll(/tx\("([a-z0-9_]+)"/g)].map((m) => m[1]));
-  for (const k of ["lowp_fp8_larger", "lowp_fp8_smaller", "lowp_fp8_same", "lowp_ref_s_file", "lowp_ref_s_dequant", "lowp_none", "lowp_not_gguf", "lowp_busy", "lowp_failed"]) asked.add(k);
+  for (const k of ["lowp_fp8_larger", "lowp_fp8_smaller", "lowp_fp8_same", "lowp_ref_s_file", "lowp_ref_s_dequant", "lowp_none", "lowp_not_gguf", "lowp_busy", "lowp_failed", "lowp_act_r_busy_other", "lowp_act_r_memory", "lowp_act_r_arch", "lowp_act_r_timeout"]) asked.add(k);
   for (const k of asked) assert.ok(typeof P.EN[k] === "string" && P.EN[k].length > 0, "no English text for " + k);
   for (const k of Object.keys(P.EN)) assert.ok(asked.has(k) || SRC.split('"' + k + '"').length > 1, "the text " + k + " is never used");
   // placeholders of every text are filled by a caller that names them
@@ -166,4 +166,102 @@ test("the page has the box, the script and the Help link; the server has the rou
   assert.ok(server.includes(".merge(crate::lowprec::api::routes())") && server.includes('.route("/lowprec.js", get(|| async { js(web!("lowprec.js")) }))'));
   assert.ok(read("src", "webdev.rs").includes('"lowprec.js"'));
   assert.ok(/^mod lowprec;/m.test(read("src", "main.rs")));
+});
+
+// ------------------------------------------------------------------------------------------------ the activations (round a74)
+// An answer of POST /api/lowprec/activations with the field names of `act::to_json` (src/lowprec/act.rs); a check below reads that file.
+const ACT = {
+  available: true, model: "m-Q4_K_M.gguf", prompt: "The capital of France is", tokens: 6, vocab: 151936, group: 128, repeat_max: 0, int8: true, ms: 4321,
+  rows: [
+    { layout: "E4M3", max_abs: 0.4127, mean_abs: 0.0563, top10: 0.0312, top1_same: true, products: 197, vectors: 1182, skipped_groups: 0 },
+    { layout: "E5M2", max_abs: 1.25, mean_abs: 0.00042, top10: 0.2, top1_same: false, products: 197, vectors: 1182, skipped_groups: 0 },
+  ],
+};
+
+function actChecks(P) {
+  const out = [];
+  const ok = (name, cond) => { if (!cond) out.push(name); };
+  ok("num3", P.num3(0.4127) === "0.413" && P.num3(1.25) === "1.250" && P.num3(0.00042) === "0.00042" && P.num3(0) === "0" && P.num3(null) === "?" && P.num3(-1) === "?");
+  const rows = P.actRows(ACT);
+  ok("two rows in the order of the answer", rows.length === 2 && rows[0].layout === "E4M3" && rows[1].layout === "E5M2");
+  ok("row numbers", rows[0].max === "0.413" && rows[0].mean === "0.056" && rows[0].top10 === "0.031" && rows[1].max === "1.250" && rows[1].mean === "0.00042" && rows[1].top10 === "0.200");
+  ok("first choice", rows[0].same === true && rows[0].top1 === "same" && rows[1].same === false && rows[1].top1 === "changed");
+  ok("a missing answer about the first choice is not read as the same", P.actRows({ rows: [{ layout: "E4M3", max_abs: 1, mean_abs: 1, top10: 1 }] })[0].top1 === "changed");
+  const l = P.actLines(ACT);
+  ok("what was run", l[0] === 'm-Q4_K_M.gguf read the sentence "The capital of France is" (6 tokens). Every 128 values of an input shared one scale and were rounded to the format.');
+  ok("the E4M3 sentence", l[1] === "E4M3: the scores of the next word moved by 0.056 on average and by 0.413 at most; the ten most likely words moved by 0.031 in log-probability. The first choice stayed the same.");
+  ok("the E5M2 sentence says the first choice changed", /^E5M2: /.test(l[2]) && /by 0\.00042 on average and by 1\.250 at most/.test(l[2]) && /The first choice changed\.$/.test(l[2]));
+  ok("the two normal runs agree", l.length === 4 && /exactly the same scores/.test(l[3]));
+  const noisy = P.actLines(Object.assign({}, ACT, { repeat_max: 0.02 }));
+  ok("a noise floor is told", /differed by 0\.020/.test(noisy[3]) && /noise/.test(noisy[3]) && !/exactly the same/.test(noisy[3]));
+  const n = P.actNotes(ACT);
+  ok("notes: the integer step and the weights", n.length === 2 && /8-bit integers per block/.test(n[0]) && /not added/.test(n[0]));
+  ok("notes: one sample, products of both runs, time", /one sample/.test(n[1]) && /394 matrix products/.test(n[1]) && /4321 ms/.test(n[1]));
+  ok("notes: float activations", /floating point/.test(P.actNotes(Object.assign({}, ACT, { int8: false }))[0]) && !/8-bit integers/.test(P.actNotes(Object.assign({}, ACT, { int8: false }))[0]));
+  const key = (reason) => P.actReasonKey({ available: false, reason });
+  ok("reasons shared with the weights panel", key("no_model") === "lowp_none" && key("not_gguf") === "lowp_not_gguf" && key("busy") === "lowp_busy");
+  ok("reasons of the run", key("busy_other") === "lowp_act_r_busy_other" && key("memory") === "lowp_act_r_memory" && key("arch") === "lowp_act_r_arch" && key("timeout") === "lowp_act_r_timeout");
+  ok("every other reason is a failure", key("failed") === "lowp_act_r_failed" && key("cancelled") === "lowp_act_r_failed" && key("nothing") === "lowp_act_r_failed" && P.actReasonKey(null) === "lowp_act_r_failed");
+  // the sentences the page must keep: an emulation, slower, no speed claim, a separate process, one sample
+  ok("sentence: emulation and no speed claim", /emulation/.test(P.EN.lowp_act_slow) && /slower/.test(P.EN.lowp_act_slow) && /nothing about speed/.test(P.EN.lowp_act_slow) && /separate process/.test(P.EN.lowp_act_slow));
+  ok("sentence: the button says the model is run", /runs the model/.test(P.EN.lowp_act_run));
+  return out;
+}
+
+test("the activations: the texts and numbers of a measurement", () => {
+  const bad = actChecks(load(SRC));
+  assert.deepStrictEqual(bad, [], "failed: " + bad.join(", "));
+});
+
+test("the activations: every planted bug in the source is caught", () => {
+  const mutants = [
+    ["the largest and the mean change swapped", (s) => s.replace("max: num3(w.max_abs), mean: num3(w.mean_abs)", "max: num3(w.mean_abs), mean: num3(w.max_abs)")],
+    ["a changed first choice reads as the same", (s) => s.replace('tx(w.same ? "lowp_act_row_same" : "lowp_act_row_changed")', 'tx("lowp_act_row_same")')],
+    ["the table says the same for a changed first choice", (s) => s.replace('tx(w.top1_same === true ? "lowp_act_same" : "lowp_act_changed")', 'tx("lowp_act_same")')],
+    ["a missing first-choice answer reads as the same", (s) => s.replace("same: w.top1_same === true,", "same: w.top1_same !== false,").replace('tx(w.top1_same === true ? "lowp_act_same"', 'tx(w.top1_same !== false ? "lowp_act_same"')],
+    ["the noise floor is hidden", (s) => s.replace('a.repeat_max === 0 ? tx("lowp_act_repeat_ok")', 'true ? tx("lowp_act_repeat_ok")')],
+    ["the float run is described as the integer one", (s) => s.replace('a.int8 === false ? "lowp_act_float" : "lowp_act_int8"', 'false ? "lowp_act_float" : "lowp_act_int8"')],
+    ["only the products of the first run are counted", (s) => s.replace("reduce((n, w) => n + (Number(w.products) || 0), 0)", "slice(0, 1).reduce((n, w) => n + (Number(w.products) || 0), 0)")],
+    ["a refusal for memory reads as a failure", (s) => s.replace('["busy_other", "memory", "arch", "timeout"]', '["busy_other", "arch", "timeout"]')],
+    ["small changes are shown as zero", (s) => s.replace("x >= 0.001 ? x.toFixed(3) : x.toPrecision(2)", "x.toFixed(3)")],
+    ["the top-10 column shows the mean", (s) => s.replace("top10: num3(w.top10),", "top10: num3(w.mean_abs),")],
+  ];
+  for (const [name, f] of mutants) {
+    const m = f(SRC);
+    assert.notStrictEqual(m, SRC, "the mutant '" + name + "' did not change the source (the pattern moved)");
+    assert.ok(actChecks(load(m)).length > 0, "the planted bug '" + name + "' was not caught");
+  }
+});
+
+test("the activations: the page reads the names the server writes, asks only on a press, and the server has the route and the child", () => {
+  const rs = read("src", "lowprec", "act.rs");
+  const body = rs.slice(rs.indexOf("pub fn to_json"), rs.indexOf("pub fn well_formed"));
+  const written = new Set([...body.matchAll(/"([a-z0-9_]+)":/g)].map((m) => m[1]));
+  for (const k of [...Object.keys(ACT), ...Object.keys(ACT.rows[0])]) assert.ok(written.has(k), "the test uses a field the server does not write: " + k);
+  const code = SRC.slice(SRC.indexOf("// ---- the activations"), SRC.indexOf("// ---- the page")).replace(/\/\/.*$/gm, "");
+  assert.ok(code.length > 800);
+  // (`reason` is the answer of `measure::unavailable`; `same`, `max` and `mean` are fields of a row already turned into texts by actRows)
+  const fromServer = [...code.matchAll(/\b(?:a|w)\.([a-z0-9_]+)\b/g)].map((m) => m[1]).filter((k) => !["reason", "same", "max", "mean"].includes(k));
+  assert.ok(fromServer.length >= 12, "the fields the page reads were found");
+  for (const k of fromServer) assert.ok(written.has(k), "the page reads '" + k + "', which the server does not write");
+  // the reasons the child and the parent can give all end in a text of the page
+  const P = load(SRC);
+  for (const k of ["arch", "busy", "cancelled", "failed", "nothing", "timeout"]) {
+    assert.ok(rs.includes('"' + k + '"'), "act.rs no longer gives the reason " + k);
+    assert.ok(typeof P.EN[P.actReasonKey({ reason: k })] === "string", "no text for the reason " + k);
+  }
+  for (const k of ["no_model", "not_gguf", "busy", "busy_other", "memory", "failed"]) assert.ok(typeof P.EN[P.actReasonKey({ reason: k })] === "string", "no text for the reason " + k + " of the route");
+  // only a press of the button asks for a run: the request is made in one place, and the toggle of the box never calls it
+  const page = SRC.slice(SRC.indexOf("// ---- the page")).replace(/\/\/.*$/gm, "");
+  assert.strictEqual(page.split('post("/lowprec/activations"').length, 2, "one request for the activations");
+  assert.strictEqual(page.split("runAct()").length, 3, "runAct is defined once and called once");
+  assert.ok(page.includes('$("lowp-act-run").onclick = () => runAct();'), "the button starts the run");
+  assert.ok(/box\.addEventListener\("toggle", \(\) => \{ if \(box\.open\) refresh\(false\); \}\);/.test(page), "opening the box only reads the weights");
+  // the server
+  const api = read("src", "lowprec", "api.rs");
+  assert.ok(api.includes('.route("/lowprec/activations", post(activations))'), "the route");
+  assert.ok(api.includes("super::act::run_in_child("), "the run is done in the child process");
+  assert.ok(!/Model::load|last_logits|install_rounder/.test(api), "the process of the chat never loads the model for this, and never installs the rounder");
+  assert.ok(/lowprec::act::CHILD_ARG\) \{\s*std::process::exit\(lowprec::act::child_main\(\)\);/.test(read("src", "main.rs")), "the hidden argument of the child");
+  assert.ok(rs.includes("crate::child_guard::before_spawn_std(&mut c);") && rs.includes("crate::child_guard::after_spawn_std(&child);"), "the child is tied to the program");
 });

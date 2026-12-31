@@ -124,6 +124,7 @@ pub(crate) mod muse; // Muse Glimmer chat format and output splitter (ROADMAP it
 pub(crate) mod whisper;
 pub(crate) mod cohere_asr; // Cohere Transcribe 2 Nano, speech to text beside Whisper, experimental (a70, ROADMAP item 149)
 pub(crate) mod qwen3_asr; // Qwen3-ASR 0.6B and 1.7B, speech to text beside Whisper, experimental (a71)
+pub(crate) mod tinyasr; // TinyASR (Telegram), pack en-es-it-pt, speech to text beside Whisper, experimental (a74)
 pub(crate) mod mla;
 #[path = "deepseek2/pretok.rs"]
 mod ds2_pretok;

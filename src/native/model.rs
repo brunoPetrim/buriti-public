@@ -108,6 +108,12 @@ pub(crate) mod gemma4_tests;
 #[cfg(test)]
 #[path = "new_arch_tests.rs"]
 mod new_arch_tests;
+// Aion 1.0 Instruct (a74, experimental): the Qwen3 layer with sliding and full layers, and its tests
+#[path = "aion.rs"]
+pub(crate) mod aion;
+#[cfg(test)]
+#[path = "aion_tests.rs"]
+mod aion_tests;
 // Mellum 2.1 (a71, experimental): layer kinds, refusals and chat history of the architecture, and its tests
 #[path = "mellum.rs"]
 pub(crate) mod mellum;
@@ -134,6 +140,11 @@ mod nanbeige_tests;
 #[cfg(test)]
 #[path = "gemma3_scale_tests.rs"]
 mod gemma3_scale_tests;
+
+/// Round a74: the first Gemma (CodeGemma), the biases of Granite Code and the older linear RoPE key of DeepSeek-Coder against an f64 reference.
+#[cfg(test)]
+#[path = "a74_code3_model_tests.rs"]
+mod a74_code3_model_tests;
 
 /// Muse Glimmer (ROADMAP item 128) on a synthetic model against an f64 reference.
 #[cfg(test)]
@@ -586,6 +597,31 @@ struct Layer {
     moe: Option<Moe>,
     /// Muse Glimmer (ROADMAP item 128): the attention output gate and the epsilon of the norms after attention and FFN
     muse: Option<MuseLayer>,
+    /// a74: Granite Code (arch `llama`): the biases of the attention output and of the feed-forward matrices; `None` for every other model
+    xb: Option<LinBias>,
+}
+
+/// The optional biases of the `llama` graph of llama.cpp b13683 (`src/models/llama.cpp`: `wo_b`, `ffn_gate_b`, `ffn_up_b`, `ffn_down_b`), which the
+/// Granite Code base models carry (a74). Each vector is empty when the file has no such tensor. They are added in f32 right after the matrix product
+/// (and the LoRA term), in the three CPU paths in the same order; the GPU and the LoRA trainer refuse such a model.
+struct LinBias {
+    o: Vec<f32>,
+    gate: Vec<f32>,
+    up: Vec<f32>,
+    down: Vec<f32>,
+}
+
+/// Adds `b` to every row of `rows` (rows of `b.len()` values); an empty `b` does nothing.
+#[inline]
+fn add_bias_rows(rows: &mut [f32], b: &[f32]) {
+    if b.is_empty() {
+        return;
+    }
+    for r in rows.chunks_mut(b.len()) {
+        for (a, v) in r.iter_mut().zip(b) {
+            *a += v;
+        }
+    }
 }
 
 /// RMS norm of every head (or of the whole vector, by the length of `w`); an empty `w` does nothing.
@@ -970,6 +1006,10 @@ impl Model {
         // `head_dim` explícito no arquivo (pode diferir de n_embd / n_head).
         let rope_norm = match arch.as_str() {
             "qwen2" | "qwen3" | "qwen3vl" | "gemma2" | "gemma3" | "phi3" => false,
+            // the first Gemma (CodeGemma 2B, a74): NeoX pairs like Gemma 2 and 3 (llama.cpp b13683 `llama_model_rope_type`)
+            "gemma" => false,
+            // Aion 1.0 (a74, experimental): the Qwen3 layer, NeoX pairs, YaRN on the full layers only (`aion.rs`)
+            aion::ARCH => false,
             // GLM-OCR (D-draft): M-RoPE with NeoX pairing (`LLAMA_ROPE_TYPE_MROPE`: `rotate_pairs` with offset n_dims/2)
             "glm4" => false,
             "llama" => true,
@@ -994,7 +1034,7 @@ impl Model {
                 return Err(crate::errcode::coded(
                     "err_arch",
                     &[&arch],
-                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granite, granitemoe, smollm3, nanbeige, hunyuan-dense, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa, glm5-next, and bailingmoe3, muse-glimmer, mellum, minicpm5_moe and deepseek41 (experimental)). Use the llama.cpp engine."),
+                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granite, granitemoe, smollm3, nanbeige, hunyuan-dense, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa, glm5-next, and bailingmoe3, muse-glimmer, mellum, aion, minicpm5_moe and deepseek41 (experimental)). Use the llama.cpp engine."),
                 ))
             }
         };
@@ -1070,7 +1110,11 @@ impl Model {
         let granite_moe = arch == "granitemoe";
         // Granite 4.2 (dense) reads the same scale keys (embedding, attention, residual, logits) and has no experts
         let granite = granite_moe || arch == "granite";
-        let embed_scale = if gemma || gemma2 {
+        // The first Gemma (a74; llama.cpp b13683 `src/models/gemma.cpp`): the embedding times sqrt(n_embd) and the GELU feed-forward of the later
+        // ones, and nothing else of them: no sliding window, no soft capping, no norms after the attention and the feed-forward, no Q/K norms,
+        // the attention scale 1/sqrt(head_dim), the head tied to the embedding. Planted 14: no embedding scale. Planted 15: SiLU.
+        let gemma1 = arch == "gemma";
+        let embed_scale = if gemma || gemma2 || (gemma1 && !super::tokenizer::a74_code3_plant(14)) {
             (n_embd as f32).sqrt()
         } else if granite {
             g.f64(&key("embedding_scale")).unwrap_or(1.0) as f32
@@ -1114,6 +1158,8 @@ impl Model {
         // Mellum 2.1 (a71): the Qwen3-MoE layer with sliding and full layers; the layer kinds and the refusals are in `mellum.rs`
         let mellum_plan = if arch == mellum::ARCH { Some(mellum::plan(&g, n_layer)?) } else { None };
         let qwen_moe = arch == "qwen3moe" || mellum_plan.is_some();
+        // Aion 1.0 (a74): the dense Qwen3 layer with the same two kinds of layer; the kinds and the refusals are in `aion.rs`
+        let aion_plan = if arch == aion::ARCH { Some(aion::plan(&g, n_layer)?) } else { None };
         // gpt-oss (D171): MoE with biases, sinks and YaRN; its forward pass lives in `gptoss/oss.rs`
         let is_oss = arch == "gpt-oss";
         let moe_arch = granite_moe || qwen_moe || is_oss || arch == "olmoe";
@@ -1181,6 +1227,7 @@ impl Model {
         // `longrope` (Phi-3.5, Phi-4-mini) ainda não é suportado: recusa em vez de rodar errado.
         let phi3 = arch == "phi3";
         let window = if phi3 || is_oss || is_muse || mellum_plan.is_some() { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize } else { window };
+        let window = aion_plan.as_ref().map_or(window, |pl| pl.window());
         // Phi-3 keeps the window of its config, as Transformers does; llama.cpp b12606 turns it off (PR 13676). Only Phi-3 mini 4k
         // (2047) is affected (D430).
         #[cfg(test)]
@@ -1246,6 +1293,27 @@ impl Model {
             } else {
                 None
             };
+            // a74: the optional biases of the `llama` graph (Granite Code). Only this architecture, and never with experts: every other model
+            // loads as before. Planted 10..13: one of the four is dropped (o, gate, up, down).
+            let xb = if arch == "llama" && !moe_arch {
+                let b = LinBias {
+                    o: if super::tokenizer::a74_code3_plant(10) { Vec::new() } else { vopt(&p("attn_output.bias"))? },
+                    gate: if super::tokenizer::a74_code3_plant(11) { Vec::new() } else { vopt(&p("ffn_gate.bias"))? },
+                    up: if super::tokenizer::a74_code3_plant(12) { Vec::new() } else { vopt(&p("ffn_up.bias"))? },
+                    down: if super::tokenizer::a74_code3_plant(13) { Vec::new() } else { vopt(&p("ffn_down.bias"))? },
+                };
+                let ok = (b.o.is_empty() || b.o.len() == n_embd) && (b.gate.is_empty() || b.gate.len() == n_ff) && (b.up.is_empty() || b.up.len() == n_ff) && (b.down.is_empty() || b.down.len() == n_embd);
+                if !ok {
+                    return Err(format!("unexpected bias shapes in layer {i}"));
+                }
+                if b.o.is_empty() && b.gate.is_empty() && b.up.is_empty() && b.down.is_empty() {
+                    None
+                } else {
+                    Some(b)
+                }
+            } else {
+                None
+            };
             let mut l = Layer {
                 // gpt-oss: `post_attention_norm` is the norm BEFORE the MoE (our `ffn_norm`), not Gemma's norm after the attention
                 post_attn_norm: if is_oss { Vec::new() } else { vopt(&p("post_attention_norm.weight"))? },
@@ -1274,8 +1342,12 @@ impl Model {
                 w_down,
                 moe,
                 muse: muse_layer,
+                xb,
             };
             if let Some(pl) = &mellum_plan {
+                (l.swa, l.local) = pl.kind(i);
+            }
+            if let Some(pl) = &aion_plan {
                 (l.swa, l.local) = pl.kind(i);
             }
             if is_muse {
@@ -1407,6 +1479,14 @@ impl Model {
                 inv_freq.iter_mut().for_each(|x| *x /= f as f32);
             }
         }
+        // a74: the OLDER name of the same linear factor, `<arch>.rope.scale_linear` (DeepSeek-Coder 1.3B, conversions of 2023: 4.0). llama.cpp b13683
+        // reads it when `rope.scaling.factor` is missing (`llama-model.cpp`), and a file that names no scaling type is linear there. Only for the
+        // `llama` architecture and only when the file has neither of the newer keys, so no file that loaded before changes. Planted 16: ignored.
+        if arch == "llama" && !g.meta.contains_key(&key("rope.scaling.type")) && g.f64(&key("rope.scaling.factor")).is_none() && !super::tokenizer::a74_code3_plant(16) {
+            if let Some(f) = g.f64(&key("rope.scale_linear")).filter(|f| f.is_finite() && *f > 0.0) {
+                inv_freq.iter_mut().for_each(|x| *x /= f as f32);
+            }
+        }
         // YaRN of a dense model (Qwen3 R1-0528-8B: factor 4 over 32768): applied at every position, like llama.cpp does for the file
         let mut attn_temp = None;
         if arch == "mistral3" {
@@ -1428,13 +1508,16 @@ impl Model {
         } else if let Some(pl) = &mellum_plan {
             // the sliding layers rotate without YaRN
             pl.local_freqs(n_rot, theta)
+        } else if let Some(pl) = &aion_plan {
+            // the sliding layers rotate without YaRN, with their own base
+            pl.local_freqs(n_rot, theta)
         } else {
             inv_freq.clone()
         };
 
         let oss = if is_oss { Some(oss::Oss::from_gguf(&g, &key, n_rot, theta, n_ctx_train)?) } else { None };
         Ok(Model {
-            cfg: Config { n_layer: n_layer * n_loops, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2, window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite_moe || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
+            cfg: Config { n_layer: n_layer * n_loops, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2 || (gemma1 && !super::tokenizer::a74_code3_plant(15)), window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite_moe || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
             lag: None,
             g4: None,
             tok,
@@ -1569,7 +1652,7 @@ impl Model {
 
     /// The rotation magnitude of the layers with `local` RoPE: Gemma 3 uses the same one everywhere, Mellum's sliding layers have no YaRN (1).
     fn local_mscale(&self) -> f32 {
-        if self.cfg.gelu || mellum::plant(2) {
+        if self.cfg.gelu || mellum::plant(2) || aion::plant(2) {
             self.cfg.rope_mscale
         } else {
             1.0
@@ -2235,6 +2318,9 @@ impl Model {
             }
             self.matmat(&l.wo, &att[out_from * q_dim..], rows, n_embd, &mut tmp[xo..]);
             self.lora_add(set.as_deref(), li, lora::O, &att[out_from * q_dim..], rows, &mut tmp[xo..]);
+            if let Some(b) = &l.xb {
+                add_bias_rows(&mut tmp[xo..], &b.o); // a74 (Granite Code)
+            }
             if !l.post_attn_norm.is_empty() {
                 // Gemma 3: norma depois da atenção, antes da soma residual
                 for t in tmp[xo..].chunks_mut(n_embd) {
@@ -2260,6 +2346,10 @@ impl Model {
             self.matmat(&l.w_up, &xn[xo..], rows, c.n_ff, &mut up[no..]);
             self.lora_add(set.as_deref(), li, lora::GATE, &xn[xo..], rows, &mut gate[no..]);
             self.lora_add(set.as_deref(), li, lora::UP, &xn[xo..], rows, &mut up[no..]);
+            if let Some(b) = &l.xb {
+                add_bias_rows(&mut gate[no..], &b.gate);
+                add_bias_rows(&mut up[no..], &b.up);
+            }
             let t_silu = std::time::Instant::now();
             if c.gelu {
                 gate[no..].par_chunks_mut(2048).zip(up[no..].par_chunks(2048)).for_each(|(gc, uc)| gelu_mul(gc, uc));
@@ -2269,6 +2359,9 @@ impl Model {
             PH_NS[2].fetch_add(t_silu.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             self.matmat(&l.w_down, &gate[no..], rows, n_embd, &mut tmp[xo..]);
             self.lora_add(set.as_deref(), li, lora::DOWN, &gate[no..], rows, &mut tmp[xo..]);
+            if let Some(b) = &l.xb {
+                add_bias_rows(&mut tmp[xo..], &b.down);
+            }
             if !l.post_ffn_norm.is_empty() {
                 for t in tmp[xo..].chunks_mut(n_embd) {
                     rmsnorm_inplace(t, &l.post_ffn_norm, post_eps);
@@ -2609,6 +2702,9 @@ impl Model {
             ac.clear();
             self.matvec(&l.wo, &s.att, &mut s.tmp, &mut ac);
             self.lora_add(set.as_deref(), li, lora::O, &s.att, 1, &mut s.tmp);
+            if let Some(b) = &l.xb {
+                add_bias_rows(&mut s.tmp, &b.o); // a74 (Granite Code): the same order as the batch path
+            }
             if !l.post_attn_norm.is_empty() {
                 rmsnorm_inplace(&mut s.tmp, &l.post_attn_norm, post_eps); // Gemma 3
             }
@@ -2633,6 +2729,10 @@ impl Model {
             self.matvec(&l.w_up, &s.xn, &mut s.up, &mut ac);
             self.lora_add(set.as_deref(), li, lora::GATE, &s.xn, 1, &mut s.gate);
             self.lora_add(set.as_deref(), li, lora::UP, &s.xn, 1, &mut s.up);
+            if let Some(b) = &l.xb {
+                add_bias_rows(&mut s.gate, &b.gate);
+                add_bias_rows(&mut s.up, &b.up);
+            }
             let t_silu = std::time::Instant::now();
             if c.gelu {
                 gelu_mul(&mut s.gate, &s.up); // gelu(g) * u
@@ -2643,6 +2743,9 @@ impl Model {
             ac.clear();
             self.matvec(&l.w_down, &s.gate, &mut s.tmp, &mut ac);
             self.lora_add(set.as_deref(), li, lora::DOWN, &s.gate, 1, &mut s.tmp);
+            if let Some(b) = &l.xb {
+                add_bias_rows(&mut s.tmp, &b.down);
+            }
             if !l.post_ffn_norm.is_empty() {
                 rmsnorm_inplace(&mut s.tmp, &l.post_ffn_norm, post_eps);
             }
@@ -4074,6 +4177,9 @@ impl Model {
         if self.gguf.meta.get("general.architecture").and_then(Value::as_str) == Some(mellum::ARCH) {
             return Err("Mellum models run on the CPU only".into());
         }
+        if self.gguf.meta.get("general.architecture").and_then(Value::as_str) == Some(aion::ARCH) {
+            return Err("Aion models run on the CPU only".into());
+        }
         if self.loop_plan().1 > 1 {
             return Err("Nanbeige (looped layers) runs on the CPU only".into());
         }
@@ -4126,6 +4232,10 @@ impl Model {
         // have, so the GPU would compute something else without saying so (found by reading in a68; `a68_gpu_view_refuses_dense_granite`)
         if self.cfg.n_expert == 0 && (self.cfg.att_scale > 0.0 || self.cfg.residual_scale != 1.0) && !gpu_split::plant(11) {
             return Err("Granite models without experts run on the CPU only".into());
+        }
+        // a74: Granite Code (biases on the attention output and the feed-forward matrices of a `llama` file): the dense shaders have no such terms
+        if self.layers.iter().any(|l| l.xb.is_some()) {
+            return Err("models with output and feed-forward biases (Granite Code) run on the CPU only".into());
         }
         // Gemma 2 (soft capping) não existe nos shaders: recusa em vez de calcular errado
         if self.cfg.att_softcap != 0.0 || self.cfg.final_softcap != 0.0 {

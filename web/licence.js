@@ -31,6 +31,8 @@ const LIC_BY_TEXT = {
   // the voice model Supertonic 3: the BigScience OpenRAIL-M text (Attachment A, read on the LICENSE file of the model, 2026-12-23)
   "bigscience openrail-m": ["lic_bigscience"],
   "creativeml open rail++-m": ["lic_openrail_sd"],
+  // the voices under Creative Commons Attribution-ShareAlike 4.0 (owner, 2026-12-30: accepted, the share-alike term is shown; deed read 2026-12-31)
+  "cc by-sa 4.0": ["lic_sharealike"],
   "mit (model page) on a creativeml openrail-m base": ["lic_openrail_sd"],
   "stability ai community license": ["lic_stability"],
   "deepseek model license (use restrictions)": ["lic_deepseek"],
@@ -45,6 +47,7 @@ const LIC_BY_TEXT = {
 // tags Hugging Face gives for a repository added by address (general notices: these texts were not all read)
 const LIC_BY_TAG = {
   "bsd-2-clause": [], "bsd-3-clause": [], "bsd 3-clause license": [], "cc0-1.0": [], "unlicense": [],
+  "cc-by-sa-4.0": ["lic_sharealike"],
   "gemma": ["lic_gemma"],
   "llama2": ["lic_llama_other"], "llama3": ["lic_llama_other"], "llama3.1": ["lic_llama"], "llama3.2": ["lic_llama"],
   "llama3.3": ["lic_llama_other"], "llama4": ["lic_llama_other"],

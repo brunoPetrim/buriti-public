@@ -647,6 +647,17 @@
       "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
     },
     {
+      "id": "aion-1.0-2.3b", "name": "Aion 1.0 Instruct 2.3B (Q4_K_M)",
+      "desc": "EXPERIMENTAL on the own engine: on the real file it reads the text and the conversation exactly as llama.cpp does and makes the same first choice in four of four passages, but its numbers are further from those of llama.cpp than usual, so a small difference may still be there and some answers may be wrong. Aion 1.0 Instruct by Microsoft (November 2026) is a small model for everyday text work on the computer itself: summaries, rewriting, and questions about a document you paste. 2.3 billion parameters in a file of 1.6 GB, 32K of context, eight languages (English, German, Spanish, Portuguese, Italian, French, Chinese and Japanese; the authors say that quality differs by language and that it was not trained to excel at world knowledge). It answers directly, with no thinking mode; on the own engine it does not call tools yet. The file was converted and quantized by Xylolabs, not by Microsoft. It needs about 4 GB of RAM. MIT licence.",
+      "file": "Aion-1.0-Instruct-2.3B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Xylolabs/Aion-1.0-Instruct-2.3B-GGUF/resolve/main/Aion-1.0-Instruct-2.3B-Q4_K_M.gguf",
+      "size": 1573133888, "sha256": "4bb0c30555404517bd96e5f22ea758adf8e09a4fe02fc69a22b88de563353a97", "min_ram_gb": 4,
+      "native": false, "provider": "Microsoft", "released": "2026-11", "params": "2.3B", "ctx_k": 32,
+      "license": "MIT", "non_commercial": false, "langs": "8",
+      "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "a74 (ROADMAP 171): architecture aion (`src/native/aion.rs`: the Qwen3 layer with sliding and full layers), written from llama.cpp b13683 and tested on a synthetic model only. Microsoft publishes no GGUF: the file is the conversion of Xylolabs (revision 3c9f546068beebb229b37d64a33df0eb7df45672, files rebuilt by them on 2026-12-24); size and SHA-256 from the Hugging Face API (LFS oid) on 2026-12-30; the header was read by range requests, no weight was downloaded. MIT: the LICENSE file of microsoft/Aion-1.0-Instruct-2.3B was read (plain MIT, no added terms). english_best: the card says multilingual data is about 6% of the training data."
+    },
+    {
       "id": "gemma3-4b", "name": "Gemma 3 4B Instruct (Q4_K_M)",
       "desc": "Google's mid-size model, text only here. Multilingual support in over 140 languages (the model card gives no list).",
       "file": "gemma-3-4b-it-Q4_K_M.gguf",
@@ -1427,6 +1438,17 @@
       "license": "Apache 2.0", "non_commercial": false, "langs": "102",
       "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": true, "rerank": false, "decision": false,
       "note": "a70 (ROADMAP 147): official Tencent GGUF, architecture hunyuan-dense (`src/native/hunyuan.rs`), prompt and languages in `src/translate_hymt.rs`. Size and SHA-256 from X-Linked-Size and X-Linked-ETag on 2026-12-28. The header says 262144 of context; `ctx_k` is the max_context 8192 of the card. `embedding` stays false: it is a chat file, so the battery and the CI can ask it questions; the window and the filter use `translation`."
+    },
+    {
+      "id": "afrislm-2b", "name": "TranslatePsy-AfriSLM 2B (Q4_K_M, translation)",
+      "desc": "A small translation model of August 2026 by Tether AI Research, for English to and from 19 African languages, in one file of 1.6 GB: Afrikaans, Amharic, Hausa, Igbo, Kinyarwanda, Lingala, Luganda, Malagasy, Nyanja, Oromo, Shona, Somali, Southern Sotho, Swahili, Tswana, Wolof, Xhosa, Yoruba and Zulu. Eight of them are languages of this program: Amharic, Hausa, Igbo, Oromo, Shona, Swahili, Yoruba and Zulu. Use it from the Translate button: the window writes the instruction of the model for you, and one of the two languages must be English. It does NOT translate directly to or from Portuguese or any other language: that takes two steps through English. With \"detect language\" the text is taken as English. Buriti's own engine was checked against llama.cpp on the real file (the same words from the same text, the same chat prompt, the same first choice in four of four passages), but no person has judged a translation made in Buriti. The scores its authors publish come from automatic metrics, with no evaluation by people, and they say a native speaker should check the translations before they are relied on. Its weights are under the Apache 2.0 licence, but its makers say they taught it with translations written by NLLB-200 3.3B, a model under the non-commercial CC-BY-NC 4.0 licence, and that they publish that training data under CC-BY-NC 4.0 too. The authors tested it with requests of up to 2,048 tokens.",
+      "file": "TranslatePsy-AfriSLM-2B-Q4_K_M-imat.gguf",
+      "url": "https://huggingface.co/qvac/TranslatePsy-AfriSLM-2B-Q4-GGUF/resolve/main/TranslatePsy-AfriSLM-2B-Q4_K_M-imat.gguf",
+      "size": 1560461376, "sha256": "fc2a80532e58e0655efd9e68c5b7cb2c4373222e736bcc88de648502a4e30361", "min_ram_gb": 3,
+      "native": true, "provider": "Tether AI Research (QVAC)", "released": "2026-08", "params": "2B", "ctx_k": 2,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "20",
+      "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": true, "rerank": false, "decision": false,
+      "note": "a74 (owner's decision of 2026-12-30): qvac/TranslatePsy-AfriSLM-2B-Q4-GGUF at revision 9bcceadebbcc5d36bba9f7f02141300a95ae8d04, size and SHA-256 from the Hugging Face API (LFS oid) on 2026-12-30, not gated. A full fine-tune of Qwen/Qwen3.5-2B: the Hugging Face API reads architecture qwen35 and context 262144 from the header of the file; layers and heads were NOT read, the layout row is the one of qwen3.5-2b. The chat template of the file is not the stock Qwen 3.5 one: it has training-mask tags (generation) and opens a think block unless enable_thinking is false; the window sends false, which ends the prompt with the empty think block that the template also writes before every trained answer. Prompt, languages and the thinking switch in `src/translate_afrislm.rs`. `ctx_k` is the 2,048-token context of the authors' evaluation, not the header. `thinking` is false: the card says the fine-tuning left out reasoning data. Licence note for the owner: Its weights are under the Apache 2.0 licence, but its makers say they taught it with translations written by NLLB-200 3.3B, a model under the non-commercial CC-BY-NC 4.0 licence, and that they publish that training data under CC-BY-NC 4.0 too. This is not a limit written in the licence of the weights, so `non_commercial` stays false; the sentence is in the description for the user to see. `embedding` stays false, as for Hy-MT3: it is a chat file. Verified on 2026-12-31 (owner's decision of the same day: out of the experimental list): on the real file against llama-server b13683, one run each, tokens 11 of 11, chat prompt ids identical in 3 of 3 conversations (26, 40 and 35 tokens, two of them with old assistant turns, after the `gen_tag_lines` fix), the same first choice in 4 of 4 texts with a mean difference of 0.07 to 0.13 and a largest of 0.17 to 0.40; reference answer recorded and reproduced 3 of 3. Not covered: no F16 file (the ratio of errors against the float was not measured), no translation judged by a person, the Translate window never seen in a browser with this model."
     }
   ],
   "mmproj": [
@@ -1558,6 +1580,7 @@
     { "id": "qwen4-35b-a3b-iq2" },
     { "id": "qwen4-35b-a3b-iq1s" },
     { "id": "gpt-oss-20b" },
+    { "id": "aion-1.0-2.3b", "note": "a74: architecture aion written from llama.cpp b13683; on the real file on 2026-12-31: tokens 11 of 11, chat prompt ids 3 of 3 and the same first choice in 4 of 4 texts, but a mean difference of 0.13 to 0.31, above the usual: experimental" },
     { "id": "qwen3-reranker-4b" },
     { "id": "qwen3-reranker-8b" },
     { "id": "qwen-sea-lion-v5-9b" },

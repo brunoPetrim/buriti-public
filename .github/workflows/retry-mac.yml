@@ -9,7 +9,7 @@ name: retry-mac
 on:
   workflow_run:
     types: [completed]
-    workflows: [CI, perf-arm, validate-real, validate-helpme, validate-browsers, validate-firstrun, validate-models, validate-metal, validate-cli, validate-doors, validate-network, validate-vision-docs, validate-safari-sudo, validate-soak, validate-targets, publish-latest, compare-llama-dense, compare-llama-embed-rerank, compare-llama-formats, compare-llama-moe-code]
+    workflows: [CI, perf-arm, validate-real, validate-helpme, validate-browsers, validate-firstrun, validate-models, validate-metal, validate-cli, validate-doors, validate-network, validate-vision-docs, validate-safari-sudo, validate-soak, validate-targets, publish-latest, compare-llama-dense, compare-llama-embed-rerank, compare-llama-formats, compare-llama-moe-code, compare-tinyasr]
 
 permissions:
   actions: write

@@ -157,6 +157,7 @@ mod dbus_wire;
 #[allow(dead_code)] // the FFI half exists only on macOS; the pure half is tested everywhere
 mod tray_mac;
 mod translate;
+mod translate_afrislm;
 mod translate_hymt;
 mod translate_langs;
 mod translate_opus; // the Opus-MT models of the Translate window (a71)
@@ -214,12 +215,20 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         std::process::exit(imatrix::child::child_main());
     }
     // Tiny from-scratch training child (a72, DS-8d): the driver runs here so that a defect of it cannot take the caller down.
+    // Low-precision activations child (a74, DS-7): the model runs here with its activations rounded, never in the process of the chat.
+    if std::env::args_os().nth(1).is_some_and(|a| a == lowprec::act::CHILD_ARG) {
+        std::process::exit(lowprec::act::child_main());
+    }
     if std::env::args_os().nth(1).is_some_and(|a| a == tinytrain::child::CHILD_ARG) {
         std::process::exit(tinytrain::child::child_main());
     }
     // `buriti --health [--json]` (a72): one reading of the computer, then exits; no server and nothing written.
     if std::env::args_os().nth(1).is_some_and(|a| a == health::HEALTH_ARG) {
         std::process::exit(health::cli_main());
+    }
+    // `buriti --verify-proof <file> <bundle.json>` (a74): would "Check for a new version" accept this proof of origin? Exit code 0 or 1.
+    if std::env::args_os().nth(1).is_some_and(|a| a == update::proof::VERIFY_PROOF_ARG) {
+        std::process::exit(update::proof::cli_main());
     }
     // `buriti --gpu-info [--json]` (G1, D62): lists GPU adapters and exits; also used as the isolated child of /api/system.
     if std::env::args_os().nth(1).is_some_and(|a| a == gpu::GPU_INFO_ARG) {

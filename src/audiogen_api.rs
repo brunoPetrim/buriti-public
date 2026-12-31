@@ -119,6 +119,10 @@ fn native_speak(model_dir: &std::path::Path, req: &SpeakRequest, cancel: &Atomic
     if crate::audiogen::supertonic::Supertonic::is_folder(model_dir) {
         return crate::audiogen::supertonic::speak(model_dir, req, cancel, progress);
     }
+    // the single-language VITS voices (a74): characters in, one graph, the vocabulary in the config of the folder
+    if crate::audiogen::vits::Vits::is_folder(model_dir) {
+        return crate::audiogen::vits::speak(model_dir, req, cancel, progress);
+    }
     let model = crate::audiogen::engine::AudioModel::load_lang(model_dir, &req.lang)?;
     model.synthesize(req, cancel, progress)
 }

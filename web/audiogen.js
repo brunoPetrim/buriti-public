@@ -250,6 +250,7 @@
       (e.voices || []).length ? h("div", { class: "hint" }, T("aud_voices", { list: e.voices.map((v) => v.label).join(", ") })) : null,
       e.id === "kokoro-82m-pt" ? h("div", { class: "hint" }, T("aud_accent_kokoro_pt")) : null,
       e.id === "kokoro-82m-zh" ? h("div", { class: "hint" }, T("aud_note_kokoro_zh")) : null,
+      /^vits-/.test(e.id) ? h("div", { class: "hint", id: "aud-note-" + e.id }, T("aud_note_vits") + " " + T("aud_note_" + e.id.replace(/-/g, "_"))) : null,
       soon ? h("div", { class: "hint" }, soon) : null,
       e.license_note ? h("div", { class: "hint" }, ntext("aud_license_" + noteId(e.id, "kitten"), e.license_note)) : null,
       typeof licenceBox === "function" ? licenceBox(e.license, e.id, e.license_url) : null,

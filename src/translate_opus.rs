@@ -197,6 +197,7 @@ pub fn list(models: &Path) -> Vec<TrModel> {
                 key: m.id.to_string(),
                 seq2seq: true,
                 hymt: false,
+                afri: false,
                 opus: Some(m),
             }
         })

@@ -13,6 +13,10 @@ use crate::engine::ChatMsg;
 /// The fill-in-the-middle markers of the model families and the ids a file names (a73).
 #[cfg(test)]
 mod fim_marker_tests;
+#[cfg(test)]
+mod a74_code3_tests;
+mod code_pretok; // the `default` and `deepseek-coder` pre-tokenizers of llama.cpp (older code models, a74)
+pub(crate) use code_pretok::plant as a74_code3_plant;
 mod json; // a folder tokenizer read through `hfmodel::tokjson` (`tokenizer.ggml.model = "buriti-json"`, ROADMAP 142, a34)
 
 pub struct Tokenizer {
@@ -47,6 +51,9 @@ pub struct Tokenizer {
     mellum: bool,
     /// the fill-in-the-middle ids the FILE names in its metadata (prefix, suffix, middle), when it names the three (`fim_meta_ids`)
     fim_meta: Option<(u32, u32, u32)>,
+    /// a74: a base code model of the `llama` architecture whose BPE file names no pre-tokenizer (`code_pretok::DEFAULT`, what llama.cpp does
+    /// with such a file: DeepSeek-Coder 1.3B in its 2023 conversions) or names `deepseek-coder` (`code_pretok::DS_CODER`); 0 = neither
+    code_pre: u8,
     /// pré-tokenizador "starcoder" (StarCoder2): cada dígito sozinho + o padrão do GPT-2 (ver `next_pretoken_starcoder`)
     starcoder: bool,
     /// pré-tokenizador "olmo": o padrão do GPT-2, com os números inteiros (D88)
@@ -85,6 +92,10 @@ pub struct Tokenizer {
     think_history: bool,
     /// The OFFICIAL Qwen3.5 template (D274): only the assistant messages AFTER the last real user query carry their `<think>` block (an empty one when they have no reasoning).
     think_after_query: bool,
+    /// The template wraps every old assistant turn in `{% generation %}` ... `{% endgeneration %}` WITHOUT trim marks (TranslatePsy-AfriSLM, a74): the
+    /// line break before each tag stays in the text, so an old answer is `assistant\n\n{answer}<|im_end|>\n\n`. Compared with llama-server b13683 on
+    /// the real file on 2026-12-31 (ids 271 where the plain Qwen 3.5 rendering has 198). The generation prompt at the end is not inside the tags.
+    gen_tag_lines: bool,
     /// Qwen4-35B-A3B (arch `qwen4exp`, template "Qwen4 Jinja chat template"): the ids of `<think>`, `</think>`, `<tool_call>` and `</tool_call>`, which this file types
     /// as CONTROL (type 3; Qwen3.5 types them 4), so the template renderer writes them as ids, never as text; `Some` also selects `qwen4_segs`
     q4_tpl: Option<[u32; 4]>,
@@ -250,13 +261,14 @@ pub struct AudioMarks {
 /// markers of the other families llama.cpp b13683 knows (`llama-vocab.cpp`: the dash spelling, DeepSeek-Coder, GLM, PLaMo). The generic
 /// spellings (`<PRE>`, `<|prefix|>`) are NOT here on purpose: they are found as FIM tokens (`FIM_TRIPLES`) but never read out of a text,
 /// where they can be ordinary code (HTML).
-const CODE_MARKERS: [&str; 26] = [
+const CODE_MARKERS: [&str; 27] = [
     "<|fim_pad|>", "<|file_sep|>", "<|repo_name|>", "<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>",
     "<fim_pad>", "<file_sep>", "<reponame>", "<fim_prefix>", "<fim_suffix>", "<fim_middle>",
     "<fim-pad>", "<fim-repo>", "<|fim_repo|>", "<fim-prefix>", "<fim-suffix>", "<fim-middle>",
     "<｜fim▁begin｜>", "<｜fim▁hole｜>", "<｜fim▁end｜>",
     "<|code_prefix|>", "<|code_suffix|>", "<|code_middle|>",
     "<|plamo:fim_prefix|>", "<|plamo:file_separator|>",
+    "<|file_separator|>", // CodeGemma (a74): between two files of a prompt, and what the model writes at the end of the hole
 ];
 
 /// The fill-in-the-middle markers by their text, as (prefix, suffix, middle): the spellings llama.cpp b13683 looks for when the file does
@@ -722,6 +734,21 @@ impl Tokenizer {
         let find = |s: &str| to_id.get(s).copied().ok_or_else(|| format!("missing token: {s} (the model chat format is not recognised)"));
         let tmpl = g.meta.get("tokenizer.chat_template").and_then(|v| v.as_str()).unwrap_or("");
         let meta_id = |k: &str| g.meta.get(k).and_then(|v| v.as_u64()).map(|x| x as u32);
+        // a74 (ROADMAP item 166): BASE code models of the `llama` architecture, a BPE vocabulary and NO chat template, which were refused until now for
+        // their pre-tokenizer. `refact` (Granite Code 3B/8B base) is the StarCoder split in llama.cpp b13683 (every digit alone, then the GPT-2
+        // expression). A file that names none (DeepSeek-Coder 1.3B base, 2023 conversions) gets what llama.cpp gives it, the `default` cascade, and a
+        // file that names `deepseek-coder` gets that one (`code_pretok.rs`). Any file with a chat template, or of another architecture, is untouched.
+        let code_base = model == "gpt2" && g.meta.get("general.architecture").and_then(|v| v.as_str()) == Some("llama") && tmpl.trim().is_empty();
+        let code_refact = code_base && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("refact");
+        let code_pre = match g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) {
+            _ if !code_base => 0,
+            None | Some("" | "default") => code_pretok::DEFAULT,
+            Some("deepseek-coder") => code_pretok::DS_CODER,
+            Some(_) => 0,
+        };
+        // Diagnostics only (environment only, never the page): `BURITI_CODE_PRE=deepseek-coder` gives a file that names NO pre-tokenizer the split the
+        // DeepSeek-Coder models were trained with, to compare with llama-server under `--override-kv tokenizer.ggml.pre=str:deepseek-coder`.
+        let code_pre = if code_pre == code_pretok::DEFAULT && std::env::var("BURITI_CODE_PRE").is_ok_and(|v| v == "deepseek-coder") { code_pretok::DS_CODER } else { code_pre };
         let (chat, digit_group, mut eos) = if model == "gpt2" && arch == "gpt-oss" {
             // gpt-oss (D171): o200k pre-tokenizer + Harmony control tokens. Anything else is refused instead of guessed.
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
@@ -1072,6 +1099,10 @@ impl Tokenizer {
             // other files without one. Any other pre-tokenizer of a "llama" file is still refused below instead of guessed.
             let eos_id = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
             (Chat::Vicuna { bos: meta_id("tokenizer.ggml.bos_token_id").unwrap_or(0), eos: eos_id }, 1, vec![eos_id])
+        } else if code_refact || code_pre != 0 {
+            // a74: plain text in the Vicuna shape, as for the other files without a template (these are completion and fill-in-the-middle models)
+            let eos_id = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
+            (Chat::Vicuna { bos: meta_id("tokenizer.ggml.bos_token_id").unwrap_or(eos_id), eos: eos_id }, 1, vec![eos_id])
         } else if arch == "llama" {
             // Llama 3.x usa o pré-tokenizador "llama-bpe"; outros (Llama 2 etc.) não são suportados
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
@@ -1103,6 +1134,14 @@ impl Tokenizer {
             return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
         } else if arch == super::model::hunyuan::ARCH && !generic {
             // Tencent Hy-MT3 (a70, experimental): the same path, no hand-written format; the Jinja of the file has no tools and no thinking switch
+            return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
+        } else if model == "gpt2" && arch == super::model::aion::ARCH && !generic {
+            // Aion 1.0 Instruct (a74, experimental): no hand-written format either. The Jinja of the file (a fixed system block with today's date, `<|user|>` /
+            // `<|assistant|>` turns closed by `<|end|>`) is rendered by the generic path; its JSON calls between `<|tool_call|>` tokens are not read back yet
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != "gpt-4o" {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Aion (only 'gpt-4o')")));
+            }
             return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
         } else if model == "gpt2" && arch == super::model::mellum::ARCH && !generic {
             // Mellum 2.1 (a71, experimental): ChatML with Hermes JSON calls and an `enable_thinking` switch; another template goes to the generic path
@@ -1199,10 +1238,23 @@ impl Tokenizer {
             None
         };
         // the "every digit alone, then the GPT-2 expression" split: SmolLM2, and Mellum 2.1 (its files say add_bos_token = false)
-        let is_smollm = matches!(chat, Chat::SmolVlm { .. }) || (arch == super::model::mellum::ARCH && !super::model::mellum::plant(7));
+        // a74: and Granite Code base (`refact`; llama.cpp adds no BOS to a BPE file that does not ask for one). Planted 8: it gets the Qwen split instead.
+        let is_smollm = matches!(chat, Chat::SmolVlm { .. }) || (arch == super::model::mellum::ARCH && !super::model::mellum::plant(7)) || (code_refact && !code_pretok::plant(8));
+        // a74: llama.cpp b13683 adds a BOS to a BPE file only when the file says so (`add_bos = false` is the default of the BPE branch). Planted 7: the old default.
+        let code_no_bos = code_pre != 0 && !code_pretok::plant(7);
         // the plain GPT-2 pre-tokenizer is shared by Granite Docling, Granite 4 and GigaChat (the name is historical)
         let is_gigachat = matches!(chat, Chat::GigaChat { .. });
         let is_docling = matches!(chat, Chat::Docling { .. } | Chat::Granite4 { .. } | Chat::GigaChat { .. });
+        // Aion 1.0 (a74): the files carry no `add_bos_token`, and llama.cpp adds no BOS to a BPE vocabulary without that key; `<|endoftext|>` ends an
+        // answer too (the second id of `eos_token_id` in the generation settings of the model; llama.cpp lists the name as an end-of-generation token)
+        let aion_no_bos = arch == super::model::aion::ARCH && !super::model::aion::plant(7);
+        if arch == super::model::aion::ARCH && !super::model::aion::plant(8) {
+            if let Some(&e) = to_id.get("<|endoftext|>") {
+                if !eos.contains(&e) {
+                    eos.push(e);
+                }
+            }
+        }
         if let Some(e) = g.meta.get("tokenizer.ggml.eos_token_id").and_then(|v| v.as_u64()) {
             if !eos.contains(&(e as u32)) {
                 eos.push(e as u32);
@@ -1307,7 +1359,7 @@ impl Tokenizer {
         };
         let think_marks = if arch == "nemochonk" { to_id.get("[THINK]").copied().zip(to_id.get("[/THINK]").copied()) } else { None };
         let fim_meta = fim_meta_ids(&meta_id, vocab.len());
-        Ok(Tokenizer { fim_meta, generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, joyai_pre: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("hunyuan-dense") && !super::model::hunyuan::plant(5), laguna: arch == "laguna", mellum: arch == super::model::mellum::ARCH, gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
+        Ok(Tokenizer { fim_meta, generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm && !aion_no_bos && !code_no_bos), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2" || arch == "gemma", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, joyai_pre: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("hunyuan-dense") && !super::model::hunyuan::plant(5), laguna: arch == "laguna", mellum: arch == super::model::mellum::ARCH, gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), gen_tag_lines: tmpl.contains("{% generation %}") && tmpl.contains("{% endgeneration %}"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), code_pre, json: None })
     }
 
     /// Mellum 2.1 with the hand-written chat (`model/mellum.rs`): the only ChatML model with the digit-by-digit split.
@@ -1529,7 +1581,8 @@ impl Tokenizer {
 
     /// Marcadores de código (FIM, separador de arquivos, nome do repositório) presentes no vocabulário: texto e id.
     fn code_markers(&self) -> Vec<(&'static str, u32)> {
-        CODE_MARKERS.iter().filter_map(|n| self.to_id.get(*n).map(|&id| (*n, id))).collect()
+        // planted 9 (a74): the file separator of CodeGemma is not a code marker
+        CODE_MARKERS.iter().filter(|n| !(code_pretok::plant(9) && **n == "<|file_separator|>")).filter_map(|n| self.to_id.get(*n).map(|&id| (*n, id))).collect()
     }
 
     /// Texto de um completar de código: os marcadores de código escritos no texto (como o Continue e outros plugins
@@ -1702,6 +1755,13 @@ impl Tokenizer {
         if self.ds_llm {
             for (a, b) in super::ds2_pretok::split(&chars) {
                 let piece: String = chars[a..b].iter().collect();
+                self.bpe(&piece, out);
+            }
+            return;
+        }
+        if self.code_pre != 0 {
+            for (i, k) in code_pretok::pieces(self.code_pre, &chars) {
+                let piece: String = chars[i..k].iter().collect();
                 self.bpe(&piece, out);
             }
             return;
@@ -2228,12 +2288,12 @@ impl Tokenizer {
                             }
                         }
                         _ => match &asst_think {
-                            Some(t) => push_text(&mut segs, &format!("{}\n{}", m.role, t)),
-                            None => push_text(&mut segs, &format!("{}\n{}", m.role, content)),
+                            Some(t) => push_text(&mut segs, &format!("{}\n{}{}", m.role, if self.gen_tag_lines && m.role == "assistant" { "\n" } else { "" }, t)),
+                            None => push_text(&mut segs, &format!("{}\n{}{}", m.role, if self.gen_tag_lines && m.role == "assistant" { "\n" } else { "" }, content)),
                         },
                     }
                     segs.push(Seg::Special(im_end));
-                    push_text(&mut segs, "\n");
+                    push_text(&mut segs, if self.gen_tag_lines && m.role == "assistant" { "\n\n" } else { "\n" });
                 }
                 segs.push(Seg::Special(im_start));
                 // Qwen3.5: llama.cpp renders the template with thinking enabled, so the prompt ends with an open `<think>` line (the ids

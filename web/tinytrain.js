@@ -21,7 +21,7 @@
 
   // every state line of a run (the keys are built from the state: listed here so that the test can ask for their texts)
   const ST_KEYS = ["tt_st_starting", "tt_st_vocabulary", "tt_st_tokenizing", "tt_st_preparing", "tt_st_training", "tt_st_exporting", "tt_st_pausing", "tt_st_stopping",
-    "tt_st_paused_user", "tt_st_paused_memory", "tt_st_paused_time", "tt_st_stopped", "tt_st_done", "tt_st_failed", "tt_st_failed_resume"];
+    "tt_st_paused_user", "tt_st_paused_memory", "tt_st_paused_time", "tt_st_interrupted", "tt_st_stopped", "tt_st_done", "tt_st_failed", "tt_st_failed_resume"];
   // the sizes the server knows (src/tinytrain/api.rs, SIZES); each has a line of text
   const SIZE_KEYS = { tiny: "tt_size_tiny", small: "tt_size_small" };
   const WORKING = ["starting", "preparing", "training", "exporting"];
@@ -43,7 +43,8 @@
   // a child process is at work for this run
   const isActive = (r) => !!r && WORKING.includes(r.status);
   // the run waits and can be continued (or discarded)
-  const canResume = (r) => !!r && (r.status === "paused" || (r.status === "failed" && !!r.can_resume));
+  // (an interrupted run: Buriti was closed or died while it was at work, and the program found it on disk at its next start)
+  const canResume = (r) => !!r && (r.status === "paused" || r.status === "interrupted" || (r.status === "failed" && !!r.can_resume));
   const sizeOf = (sizes, id) => (Array.isArray(sizes) ? sizes : []).find((s) => s && s.id === id) || null;
 
   // the number of steps of the form: empty = the default of the size; null = not a whole number inside the limits
@@ -154,7 +155,7 @@
     if (!r) return { state: "", curve: "", samples: "", done: "" };
     const c = Array.isArray(r.curve) ? r.curve : [], hc = Array.isArray(r.heldout_curve) ? r.heldout_curve : [], sm = Array.isArray(r.samples) ? r.samples : [];
     return {
-      state: [r.run, r.status, r.phase || "", r.wanted || "", r.paused_for || "", r.step, r.steps, progressPct(r), r.loss, r.heldout, Math.round(num(r.tokens_per_s)), r.eta_s, r.error || "", r.can_resume ? 1 : 0].join("|"),
+      state: [r.run, r.status, r.phase || "", r.wanted || "", r.paused_for || "", r.step, r.steps, progressPct(r), r.loss, r.heldout, Math.round(num(r.tokens_per_s)), r.eta_s, r.error || "", r.can_resume ? 1 : 0, r.restored ? 1 : 0].join("|"),
       curve: [r.run, c.length, c.length ? c[c.length - 1][0] : "", hc.length, r.stride || 1].join("|"),
       samples: [r.run, sm.length, sm.length ? sm[sm.length - 1].step : ""].join("|"),
       done: [r.run, r.status, r.model_id || ""].join("|"),
@@ -169,7 +170,7 @@
   // ============================================================================================ the controller
   // io = { api(path) -> Response, post(path, body) -> Response, t(key), tm(text), announce(text), changed() }. Every request of the page is made here.
   function createTiny(io) {
-    const S = { loaded: false, loadErr: "", sizes: [], limits: { steps: [1, 1000000] }, cores: 0, freeMb: null, models: [], run: null,
+    const S = { loaded: false, loadErr: "", sizes: [], limits: { steps: [1, 1000000] }, cores: 0, freeMb: null, models: [], run: null, damaged: 0,
       file: "", size: "tiny", steps: "", seed: "", startErr: "", actErr: "", busyStart: false };
     const T = (k, o) => sub(io.t(k), o);
     const errText = (e) => (io.tm ? io.tm(e && e.message) : String(e && e.message));
@@ -192,6 +193,7 @@
       if (j.cores != null) S.cores = num(j.cores);
       if ("free_mb" in j) S.freeMb = j.free_mb;
       if (Array.isArray(j.models)) S.models = j.models;
+      if ("damaged" in j) S.damaged = num(j.damaged);
       if ("run" in j) setRun(j.run);
     }
     async function load() {
@@ -373,7 +375,7 @@
   function paintAct() {
     const a = boxes.act; if (!a) return;
     const r = S.run, why = C.why();
-    const sig = [why ? why.key : "", r ? r.status : "", r ? r.wanted || "" : "", r && r.can_resume ? 1 : 0, S.busyStart ? 1 : 0, S.startErr, S.actErr].join("|");
+    const sig = [why ? why.key : "", r ? r.status : "", r ? r.wanted || "" : "", r && r.can_resume ? 1 : 0, S.busyStart ? 1 : 0, S.startErr, S.actErr, S.damaged].join("|");
     if (painted.act === sig) return;
     painted.act = sig;
     const row = h("div", { class: "tt-row" }, btn("tt-start", "tt_start", () => C.start().then(poll), why ? "1" : ""));
@@ -384,6 +386,7 @@
     if (S.startErr) kids.push(h("p", { class: "tt-err", role: "alert", id: "tt-start-err" }, S.startErr));
     if (S.actErr) kids.push(h("p", { class: "tt-err", role: "alert", id: "tt-act-err" }, S.actErr));
     if (why && why.key !== "tt_why_busy") kids.push(h("p", { class: "hint", id: "tt-start-why" }, T(why.key, why.vars)));
+    if (S.damaged > 0) kids.push(h("p", { class: "hint tt-note", id: "tt-damaged" }, T("tt_damaged", { n: S.damaged })));
     setBlock(a, kids);
   }
 
@@ -399,7 +402,8 @@
         kids.push(pr);
         if (r.status === "training" && r.eta_s != null) kids.push(h("p", { class: "hint tt-note", id: "tt-eta" }, T("tt_eta", { time: fmtDur(r.eta_s) })));
       }
-      if (r.status === "paused") kids.push(h("p", { class: "hint tt-note" }, T("tt_paused_note")));
+      if (r.restored) kids.push(h("p", { class: "hint tt-note", id: "tt-restored" }, T("tt_restored_note")));
+      if (r.status === "paused" || r.status === "interrupted") kids.push(h("p", { class: "hint tt-note" }, T("tt_paused_note")));
       if (r.error) kids.push(h("p", { class: "tt-err", role: "alert", id: "tt-run-err" }, typeof tm === "function" ? tm(r.error) : r.error));
       if (r.step > 0) {
         const row = (k, v) => h("tr", {}, h("th", { scope: "row" }, T(k)), h("td", {}, v));

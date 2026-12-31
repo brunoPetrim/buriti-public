@@ -12,6 +12,8 @@ const hy = { seq2seq: false, plain: true, langs: ["en", "pt-BR", "pt-PT", "fr", 
 // Opus-MT (a71): reads other languages than it writes
 const opus = { seq2seq: true, langs: ["pt-BR", "pt-PT"], src_langs: ["en"], weak_langs: null, opus: { download: 5e7 } };
 const chat = { seq2seq: false, langs: null, weak_langs: null };
+// TranslatePsy-AfriSLM (a74): its own list, a chat model, English on one side of every pair (`pivot` = the codes of English)
+const afri = { seq2seq: false, plain: false, langs: ["en", "en-GB", "om", "wo", "xh"], weak_langs: null, pivot: ["en", "en-GB"] };
 
 function rules(T) {
   const codes = (m) => T.langs(m, BASE).map((l) => l.code);
@@ -24,6 +26,10 @@ function rules(T) {
   assert.deepEqual([T.notes(opus, "en", "pt-BR"), T.notes({ ...opus, opus: { download: 9e8 } }, "en", "pt-BR")], [[{ key: "tr_opus_note" }, { key: "tr_opus_tiny" }], [{ key: "tr_opus_note" }]]);
   assert.ok(T.sameLang(opus, "fr", "fr-CA") && T.sameLang(opus, "pt-PT", "pt-BR") && !T.sameLang(opus, "en", "pt-BR"));
   assert.deepEqual(codes(null), BASE.map((l) => l.code));
+  assert.deepEqual([codes(afri), T.notes(afri, "en", "om")], [["en", "om", "wo", "xh"], [{ key: "tr_afri_note" }]], "what the model has, plus its extra ones, and its own note");
+  assert.deepEqual([T.pivotWhy(afri, null, "en"), T.pivotWhy(afri, null, "en-GB"), T.pivotWhy(afri, null, "om")], ["tr_afri_src", "tr_afri_src", ""], "detect is refused only into English");
+  assert.deepEqual([T.pivotWhy(afri, "om", "wo"), T.pivotWhy(afri, "om", "en"), T.pivotWhy(afri, "en-GB", "wo"), T.pivotWhy(afri, "xh", "en-GB")], ["tr_afri_pair", "", "", ""], "one side must be English");
+  assert.deepEqual([T.pivotWhy(hy, null, "en"), T.pivotWhy(mt, "om", "pap"), T.pivotWhy(chat, null, "en"), T.pivotWhy(opus, "en", "pt-BR"), T.pivotWhy(null, null, "en")], ["", "", "", "", ""], "the other models have no such rule");
   assert.deepEqual(T.notes(mt, "en", "pt-BR"), [{ key: "tr_seq_note" }]);
   assert.deepEqual(T.notes(mt, "om", "pap").map((n) => n.code), [undefined, "om", "pap"]);
   assert.ok(T.sameLang(mt, "pt-PT", "pt-BR") && T.sameLang(chat, "en", "en") && !T.sameLang(chat, "pt-PT", "pt-BR") && !T.sameLang(mt, "en", "pt-BR"));
@@ -40,6 +46,13 @@ test("broken copies are noticed", () => {
     ["if (!model || !model.langs) return base;", "if (!model) return base;"],
     ["if (!model || !model.langs) return base;", "if (!model || !model.seq2seq) return base;"],
     ["if (model.plain) return", "if (model.nothing) return"],
+    ["if (model.pivot) return", "if (model.nothing) return"],
+    ["if (!p) return \"\";", "if (p) return \"\";"],
+    ["p.includes(tgt) ? \"tr_afri_src\" : \"\"", "\"tr_afri_src\""],
+    ["if (!src) return p.includes(tgt)", "if (src) return p.includes(tgt)"],
+    ["p.includes(src) || p.includes(tgt) ? \"\" : \"tr_afri_pair\"", "p.includes(tgt) ? \"\" : \"tr_afri_pair\""],
+    ["p.includes(src) || p.includes(tgt) ? \"\" : \"tr_afri_pair\"", "p.includes(src) ? \"\" : \"tr_afri_pair\""],
+    ["p.includes(src) || p.includes(tgt) ? \"\" : \"tr_afri_pair\"", "\"\""],
     ["(side === \"src\" && model.src_langs) || ", ""],
     ["side === \"src\" && ", ""],
     ["if (model.opus) return", "if (model.nothing) return"],
@@ -67,6 +80,8 @@ test("the page, the server and the development mode know the file", () => {
   // a card of such a model opens the window with that model chosen; a real button
   assert.ok(index.includes('TrSeq.onlyTranslates(e) ? h("button", { class: "btn sm", onclick: () => openTranslate(e.id) }'));
   // the limits of the chat context apply only to the chat kind
+  // a74: the rule of a model that goes through English is asked before the request leaves the page
+  assert.ok(index.includes('const pv = TrSeq.pivotWhy(mdl, src && src.code, tgt.code);') && index.includes('if (pv) { bad(t(pv), pv === "tr_afri_src" ? "tr-src" : "tr-tgt"); return; }'));
   assert.ok(index.includes("if (!mdl.seq2seq && (inTok > msgLimit()") && index.includes("if (!mdl.seq2seq && used >= maxTok) cut = true;"));
 });
 
@@ -83,6 +98,19 @@ test("the languages of the model are ones the page can name, and every interface
   const hyCodes = [...hyRust.slice(b, hyRust.indexOf("\n];", b)).matchAll(/\("([A-Za-z-]+)", "/g)].map((m) => m[1]);
   assert.ok(hyCodes.length >= 102, "read " + hyCodes.length);
   assert.deepEqual(hyCodes.filter((c) => !page.includes(c)), []);
+  // TranslatePsy-AfriSLM (a74): the page can name all of its languages, by the same English names as the prompt, and the interface languages it has are
+  // the eight its texts name
+  const afRust = read("src", "translate_afrislm.rs"), c = afRust.indexOf("pub const LANGS");
+  const afRows = [...afRust.slice(c, afRust.indexOf("\n];", c)).matchAll(/\("([A-Za-z-]+)", "([A-Za-z ]+)"\)/g)].map((m) => [m[1], m[2]]);
+  assert.equal(afRows.length, 21, "read " + afRows.length);
+  assert.deepEqual(afRows.filter(([code]) => !page.includes(code)), []);
+  const pageName = (code) => { const m = index.slice(at, index.indexOf("].map(", at)).match(new RegExp('\\["' + code + '", "([^"]+)"')); return m ? m[1] : (load(SRC).EXTRA.find((l) => l.code === code) || {}).name; };
+  assert.deepEqual(afRows.filter(([code, name]) => pageName(code) !== name), []);
+  const afCodes = afRows.map((r) => r[0]);
+  const uiAll = Object.keys(require("./lib-i18n-en.js").tables().LANG_NAMES);
+  assert.deepEqual(uiAll.filter((l) => l !== "en" && afCodes.includes(l)).sort(), ["am", "ha", "ig", "om", "sn", "sw", "yo", "zu"]);
+  const afDesc = JSON.parse(read("src", "catalog", "data.json")).models.find((e) => e.id === "afrislm-2b").desc;
+  for (const [code, name] of afRows) assert.ok(afDesc.includes(name), code + ": the description names " + name);
   // the interface codes, through the same mapping as trOfInterface
   const ui = Object.keys(require("./lib-i18n-en.js").tables().LANG_NAMES);
   assert.ok(ui.length >= 34, "read " + ui.length);

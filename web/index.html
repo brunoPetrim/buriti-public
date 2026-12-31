@@ -1095,6 +1095,7 @@
       <option value="cohere" data-i18n="co_option"></option>
       <option value="qwen3-asr-0.6b" data-i18n="qa_option_06"></option>
       <option value="qwen3-asr-1.7b" data-i18n="qa_option_17"></option>
+      <option value="tinyasr" data-i18n="ta_option"></option>
     </select>
     <p class="hint" id="whhint" data-i18n="wh_hint"></p>
     <!-- Cohere Transcribe 2 Nano (web/cohere.js, a70) -->
@@ -1124,6 +1125,29 @@
         <button class="btn sec sm" type="button" id="qacancel" data-i18n="cancel" hidden></button>
       </div>
       <p class="hint" id="qamsg"></p>
+    </div>
+    <!-- TinyASR, pack en-es-it-pt (web/tinyasr.js, a74) -->
+    <div id="tasr-detail" role="group" data-i18n-aria="ta_option" hidden>
+      <p class="hint" data-i18n="ta_hint"></p>
+      <p class="hint" data-i18n="ta_credit"></p>
+      <div id="talicence"></div>
+      <p class="hint" id="tastate"></p>
+      <div class="row">
+        <button class="btn sec sm" type="button" id="tadl" data-i18n="co_download"></button>
+        <progress id="tabar" max="100" value="0" hidden data-i18n-aria="dl_progress"></progress>
+        <span id="tapct" class="hint"></span>
+        <button class="btn sec sm" type="button" id="tacancel" data-i18n="cancel" hidden></button>
+      </div>
+      <p class="hint" id="tamsg"></p>
+      <label for="talang" data-i18n="ta_lang_label"></label>
+      <select id="talang" aria-describedby="talanghint">
+        <option value="" data-i18n="ta_lang_choose"></option>
+        <option value="en" lang="en" translate="no">English</option>
+        <option value="es" lang="es" translate="no">Espa&ntilde;ol</option>
+        <option value="it" lang="it" translate="no">Italiano</option>
+        <option value="pt" lang="pt" translate="no">Portugu&ecirc;s</option>
+      </select>
+      <p class="hint" id="talanghint" data-i18n="ta_lang_hint"></p>
     </div>
     <div id="whisper-detail" hidden>
       <label for="whengine" data-i18n="wh_engine_label"></label>
@@ -3153,6 +3177,7 @@ function renderWhisper() {
   for (const id of ["adlabel", "audiodetail", "adhint"]) $(id).hidden = !["auto", "voxtral"].includes($("txeng").value);
   if (typeof Cohere === "object") Cohere.render(WH, DL);
   if (typeof QwenAsr === "object") QwenAsr.render(WH, DL);
+  if (typeof TinyAsr === "object") TinyAsr.render(WH, DL);
   if (!on || !WH) return;
   const eng = DL["whisper-engine"], sel = $("whmodel"), want = sel.value || SETTINGS.whisper_model || "";
   const label = (m) => fmt(t("wh_m_" + m.id), { size: fmtSize(m.size) }) + (m.installed ? " · " + t("cat_have") : "");
@@ -3436,7 +3461,7 @@ async function loadConfig() {
   $("resident").value = String(s.resident_models >= 1 && s.resident_models <= 4 ? s.resident_models : 1);
   $("kvtype").value = s.kv_type === "q8_0" ? s.kv_type : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window"; $("reasoneffort").value = s.reasoning_effort === "low" || s.reasoning_effort === "high" ? s.reasoning_effort : "medium";
   $("speculative").value = s.speculative || "auto"; $("draftmodel").value = s.draft_model || ""; $("fimmode").value = s.fim_mode === "off" ? "off" : "auto"; $("fimpath").value = s.fim_model_path || "";
-  if (window.Speak) window.Speak.paintSettings(s); if (window.Guard) window.Guard.paintSettings(s); $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; $("whvad").checked = !!s.whisper_vad; $("coclean").checked = !!s.cohere_clean; loadWhisper(); loadCuda();
+  if (window.Speak) window.Speak.paintSettings(s); if (window.Guard) window.Guard.paintSettings(s); $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; $("whvad").checked = !!s.whisper_vad; $("coclean").checked = !!s.cohere_clean; $("talang").value = s.tinyasr_language || ""; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
   $("convstate").checked = !!s.conv_state; $("convmax").value = s.conv_state_max_mb || 2048; $("apifdays").value = s.api_file_days || 30; loadConvState();
@@ -3445,7 +3470,7 @@ async function loadConfig() {
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, conv_state: $("convstate").checked, conv_state_max_mb: +$("convmax").value || 2048, api_file_days: Math.min(9999, Math.max(0, Math.round(+$("apifdays").value) || 0)), resident_models: +$("resident").value || 1, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", whisper_vad: $("whvad").checked, cohere_clean: $("coclean").checked, speak_model: $("spkmodel").value || "", speak_voice: $("spkvoice").value || "", speak_speed: +$("spkspeed").value || 1, guard_model: $("guardmodel") ? $("guardmodel").value || "" : (SETTINGS.guard_model || ""), cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", native_gpu_layers: Math.min(999, Math.max(0, Math.floor(+$("gpuown").value || 0))), llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, conv_state: $("convstate").checked, conv_state_max_mb: +$("convmax").value || 2048, api_file_days: Math.min(9999, Math.max(0, Math.round(+$("apifdays").value) || 0)), resident_models: +$("resident").value || 1, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", whisper_vad: $("whvad").checked, cohere_clean: $("coclean").checked, tinyasr_language: $("talang").value, speak_model: $("spkmodel").value || "", speak_voice: $("spkvoice").value || "", speak_speed: +$("spkspeed").value || 1, guard_model: $("guardmodel") ? $("guardmodel").value || "" : (SETTINGS.guard_model || ""), cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", native_gpu_layers: Math.min(999, Math.max(0, Math.floor(+$("gpuown").value || 0))), llama_opts: loRead() });
 // saved conversation states (A28)
 async function loadConvState() {
   try { const j = await (await api("/conv-state")).json(); $("convinfo").textContent = fmt(t("cs_used"), { n: j.files, size: fmtSize(j.bytes) }); } catch { $("convinfo").textContent = ""; }
@@ -4542,6 +4567,8 @@ $("tr-form").onsubmit = async (ev) => {
   const mdl = trModel();
   if (!mdl) return;
   if (src && TrSeq.sameLang(mdl, src.code, tgt.code)) { bad(t("tr_same"), "tr-tgt"); return; }
+  const pv = TrSeq.pivotWhy(mdl, src && src.code, tgt.code); // a74: a model that only translates to or from English and cannot detect into it
+  if (pv) { bad(t(pv), pv === "tr_afri_src" ? "tr-src" : "tr-tgt"); return; }
   if (text.length > TR_MAX_CHARS) { bad(fmt(t("tr_too_big"), { max: TR_MAX_CHARS.toLocaleString(LANG) }), "tr-text"); return; }
   const prompt = trPrompt(src, tgt, text), inTok = estTokens(prompt), room = ctxMax() - inTok;
   // same rule as an attachment: the message may take 90% of the context; the rest has to hold the translation (about as long as the text)
@@ -5447,6 +5474,7 @@ applyLang(); tab("chat");
 <script src="/guard.js"></script>
 <script src="/cohere.js"></script>
 <script src="/qwenasr.js"></script>
+<script src="/tinyasr.js"></script>
 <script src="/autostart.js"></script>
 <script src="/api-files.js"></script>
 <script src="/connect.js"></script>

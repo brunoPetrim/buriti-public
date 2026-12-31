@@ -329,6 +329,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/evals.js", get(|| async { js(web!("evals.js")) }))
         .route("/cohere.js", get(|| async { js(web!("cohere.js")) }))
         .route("/qwenasr.js", get(|| async { js(web!("qwenasr.js")) }))
+        .route("/tinyasr.js", get(|| async { js(web!("tinyasr.js")) }))
         .route("/guard.js", get(|| async { js(web!("guard.js")) }))
         .route("/teach.js", get(|| async { js(web!("teach.js")) }))
         .route("/remember.js", get(|| async { js(web!("remember.js")) }))
@@ -887,6 +888,7 @@ async fn whisper_info(State(st): State<Shared>) -> Json<Value> {
         "vad": { "size": crate::vad::MODEL.size, "installed": dir.join(crate::vad::MODEL.file).is_file() },
         "cohere": crate::whisper::cohere::info(&st.paths.models),
         "qwen_asr": crate::whisper::qwen_asr::info(&st.paths.models),
+        "tinyasr": crate::whisper::tinyasr::info(&st.paths.models),
     }))
 }
 
@@ -904,6 +906,8 @@ async fn whisper_download(State(st): State<Shared>, Json(b): Json<WhisperDl>) ->
         crate::whisper::cohere::start_download(&st).map_err(err400)?;
     } else if let Some(m) = crate::whisper::qwen_asr::find(&b.what) {
         m.start_download(&st).map_err(err400)?;
+    } else if b.what == crate::whisper::tinyasr::ENGINE {
+        crate::whisper::tinyasr::start_download(&st).map_err(err400)?;
     } else if b.what == crate::vad::MODEL.id {
         st.downloads.start_whisper_model(st.paths.clone(), &crate::vad::MODEL).map_err(err400)?;
     } else {

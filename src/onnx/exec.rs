@@ -64,7 +64,7 @@ const PROMOTE_F16: &[&str] = &[
 
 /// True when the interpreter implements the operator of that domain ("" and "ai.onnx" are the same domain).
 pub(crate) fn supported(domain: &str, op: &str) -> bool {
-    (domain.is_empty() || domain == "ai.onnx") && (BASIC_OPS.contains(&op) || NN_OPS.contains(&op) || EXTRA_OPS.contains(&op) || TTS_OPS.contains(&op) || IMG_OPS.contains(&op) || super::ops_diar::OPS.contains(&op) || super::ops_stft::OPS.contains(&op) || ops_seg::SEG_OPS.contains(&op))
+    (domain.is_empty() || domain == "ai.onnx") && (BASIC_OPS.contains(&op) || NN_OPS.contains(&op) || EXTRA_OPS.contains(&op) || TTS_OPS.contains(&op) || IMG_OPS.contains(&op) || super::ops_diar::OPS.contains(&op) || super::ops_stft::OPS.contains(&op) || super::ops_vits::OPS.contains(&op) || ops_seg::SEG_OPS.contains(&op))
 }
 
 fn one(r: R<Tensor>) -> R<Vec<Tensor>> {
@@ -165,6 +165,7 @@ pub(crate) fn run_node(node: &Node, ins: &[Option<&Tensor>], ctx: &Ctx) -> R<Vec
         "Tile" => one(tt::tile(x()?, y()?)),
         "BatchNormalization" => one(tt::batch_norm(node, ins)),
         "STFT" | "NonZero" => one(super::ops_stft::run(node, ins)), // a71: Kokoro
+        "Ceil" | "GatherND" | "GatherElements" | "ReduceL2" => one(super::ops_vits::run(node, ins)), // a74: the VITS voices
         _ if ops_seg::SEG_OPS.contains(&op) => ops_seg::run(node, ins), // a70: BEN3 and SAM 2.1
         _ => Err(format!("onnx: unsupported operator {op}")),
     }

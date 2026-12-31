@@ -14,6 +14,10 @@
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+// the activation side (round a74): a child of this module, so that it checks its rounding against the table search below
+#[path = "act_tests.rs"]
+mod act_tests;
+
 use super::fp8::{decode, encode, encode_f64, Layout, Overflow, LAYOUTS};
 use super::measure::{self, amax, fp8_sums, rel, sample_rows, Limits};
 use crate::native::gguf::{Dtype, Gguf, GgufBuilder, TensorInfo};

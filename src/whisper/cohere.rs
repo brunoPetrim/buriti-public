@@ -167,6 +167,9 @@ impl Whisper {
         if let Some(m) = super::qwen_asr::find(&s.transcribe_engine) {
             return m.installed(&self.paths.models).then_some(m.id);
         }
+        if s.transcribe_engine == super::tinyasr::ENGINE {
+            return super::tinyasr::installed(&self.paths.models).then_some(super::tinyasr::ID);
+        }
         self.resolve_model(s).ok().map(|(m, _)| m.id)
     }
 }

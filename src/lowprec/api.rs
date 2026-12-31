@@ -6,13 +6,19 @@
 //! one at a time, ends by itself after `Limits::time`, and is cancelled when the request goes away (the page was closed). The last
 //! answer is kept while the file does not change (same path, size and date), so opening the panel again costs nothing; `fresh=1`
 //! measures again.
+//!
+//! `POST /api/lowprec/activations` (round a74): what rounding the ACTIVATIONS to FP8 changes in the logits of one short sentence
+//! (`act.rs`). The model is run, in a child process with a time limit; the answer is `act::to_json` or `{"available": false,
+//! "reason": ...}` with `no_model`, `not_gguf`, `busy` (a scan or a measurement is running), `busy_other` (a chat answer or another
+//! heavy job uses the computer), `memory`, `arch` (a model whose forward pass does not go through the hook), `nothing`, `timeout`,
+//! `cancelled` or `failed`. Nothing is kept: every press of the button measures. Only on a press of a button, never by itself.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use axum::{extract::{Query, State}, routing::get, Json, Router};
+use axum::{extract::{Query, State}, routing::{get, post}, Json, Router};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -21,7 +27,7 @@ use crate::native::gguf::Gguf;
 use crate::server::Shared;
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/lowprec/model", get(model))
+    Router::new().route("/lowprec/model", get(model)).route("/lowprec/activations", post(activations))
 }
 
 /// What identifies a file for the kept answer.
@@ -111,5 +117,52 @@ async fn model(State(st): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
     if out["available"] == Value::Bool(true) && out["partial"] == Value::Bool(false) {
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, out.clone()));
     }
+    Json(out)
+}
+
+/// Memory that must be free before the child is started, for a model file of `len` bytes: the file once more (the child maps it
+/// again; what the system already holds of it is shared, so this is the careful figure) plus 1.5 GB for its buffers and the rest of
+/// the computer.
+pub fn act_memory_need(len: u64) -> u64 {
+    len.saturating_add(1536 << 20)
+}
+
+/// `None` = unknown (the child is started; its own load fails cleanly if the memory is not there).
+fn free_bytes() -> Option<u64> {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let b = crate::memavail::available_bytes(&sys);
+    (b > 0).then_some(b)
+}
+
+async fn activations(State(st): State<Shared>) -> Json<Value> {
+    let (path, threads) = {
+        let s = st.settings.read().await;
+        match s.model_file(&st.paths) {
+            Ok(p) => (p, s.threads as usize),
+            Err(_) => return Json(measure::unavailable("no_model")),
+        }
+    };
+    if !path.is_file() || !crate::config::is_gguf(&path) {
+        return Json(measure::unavailable("not_gguf"));
+    }
+    // the model is run: not while a chat answer, a training or another heavy job uses the computer
+    if crate::lora_job::is_busy(st.port) || crate::lora_train_api::other_busy(st.port) {
+        return Json(measure::unavailable("busy_other"));
+    }
+    let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    if free_bytes().is_some_and(|free| free < act_memory_need(len)) {
+        return Json(measure::unavailable("memory"));
+    }
+    let Some(busy) = BusyGuard::take() else { return Json(measure::unavailable("busy")) };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let on_drop = CancelOnDrop(cancel.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        let _busy = busy;
+        super::act::run_in_child(&super::act::ChildCmd::production(), &path, threads, &cancel)
+    })
+    .await
+    .unwrap_or_else(|_| measure::unavailable("failed"));
+    drop(on_drop); // the child has ended: setting the flag now changes nothing
     Json(out)
 }

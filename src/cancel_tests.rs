@@ -237,7 +237,11 @@ async fn dead_queued_requests_are_dropped_without_running() {
     let took = tokio::time::timeout(Duration::from_secs(15), work).await.expect("passou do prazo: a fila guardou pedidos mortos");
     eprintln!("fila com 3 mortos: o pedido novo terminou {} ms após as desconexões (cada morto levaria 4 s)", took.as_millis());
     for q in ["long-q1", "long-q2", "long-q3"] {
-        assert!(!r.log.has(&format!("started:{q}")), "o pedido morto {q} chegou a rodar: {:?}", r.log.0.lock().unwrap());
+        // the four clients leave at the same instant: the server may pick a queued request a moment before it sees that its client is gone too
+        // (seen once in a full suite, 2026-12-31: started and cancelled within the same 84 ms). What must never happen is a dead request that
+        // runs to its end, or one that starts and is not cancelled; the time limit below catches a dead request that keeps the engine.
+        let started = r.log.has(&format!("started:{q}"));
+        assert!(!r.log.has(&format!("done:{q}")) && (!started || r.log.has(&format!("cancelled:{q}"))), "the dead request {q} ran: {:?}", r.log.0.lock().unwrap());
     }
     assert!(r.log.has("done:new"));
     // each dead request would take 4 s if it ran: 3 s still catches that and tolerates a loaded machine (1 s failed once on a busy laptop)

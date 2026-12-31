@@ -301,6 +301,16 @@ impl Trainer {
     }
 }
 
+/// The step a checkpoint file was taken at, read from its header alone (round a74). NOTHING else is checked here (not the checksum,
+/// not the shape): it only tells the screen where a run found on disk would continue; `Trainer::load` decides if it can.
+/// `None` = the file is not there or does not start like a checkpoint.
+pub(crate) fn checkpoint_step(path: &Path) -> Option<u64> {
+    use std::io::Read;
+    let mut h = [0u8; CKPT_HEADER];
+    std::fs::File::open(path).ok()?.read_exact(&mut h).ok()?;
+    (&h[..8] == CKPT_MAGIC).then(|| rd_u64(&h, 16))
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The checkpoint bytes
 // ---------------------------------------------------------------------------------------------------------------------

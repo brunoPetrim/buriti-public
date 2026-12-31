@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// (language of the catalog, code for Whisper, sentence)
-const SAY: [(&str, &str, &str); 18] = [
+const SAY: [(&str, &str, &str); 22] = [
     ("en-US", "en", "The small boat crossed the quiet river early in the morning."),
     ("en", "en", "The small boat crossed the quiet river early in the morning."),
     ("pt-BR", "pt", "O pequeno barco atravessou o rio calmo de manh\u{e3} cedo."),
@@ -40,6 +40,11 @@ const SAY: [(&str, &str, &str); 18] = [
     ("da", "da", "Den lille båd krydsede den stille flod tidligt om morgenen."),
     ("fi", "fi", "Pieni vene ylitti rauhallisen joen varhain aamulla."),
     ("sw", "sw", "Mashua ndogo ilivuka mto mtulivu asubuhi na mapema."),
+    // a74, the single-language VITS voices: written by AI, never read by a native speaker. Igbo has no row: Whisper has no Igbo, nothing could check it
+    ("ha", "ha", "Ƙaramin jirgin ruwa ya ƙetare kogin da sassafe."),
+    ("yo", "yo", "Ọkọ̀ ojú omi kékeré náà kọjá odò ní kùtùkùtù òwúrọ̀."),
+    ("km", "km", "ទូកតូចបានឆ្លងទន្លេដ៏ស្ងប់ស្ងាត់នៅពេលព្រឹកព្រលឹម។"),
+    ("bn", "bn", "ছোট নৌকাটি ভোরবেলা শান্ত নদী পার হলো।"),
 ];
 
 pub fn voices(models: &Path) -> Vec<&'static AudEntry> {

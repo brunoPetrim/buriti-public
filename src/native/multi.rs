@@ -84,6 +84,8 @@ impl Model {
         let half = c.n_rot / 2;
         let m = c.rope_mscale;
         let has_local = self.layers.iter().any(|l| l.local);
+        // the magnitude of the layers with local RoPE: the same as the global one in Gemma 3, 1 in the sliding layers of Aion (a74)
+        let ml = if super::aion::plant(10) { m } else { self.local_mscale() };
         // sin/cos of every token at its OWN position (and its own session's context for the long-rope factors)
         let mut cs = vec![(0f32, 0f32); n * half];
         let mut cs_local = vec![(0f32, 0f32); if has_local { n * half } else { 0 }];
@@ -104,7 +106,7 @@ impl Model {
                 cs[i * half + j] = (s1 * m, c1 * m);
                 if has_local {
                     let (s2, c2) = rope_sin_cos(p as f32 * self.inv_freq_local[j]);
-                    cs_local[i * half + j] = (s2 * m, c2 * m);
+                    cs_local[i * half + j] = (s2 * ml, c2 * ml);
                 }
             }
         }
@@ -191,6 +193,9 @@ impl Model {
             }
             self.matmat(&l.wo, &att, n, n_embd, &mut tmp);
             self.lora_rows(&sets, li, lora::O, &att, &mut tmp);
+            if let Some(b) = &l.xb {
+                add_bias_rows(&mut tmp, &b.o); // a74 (Granite Code): as in `forward` and `forward_batch`
+            }
             if !l.post_attn_norm.is_empty() {
                 for t in tmp.chunks_mut(n_embd) {
                     rmsnorm_inplace(t, &l.post_attn_norm, c.eps);
@@ -207,6 +212,10 @@ impl Model {
             self.matmat(&l.w_up, &xn, n, c.n_ff, &mut up);
             self.lora_rows(&sets, li, lora::GATE, &xn, &mut gate);
             self.lora_rows(&sets, li, lora::UP, &xn, &mut up);
+            if let Some(b) = &l.xb {
+                add_bias_rows(&mut gate, &b.gate);
+                add_bias_rows(&mut up, &b.up);
+            }
             if c.gelu {
                 gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| gelu_mul(gc, uc));
             } else {
@@ -214,6 +223,9 @@ impl Model {
             }
             self.matmat(&l.w_down, &gate, n, n_embd, &mut tmp);
             self.lora_rows(&sets, li, lora::DOWN, &gate, &mut tmp);
+            if let Some(b) = &l.xb {
+                add_bias_rows(&mut tmp, &b.down);
+            }
             if !l.post_ffn_norm.is_empty() {
                 for t in tmp.chunks_mut(n_embd) {
                     rmsnorm_inplace(t, &l.post_ffn_norm, c.eps);

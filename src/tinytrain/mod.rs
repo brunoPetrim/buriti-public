@@ -35,6 +35,7 @@ pub(crate) mod api; // the job and the routes of the screen (DS-8e)
 pub(crate) mod child; // the run in a child process (DS-8d)
 pub(crate) mod export; // the trained model as one deepseek2 GGUF file (DS-8d)
 pub(crate) mod run; // the driver: text -> vocabulary -> tokens -> steps -> checkpoints -> samples -> export (DS-8d)
+pub(crate) mod saved; // an unfinished run of the screen kept on disk, so that it comes back after a restart (a74)
 
 #[cfg(test)]
 mod tests_blocks;

@@ -88,7 +88,30 @@ function rules(t) {
   for (const u of [...code.matchAll(/uses: (\S+)/g)].map((m) => m[1])) if (!/^actions\/[a-z-]+@[0-9a-f]{40}$/.test(u)) bad.push("unpinned action " + u);
   if ((code.match(/if: github\.event\.repository\.private == false/g) || []).length < 2) bad.push("public repository only");
   if (/pip |pip3 |apt-get|brew |npm install|curl |wget /.test(code)) bad.push("nothing is installed or downloaded by the workflow itself");
-  if ((code.match(/timeout-minutes:/g) || []).length !== 4) bad.push("a timeout on every job");
+  if ((code.match(/timeout-minutes:/g) || []).length !== 5) bad.push("a timeout on every job");
+  // the last job starts the built program on the published files (a74): closed like the build job, and after everything else
+  if (!jobs.verify) bad.push("no verify job");
+  else {
+    const v = jobs.verify;
+    if (!/needs: \[prepare, build, upload, finish\]/.test(v)) bad.push("the verify job runs after finish");
+    if (!/permissions:\n      contents: read\n/.test(v) || /: write|write-all/.test(v)) bad.push("the verify job must be contents: read only");
+    const co = v.match(/uses: actions\/checkout@[^\n]*\n(?: {8}with:\n(?: {10}[^\n]*\n)+)?/);
+    if (!co || !/persist-credentials: false/.test(co[0])) bad.push("the verify job checkout needs persist-credentials: false");
+    if (/cargo |rustup |gh release (upload|edit|create|delete)|git push/.test(v)) bad.push("the verify job neither compiles nor publishes");
+    const steps = v.split(/\n {6}- /).slice(1);
+    const runs = steps.filter((s) => /publish-latest\.js proofs /.test(s));
+    if (runs.length !== 1) bad.push("the verify job runs publish-latest.js proofs once");
+    else {
+      if (/GH_TOKEN|github\.token|GITHUB_TOKEN|secrets\./.test(runs[0])) bad.push("the step that starts the built program must not hold a token");
+      if (!/proofs dl --ref "\$GITHUB_REF" --exe "\$EXE"/.test(runs[0])) bad.push("proofs gets the ref of the run and the built program");
+      if (/\|\| true|continue-on-error/.test(runs[0])) bad.push("a refused proof must fail the workflow");
+      if (steps.indexOf(runs[0]) !== steps.length - 1) bad.push("proofs is the last step of the last job");
+    }
+    if (/continue-on-error/.test(v)) bad.push("no continue-on-error in the verify job");
+    if (!/pattern: dist-linux-x64\n/.test(v)) bad.push("the verify job takes the Linux x64 program of this run");
+    if (!/gh release download latest --dir dl --pattern 'buriti-\*' --pattern 'latest\.json'/.test(v)) bad.push("the verify job takes the files back from the release");
+    if (Object.keys(jobs).pop() !== "verify") bad.push("verify is the last job");
+  }
   if (!/--clobber/.test(code)) bad.push("the files must replace the previous ones");
   for (const f of code.match(/tools\/[A-Za-z0-9._-]+\.(?:js|py)/g) || []) if (!fs.existsSync(path.join(__dirname, "..", f))) bad.push(f + " does not exist");
   return bad;
@@ -114,6 +137,18 @@ test("publish-latest.yml check has teeth: each planted defect is refused", () =>
   assert.ok(rules(t.replace(/\n  build:\n([\s\S]*?)    permissions:\n      contents: read\n/, "\n  build:\n$1")).length, "build without any permissions block (it would inherit the top level, still read, but the explicit block is required)");
   assert.ok(rules(plant("      - name: Stable Rust", "      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9\n      - name: Stable Rust")).length, "a cache step");
   assert.ok(rules(plant("gh release upload latest SHA256SUMS", "curl -s https://x.test | sh\n          gh release upload latest SHA256SUMS")).length, "a download in the workflow");
+  // a74, the verify job: each way of weakening the last check is refused
+  const vAt = t.indexOf("\n  verify:\n");
+  assert.ok(vAt > 0);
+  const inV = (a, b) => { const v = t.slice(vAt); assert.ok(v.includes(a), "anchor " + a); return t.slice(0, vAt) + v.replace(a, b); };
+  assert.ok(rules(t.slice(0, vAt) + "\n").length, "no verify job");
+  assert.ok(rules(inV("    permissions:\n      contents: read\n", "    permissions:\n      contents: write\n")).length, "verify with write access");
+  assert.ok(rules(inV("        with:\n          persist-credentials: false\n", "")).length, "verify checkout keeping credentials");
+  assert.ok(rules(inV("        shell: bash\n        run: |\n          EXE=\"\"", "        shell: bash\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          EXE=\"\"")).length, "a token in the step that starts the program");
+  assert.ok(rules(inV('--exe "$EXE"', '--exe "$EXE" || true')).length, "a refused proof that does not fail the run");
+  assert.ok(rules(inV('--ref "$GITHUB_REF"', '--ref refs/heads/main')).length, "a fixed ref: a run from another branch would be judged as main");
+  assert.ok(rules(inV("needs: [prepare, build, upload, finish]", "needs: [prepare, build]")).length, "verify before the proofs are uploaded");
+  assert.ok(rules(inV("          pattern: dist-linux-x64\n", "          pattern: dist-*\n")).length, "another program than the Linux x64 one");
 });
 
 test("publish-latest.yml: the runners of the workflow are the runners of the table", () => {
@@ -204,8 +239,133 @@ test("attestation: only the job that never compiles may ask for a signing identi
   assert.strictEqual((y.match(/attestations: write/g) || []).length, 1);
   const build = y.slice(y.indexOf("\n  build:"), y.indexOf("\n  upload:"));
   assert.ok(/cargo build --release/.test(build) && !/id-token|attestations|contents: write/.test(build), "the job that compiles has no such permission");
-  const finish = y.slice(y.indexOf("\n  finish:"));
+  const finish = y.slice(y.indexOf("\n  finish:"), y.indexOf("\n  verify:"));
+  assert.ok(y.indexOf("\n  verify:") > y.indexOf("\n  finish:"));
+  assert.ok(!/id-token|attestations/.test(y.slice(y.indexOf("\n  verify:"))), "the job that starts the built program cannot sign anything");
   assert.ok(/id-token: write/.test(finish) && !/cargo build/.test(finish));
   assert.ok(/uses: actions\/attest@[0-9a-f]{40} # v\d/.test(finish), "the official action, pinned by its commit");
   assert.ok(/subject-path: built\/buriti-\*/.test(finish) && /\.sigstore\.json/.test(finish));
+});
+
+// ---- proofs: the last check of the workflow, with a stand-in for the program (a74)
+const sha = (s) => require("crypto").createHash("sha256").update(s).digest("hex");
+// a release folder: two builds with their proofs and the list; the stand-in program accepts a proof whose text is "proof of <sha of the file>"
+function release() {
+  const d = tmp();
+  const files = { "buriti-linux-x64.tar.gz": "linux build", "buriti-windows-x64.exe": "windows build" };
+  const list = { schema: 1, files: {} };
+  for (const [n, body] of Object.entries(files)) {
+    fs.writeFileSync(path.join(d, n), body);
+    fs.writeFileSync(path.join(d, n + ".sigstore.json"), "proof of " + sha(body));
+    list.files[n] = { version: "0.9.11", date: "2027-01-05", sha256: sha(body), bytes: body.length };
+  }
+  fs.writeFileSync(path.join(d, "latest.json"), JSON.stringify(list));
+  const exe = path.join(d, "the-program");
+  fs.writeFileSync(exe, "stand-in");
+  return { d, exe, list };
+}
+// what `buriti --verify-proof <file> <bundle>` answers (src/update_proof.rs), for the stand-in proofs above
+function fakeProgram(calls) {
+  return (exe, args) => {
+    calls.push(args);
+    if (args[0] !== "--verify-proof" || args.length !== 3) return { status: 1, stdout: "usage: buriti --verify-proof <file> <bundle.json>\n" };
+    const h = sha(fs.readFileSync(args[1])), name = path.basename(args[1]);
+    return fs.readFileSync(args[2], "utf8") === "proof of " + h ? { status: 0, stdout: "proof of origin OK: " + name + " sha256 " + h + "\n" } : { status: 1, stdout: "proof of origin REFUSED: " + name + ": the proof of origin was refused: the statement does not name this file\n" };
+  };
+}
+
+test("proofs: every file of latest.json is given to the program with its own proof, and the control must be refused", () => {
+  const { d, exe } = release();
+  const calls = [];
+  const r = P.proofs(d, { ref: "refs/heads/main", exe, run: fakeProgram(calls) });
+  assert.strictEqual(r.ok, true, r.out.join("\n"));
+  assert.strictEqual(r.skipped, false);
+  assert.strictEqual(r.out.filter((l) => /^PASS buriti-/.test(l)).length, 2);
+  assert.ok(r.out.some((l) => /^PASS control/.test(l)));
+  // file and proof are a pair, by name; the control is latest.json against a real proof
+  assert.deepStrictEqual(calls.map((a) => [path.basename(a[1]), path.basename(a[2])]), [
+    ["buriti-linux-x64.tar.gz", "buriti-linux-x64.tar.gz.sigstore.json"],
+    ["latest.json", "buriti-linux-x64.tar.gz.sigstore.json"],
+    ["buriti-windows-x64.exe", "buriti-windows-x64.exe.sigstore.json"],
+  ]);
+  assert.ok(calls.every((a) => a[0] === "--verify-proof"));
+});
+
+test("proofs: a run from another branch is skipped, not failed, and says why; so is a run without the Linux x64 program", () => {
+  const { d, exe } = release();
+  const never = () => { throw new Error("the program must not be started"); };
+  for (const ref of ["refs/heads/fix", "refs/tags/latest", "refs/heads/main2", "main", "", undefined]) {
+    const r = P.proofs(d, { ref, exe, run: never });
+    assert.deepStrictEqual([r.ok, r.skipped], [true, true], String(ref));
+    assert.match(r.out[0], /^skipped: not main /);
+  }
+  for (const e of ["", undefined, path.join(d, "not-built")]) {
+    const r = P.proofs(d, { ref: "refs/heads/main", exe: e, run: never });
+    assert.deepStrictEqual([r.ok, r.skipped], [true, true]);
+    assert.match(r.out[0], /^skipped: no Linux x64 build in this run/);
+  }
+  assert.strictEqual(P.MAIN_REF, "refs/heads/main");
+  // the ref is the one the program is compiled with
+  const rs = fs.readFileSync(path.join(__dirname, "..", "src", "attest.rs"), "utf8");
+  assert.ok(rs.includes('/.github/workflows/publish-latest.yml@' + P.MAIN_REF + '"'), "src/attest.rs accepts another ref than the tool skips for");
+});
+
+test("proofs: each thing the program of a person would refuse fails the check", () => {
+  const cases = {
+    "a proof of another file": ({ d }) => fs.copyFileSync(path.join(d, "buriti-linux-x64.tar.gz.sigstore.json"), path.join(d, "buriti-windows-x64.exe.sigstore.json")),
+    "a missing proof": ({ d }) => fs.rmSync(path.join(d, "buriti-windows-x64.exe.sigstore.json")),
+    "a cut proof": ({ d }) => fs.writeFileSync(path.join(d, "buriti-linux-x64.tar.gz.sigstore.json"), "proof of "),
+    "a file changed after the list was written": ({ d }) => fs.writeFileSync(path.join(d, "buriti-windows-x64.exe"), "windows build!"),
+    "a listed file that is not on the release": ({ d }) => fs.rmSync(path.join(d, "buriti-linux-x64.tar.gz")),
+    "no list": ({ d }) => fs.rmSync(path.join(d, "latest.json")),
+    "an empty list": ({ d }) => fs.writeFileSync(path.join(d, "latest.json"), JSON.stringify({ schema: 1, files: {} })),
+    "a list of another layout": ({ d, list }) => fs.writeFileSync(path.join(d, "latest.json"), JSON.stringify({ ...list, schema: 2 })),
+  };
+  for (const [what, breakIt] of Object.entries(cases)) {
+    const rel = release();
+    breakIt(rel);
+    const r = P.proofs(rel.d, { ref: "refs/heads/main", exe: rel.exe, run: fakeProgram([]) });
+    assert.strictEqual(r.ok, false, what + "\n" + r.out.join("\n"));
+    assert.ok(r.out.some((l) => /^FAIL /.test(l)), what);
+  }
+});
+
+test("proofs has teeth: a program that always says yes, one that says yes with the wrong words, one that does not know the command, one that hangs", () => {
+  const programs = {
+    "always exit 0": () => ({ status: 0, stdout: "proof of origin OK: x sha256 y\n" }),
+    "exit 0 without the line": () => ({ status: 0, stdout: "Buriti 0.9.10\n" }),
+    "the line with exit 1": (e, a) => ({ status: 1, stdout: "proof of origin OK: " + path.basename(a[1]) + " sha256 " + sha(fs.readFileSync(a[1])) + "\n" }),
+    "killed by the time limit": () => ({ status: null, stdout: " spawnSync ETIMEDOUT" }),
+    "an older program (unknown option)": () => ({ status: 2, stdout: "" }),
+  };
+  for (const [what, run] of Object.entries(programs)) {
+    const rel = release();
+    const r = P.proofs(rel.d, { ref: "refs/heads/main", exe: rel.exe, run });
+    assert.strictEqual(r.ok, false, what + "\n" + r.out.join("\n"));
+  }
+  // the control alone: a program that accepts the right pairs AND the pair of the control
+  const rel = release();
+  const honest = fakeProgram([]);
+  const noTeeth = (e, a) => (path.basename(a[1]) === "latest.json" ? { status: 0, stdout: "proof of origin OK: latest.json sha256 " + sha(fs.readFileSync(a[1])) + "\n" } : honest(e, a));
+  const r = P.proofs(rel.d, { ref: "refs/heads/main", exe: rel.exe, run: noTeeth });
+  assert.strictEqual(r.ok, false);
+  assert.ok(r.out.some((l) => /^FAIL control/.test(l)), r.out.join("\n"));
+});
+
+test("proofs: a build on the release without a line in the list is a note, not a failure; a proof is never taken for a build", () => {
+  const rel = release();
+  fs.writeFileSync(path.join(rel.d, "buriti-macos-x64.tar.gz"), "an older mac build nobody vouches for");
+  const r = P.proofs(rel.d, { ref: "refs/heads/main", exe: rel.exe, run: fakeProgram([]) });
+  assert.strictEqual(r.ok, true, r.out.join("\n"));
+  assert.deepStrictEqual(r.out.filter((l) => /^note: /.test(l)).map((l) => l.split(" ")[1]), ["buriti-macos-x64.tar.gz"]);
+});
+
+test("proofs: the command line the workflow uses, and the flag the program knows", () => {
+  const y = text();
+  assert.match(y, /node tools\/publish-latest\.js proofs dl --ref "\$GITHUB_REF" --exe "\$EXE"/);
+  const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.rs"), "utf8");
+  const rs = fs.readFileSync(path.join(__dirname, "..", "src", "update_proof.rs"), "utf8");
+  assert.ok(rs.includes('pub const VERIFY_PROOF_ARG: &str = "--verify-proof";') && main.includes("update::proof::VERIFY_PROOF_ARG"));
+  assert.ok(rs.includes('"proof of origin OK: {name} sha256 {sha}"') && rs.includes('"proof of origin REFUSED: {name}: {}"'), "the two lines the tool looks for");
+  assert.ok(fs.readFileSync(path.join(__dirname, "..", "src", "update.rs"), "utf8").includes('pub const PROOF_SUFFIX: &str = ".sigstore.json";'));
 });

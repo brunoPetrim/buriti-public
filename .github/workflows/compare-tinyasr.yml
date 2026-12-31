@@ -1,0 +1,154 @@
+# compare-tinyasr.yml: MANUAL ONLY (workflow_dispatch), PUBLIC REPOSITORY ONLY. It never runs on a push or a pull request.
+#
+# Buriti's own TinyASR engine (src/native/tinyasr, speech to text, experimental) against the library it was written from:
+# dkaraush/tinyasr (Apache-2.0) at commit c2e03f26442ab2e4b9e14c3919a85eede2f86d84, on the same pack (en-es-it-pt) and the same recording.
+# The owner authorised running that library IN THE CI on 2026-12-30; it never runs on a developer machine.
+#
+# What runs, in order (tools/ci-tinyasr.js):
+#   1. fetch     the sources of the library (file by file from the commit, without its models and web folder), the pack and the recording;
+#                each file is accepted only when its size and SHA-256 are the ones of tools/tinyasr-ci-manifest.json
+#   2. prepare   our small program (tools/ci-tinyasr/) beside the library, and a module of ours appended to its src/lib.rs after the
+#                check (the library keeps its model private; the module only calls it)
+#   3. the library is built with `cargo build --release --offline` (it has no dependency and no lock file: nothing comes from a registry)
+#   4. upstream  the library on the recording, greedy and beam 4, with its float kernels (the same weights as ours, activations not rounded)
+#   5. ours      the ignored test native::tinyasr::tests::a74_tasr_real_file on the same files; it writes a mark to the disk before every
+#                phase, so a run that dies says where
+#   6. compare   token ids (must be equal), their frames, the text, and the encoder output (largest difference under 2% and mean
+#                difference under 0.2% of the root mean square of the library's output: rounding is a few parts in 100000, a wrong
+#                operator is about 100%)
+# The clip is ONE piece exactly as it is in the file: no voice detection on either side. The cutting of long recordings is NOT compared
+# (ours uses another detector than the library: the pieces differ by design).
+#
+# Rules (the same as the other workflows that run third-party code; CLAUDE.md): permissions contents: read, no secrets, no actions/cache,
+# no artifact upload, official actions pinned by commit hash, a timeout on the job and on every long step, public repository only.
+# NOTHING in this workflow has run on a real runner yet.
+name: compare-tinyasr
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_x86:
+        description: "Runner: Linux x86-64 (ubuntu-latest). Also used when no runner box is ticked"
+        type: boolean
+        default: true
+      run_arm:
+        description: "Runner: Linux ARM64 (ubuntu-24.04-arm)"
+        type: boolean
+        default: true
+      run_mac:
+        description: "Runner: macOS Apple Silicon (macos-15, 7 GB RAM)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare-tinyasr-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    name: Choose the runners
+    # same condition as ci.yml: only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Matrix from the boxes
+        shell: bash
+        env:
+          X86: ${{ inputs.run_x86 }}
+          ARM: ${{ inputs.run_arm }}
+          MAC: ${{ inputs.run_mac }}
+        run: node tools/ci-tinyasr.js matrix --x86 "$X86" --arm "$ARM" --mac "$MAC"
+
+  compare:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      BURITI_CI_OUT: ${{ github.workspace }}/ci-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Stable Rust (rustup already ships on the image)"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; node --version; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+          df -h . || true
+      - name: "The manifest and the helpers (no network, nothing started)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/ci-tinyasr.js check
+          node --test tools/ci-tinyasr.test.js
+      # outside the checkout, so that no file of this repository has a say in how the library is built
+      - name: "Fetch the library, the pack and the recording (size and SHA-256 of every file checked)"
+        timeout-minutes: 20
+        shell: bash
+        run: node tools/ci-report.js run tasr_fetch -- node tools/ci-tinyasr.js fetch --dir "$RUNNER_TEMP/tinyasr"
+      - name: "Lay out the library and our small program"
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js run tasr_prepare -- node tools/ci-tinyasr.js prepare --dir "$RUNNER_TEMP/tinyasr"
+      - name: "Build the library (no registry, no network)"
+        if: always()
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/tinyasr/probe"
+          node "$GITHUB_WORKSPACE/tools/ci-report.js" run tasr_upstream_build -- cargo build --release --offline
+      - name: "The library on the recording (float kernels; its default kernels for information)"
+        if: always()
+        timeout-minutes: 30
+        shell: bash
+        run: node tools/ci-report.js run tasr_upstream -- node tools/ci-tinyasr.js upstream --dir "$RUNNER_TEMP/tinyasr"
+      - name: "Build Buriti's tests (the own engine is in the test program)"
+        if: always()
+        timeout-minutes: 120
+        shell: bash
+        run: node tools/ci-report.js run build_tests -- cargo test --locked --no-run
+      - name: "The own engine on the same files"
+        if: always()
+        timeout-minutes: 60
+        shell: bash
+        run: node tools/ci-report.js run tasr_ours -- node tools/ci-tinyasr.js ours --dir "$RUNNER_TEMP/tinyasr"
+      - name: "Compare: token ids, text, encoder output"
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js run tasr_compare -- node tools/ci-tinyasr.js compare --dir "$RUNNER_TEMP/tinyasr"
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      - name: "Fail the job if a step failed or the two programs disagree"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: "tasr_fetch,tasr_prepare,tasr_upstream_build,tasr_upstream,build_tests,tasr_ours,tasr_compare"
+        run: node tools/ci-report.js gate

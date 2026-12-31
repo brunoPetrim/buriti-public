@@ -7,6 +7,7 @@
 //   1 the start request names the text `text`, not `file`   2 the end of a run is announced again at every poll   3 the curve is drawn upside down
 //   4 Start is offered while a training runs   5 "Show in folder" sends no id   6 a new step does not change what is painted
 //   7 the estimate forgets the number of steps   8 Pause asks the server to stop and discard
+//   9 a run found on disk after a restart (interrupted) cannot be continued from the page   10 the number of damaged saved trainings is not taken
 require("./lib-test-temp.js");
 const test = require("node:test");
 const assert = require("node:assert");
@@ -31,6 +32,8 @@ SRC = planted(5, SRC, 'io.post("/tinytrain/reveal", { id })', 'io.post("/tinytra
 SRC = planted(6, SRC, "r.paused_for || \"\", r.step, r.steps, progressPct(r), r.loss,", "r.paused_for || \"\", r.steps, r.loss,");
 SRC = planted(7, SRC, "num(size.seconds_per_step) * steps", "num(size.seconds_per_step)");
 SRC = planted(8, SRC, 'io.post("/tinytrain/" + what, {})', 'io.post("/tinytrain/" + (what === "pause" ? "stop" : what), {})');
+SRC = planted(9, SRC, 'r.status === "paused" || r.status === "interrupted" || (r.status === "failed"', 'r.status === "paused" || (r.status === "failed"');
+SRC = planted(10, SRC, 'if ("damaged" in j) S.damaged = num(j.damaged);', "");
 // the code of the page without its comment lines (the comments speak of <section> and of run.rs)
 const CODE = SRC.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 const RUST = rd("src", "tinytrain", "api.rs");
@@ -57,16 +60,17 @@ const SIZES = [
   { id: "small", params: 25630464, vocab: 4096, seq: 256, batch: 8, layers: 6, hidden: 384, experts: 8, steps: 2000, seconds_per_step: 40, memory_bytes: 1100 * 1048576, sample_every: 100, min_bytes: 2049 },
 ];
 const newView = (o) => Object.assign({ run: 0, status: "starting", phase: "", phase_done: 0, phase_total: 0, wanted: null, paused_for: null, size: "tiny", file: "", name: "", seed: 1, step: 0, steps: 0,
-  loss: null, heldout: null, tokens_per_s: null, eta_s: null, curve: [], heldout_curve: [], stride: 1, samples: [], can_resume: false, error: null, model_id: null, params: null, bytes: null, vocab: null }, o);
+  loss: null, heldout: null, tokens_per_s: null, eta_s: null, curve: [], heldout_curve: [], stride: 1, samples: [], can_resume: false, error: null, model_id: null, params: null, bytes: null, vocab: null, restored: false }, o);
 function fakeServer() {
   const calls = [];
-  let seq = 0, run = null;
+  let seq = 0, run = null, damaged = 0;
   const models = [];
+  const waits = () => !!run && (run.status === "paused" || run.status === "interrupted" || (run.status === "failed" && run.can_resume));
   const working = () => !!run && ["starting", "preparing", "training", "exporting"].includes(run.status);
   const refuse = (code, en) => { throw new Error(JSON.stringify({ code, args: [], en })); };
   const res = (j) => ({ json: async () => JSON.parse(JSON.stringify(j)) });
   const handlers = {
-    "GET /tinytrain/status": () => ({ run, sizes: SIZES, cores: 2, limits: { steps: [1, 1000000] }, free_mb: 8000, keep_free_mb: 1024, models }),
+    "GET /tinytrain/status": () => ({ run, sizes: SIZES, cores: 2, limits: { steps: [1, 1000000] }, free_mb: 8000, keep_free_mb: 1024, models, damaged }),
     "GET /tinytrain/models": () => ({ models }),
     "POST /tinytrain/start": (b) => {
       for (const k of Object.keys(b)) assert.ok(START.includes(k), "the program has no field `" + k + "` in its start request (it has " + START.join(", ") + ")");
@@ -80,12 +84,12 @@ function fakeServer() {
     "POST /tinytrain/pause": () => { if (working() && !run.wanted) run.wanted = "pause"; return { run }; },
     "POST /tinytrain/stop": () => {
       if (working()) run.wanted = "stop";
-      else if (run && (run.status === "paused" || (run.status === "failed" && run.can_resume))) { run.status = "stopped"; run.can_resume = false; run.paused_for = null; }
+      else if (waits()) { run.status = "stopped"; run.can_resume = false; run.paused_for = null; run.restored = false; }
       return { run };
     },
     "POST /tinytrain/resume": () => {
-      if (!run || !(run.status === "paused" || (run.status === "failed" && run.can_resume))) { if (working()) return { run }; refuse("err_tt_nothing", "There is no paused training to continue."); }
-      run.status = "starting"; run.paused_for = null; run.wanted = null;
+      if (!waits()) { if (working()) return { run }; refuse("err_tt_nothing", "There is no paused training to continue."); }
+      run.status = "starting"; run.paused_for = null; run.wanted = null; run.restored = false;
       return { run };
     },
     "POST /tinytrain/reveal": (b) => { if (!models.some((m) => m.id === b.id)) refuse("err_tt_model_gone", "This model was not found. It may have been deleted."); return { ok: true }; },
@@ -94,6 +98,8 @@ function fakeServer() {
   return {
     calls, models, routes: Object.keys(handlers).sort(), run: () => run,
     api: async (p) => call("GET", p), post: async (p, b) => call("POST", p, b),
+    // what the program finds on disk when it starts again: a run of an earlier session, and state files it could not read
+    found(o, bad) { run = newView(Object.assign({ run: ++seq, restored: true, can_resume: true }, o)); damaged = bad || 0; },
     // what the child process would tell
     phase(name, done, total) { run.status = name === "training" ? "training" : name === "exporting" ? "exporting" : "preparing"; run.phase = name; run.phase_done = done; run.phase_total = total; },
     step(n, loss, heldout) { run.status = "training"; run.phase = "training"; run.step = n; run.loss = loss; run.tokens_per_s = 2000; run.eta_s = (run.steps - n) * 0.5; run.curve.push([n, loss]); if (heldout != null) { run.heldout = heldout; run.heldout_curve.push([n, heldout]); } },
@@ -113,7 +119,7 @@ function rig() {
 
 // ------------------------------------------------------------------------------------------------ the names
 test("the fake server of this test uses the routes and the field names of the program", () => {
-  assert.ok(VIEW.length >= 20 && START.length >= 4 && ROUTES.length === 7 && STATUSES.length === 8, "the lists were read from src/tinytrain/api.rs: " + JSON.stringify([VIEW.length, START.length, ROUTES, STATUSES]));
+  assert.ok(VIEW.length >= 20 && START.length >= 4 && ROUTES.length === 7 && STATUSES.length === 9 && STATUSES.includes("interrupted"), "the lists were read from src/tinytrain/api.rs: " + JSON.stringify([VIEW.length, START.length, ROUTES, STATUSES]));
   assert.deepEqual(fakeServer().routes, ROUTES, "the routes of the fake server are the routes of the program");
   assert.deepEqual(Object.keys(newView({})).sort(), VIEW.slice().sort(), "a run of the fake server has the fields of `View`");
   assert.deepEqual(SAMPLE.slice().sort(), ["greedy", "sampled", "step"]);
@@ -123,7 +129,7 @@ test("the fake server of this test uses the routes and the field names of the pr
   // what the page reads of a run, of a size and of the status exists in the program
   for (const m of CODE.matchAll(/\b(?:r|run|next|prev)\.([a-z_]+)\b/g)) assert.ok(VIEW.includes(m[1]), "the page reads `" + m[1] + "` of a run; the program has no such field");
   for (const k of Object.keys(SIZES[0])) assert.ok(RUST.includes('"' + k + '":'), "the size field " + k);
-  for (const k of ["run", "sizes", "cores", "limits", "free_mb", "models"]) assert.ok(new RegExp('"' + k + '": ').test(RUST), "the status field " + k);
+  for (const k of ["run", "sizes", "cores", "limits", "free_mb", "models", "damaged"]) assert.ok(new RegExp('"' + k + '": ').test(RUST), "the status field " + k);
   for (const k of ["id", "name", "size", "steps", "loss", "created", "file"]) assert.ok(RUST.includes('"' + k + '": pick("' + k + '")') || RUST.includes('"' + k + '": id'), "the model field " + k);
   // the start request of the page: exactly fields of `StartBody`
   const b = X.startBody({ file: "C:\\texts\\a.txt", steps: "", seed: "" }, SIZES[0], { steps: [1, 1000000] });
@@ -326,4 +332,47 @@ test("the card is wired into the Customize screen and keeps the rules of the pag
   assert.ok(SRC.includes("CDLA-Sharing-1.0") && /does not download/.test(EN.tt_tinystories) && /same licence/.test(EN.tt_tinystories), "TinyStories is named with its licence and its limit");
   assert.ok(SRC.includes('role: "img"') && SRC.includes("tt_curve_aria") && SRC.includes("createElementNS"), "the curve is a hand-made SVG with a text alternative");
   assert.ok(SRC.includes("if (!isOpen()) return;"), "the polling stops when the screen is not shown");
+});
+
+// ------------------------------------------------------------------------------------------------ after a restart of the program (round a74)
+test("a run found on disk after a restart is shown with its curve and can be continued or discarded", async () => {
+  // interrupted: Buriti was closed or died while the run was at work
+  const { srv, said, C } = rig();
+  srv.found({ status: "interrupted", size: "tiny", file: "C:\\texts\\stories.txt", name: "tiny 30122026_101500", seed: 7, step: 10, steps: 40, loss: 4.2, curve: [[1, 6.9], [10, 4.2]] }, 2);
+  assert.equal(await C.load(), true);
+  const r = C.S.run;
+  assert.equal(r.status, "interrupted");
+  assert.equal(said.length, 0, "a run that only waits is not announced as started");
+  assert.equal(X.isActive(r), false, "an interrupted run is not at work");
+  assert.equal(X.canResume(r), true, "an interrupted run can be continued");
+  assert.equal(C.S.damaged, 2, "the page takes the number of saved trainings that could not be read");
+  const sk = X.stateKey(r);
+  assert.equal(sk.key, "tt_st_interrupted");
+  const line = fill(t(sk.key), sk.vars);
+  assert.ok(line.includes("10") && line.includes("40") && !/[{}<>]/.test(line), line);
+  assert.ok(fill(t("tt_damaged"), { n: 2 }).includes("2") && t("tt_restored_note").length > 20 && /clos|restart|open/i.test(t("tt_paused_note")), "the notes of a restored run");
+  // Start is off while a run waits, with the reason in words
+  C.S.file = "C:\\texts\\other.txt";
+  assert.equal(C.why().key, "tt_why_waiting");
+  // the curve of before the restart is drawn
+  assert.equal(X.curveFacts(r)[0].key, "tt_curve_text");
+  assert.ok(X.curveGeom(r.curve, r.heldout_curve, 600, 220, { l: 46, r: 10, t: 10, b: 24 }));
+  // the restored mark is part of what repaints the state
+  assert.notEqual(X.sigs(r).state, X.sigs(Object.assign({}, r, { restored: false })).state);
+  // continue: one request, the run works again and this is said
+  assert.equal(await C.control("resume"), true);
+  assert.deepEqual(srv.calls[srv.calls.length - 1], ["POST", "/tinytrain/resume", {}]);
+  assert.ok(X.isActive(C.S.run) && C.S.run.restored === false);
+  assert.equal(said[said.length - 1], t("tt_ann_resumed"));
+
+  // a paused run found again, discarded
+  const b = rig();
+  b.srv.found({ status: "paused", paused_for: "user", step: 7, steps: 20 });
+  await b.C.load();
+  assert.equal(X.stateKey(b.C.S.run).key, "tt_st_paused_user");
+  assert.equal(b.C.S.damaged, 0);
+  assert.equal(await b.C.control("stop"), true);
+  assert.equal(b.C.S.run.status, "stopped");
+  assert.equal(X.canResume(b.C.S.run), false);
+  assert.equal(b.said[b.said.length - 1], t("tt_ann_stopped"));
 });

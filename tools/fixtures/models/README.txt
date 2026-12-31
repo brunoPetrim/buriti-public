@@ -103,3 +103,33 @@ TWO MORE DEEPSEEK-R1 DISTILLS (prepared 2026-12-09 by agent v1; NOTHING recorded
         (the OLMoE family at 4.2 GB is already marked as tight on the 7 GB macOS machine).
 
 GOLDENS ADDED ON 2026-12-16 (0.8.4; D265): 8 files, each recorded TWICE and byte-identical, for the models that the "Help us" battery offers: granite-4.2-3b, smollm3-3b, sea-lion-v4-4b, minicpm5-1b, minicpm5-2b, qwen3.5-4b, jan-v3.5-4b and ornith-1.5-9b (all Q4_K_M; the SHA-256 of each file equals src/catalog.rs). Recorded with a COPY of the dev-profile executable of the 0.8.4 working tree (the SHA-256 of that executable, the CPU, the Rust version and the commit it sat on are in each file, `recorded.how`), no BURITI_* variable set, on the owner's development machine. They are in the DEFAULT set only (no rope_f64 set was recorded). GigaChat 3.1 has NO golden: three attempts failed for reasons of the recording tool and of the machine (Node's 300 s wait for the first byte, a 10 min wait for the engine, then a model load that did not finish in 29 min on a saturated disk); see ROADMAP 0.8.5. `tools/models-run.js` now talks to the program with node:http (no 300 s limit) and waits up to 30 min for the engine.
+
+OTHER ACCEPTED ANSWERS OF A FILE (`alternatives`; 2026-12-25, rules of round a74, 2026-12-30)
+A golden is ONE answer, recorded on Windows x86-64 with AVX2. Some files give other tokens on another class of machines every time, because two
+choices are close at one token and the sums run in another order there (ARM64 with NEON, x86 without AVX2). Such a run is not a defect and
+should not show as a finding on every report, so a golden may carry other accepted answers:
+  "alternatives": [
+   {"family": "ARM64",                  the class of machines; the reports say "same as the accepted answer for ARM64"
+    "machines": "...",                  which machines gave it (required)
+    "source": "...",                    the run id or the day of the report it was taken from (required)
+    "threshold": 0.3,                   a number above 0 and at most 0.5 (required; see the rule below)
+    "note": "...",                      why it is accepted, in words (required)
+    "prompts": [ {"id": "pt", "tokens": ["5dd272b4", ...]} ]   only the prompts that differ; a token is its key or the whole entry of a golden
+   }]
+Rules, the same in tools/ci-models.js (altProblems) and in src/helpme/golden.rs (alt_problems):
+  - It is EXACT tokens, never a tolerance. A run is the accepted answer of a class only when every prompt equals it token for token; a prompt
+    the alternate does not list must equal the main answer. A run that equals neither stays a finding, with the verdict of the main answer.
+  - An alternate without family, machines, source or note is REFUSED: never compared, listed as refused in the report, and
+    `node tools/ci-models.js check` and the tests fail for a file that carries one.
+  - At the first token where the alternate leaves the main answer, the log-probability gap between the two choices must be known (the smaller
+    of what each side recorded; with keys only, what the main answer recorded), not negative (a negative gap is a sampler decision, not a
+    tie) and BELOW the stated threshold. The threshold is part of the file so that the reader sees how close the two choices were; 0.05 is
+    what the reports call a near-tie, and nothing above 0.5 is taken. The Qwen3 0.6B alternate of 2026-12-25 has a gap of 0.3179 (it was
+    written as "a near-tie" then; its threshold now says 0.35).
+  - Record one only when the SAME different tokens came from more than one machine of the class (otherwise it is the result of one machine).
+How to add one from a report: a run that differs prints `keys of this run` (validate-models) or `keys of prompt '<id>' in this run` (the
+"Help us" battery): 24 keys of 8 hex digits. Then, from the repository root:
+    node tools/ci-models.js alt tools/fixtures/models/<golden>.json --family ARM64 --machines "<which>" --source "<run or day>" \
+         --note "<why>" --threshold <n> --prompt <id> --keys <k1,k2,...>            (prints the token and the gap; add --write to change the file)
+The command reads the gap from the main answer's own list of choices, refuses what the rules refuse, leaves every byte before the alternate
+as it is and parses the file again before writing. This is the one edit of an existing golden that is allowed: the main answer is not touched.

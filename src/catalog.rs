@@ -420,3 +420,8 @@ mod a70_tests;
 #[cfg(test)]
 #[path = "catalog_a71_tests.rs"]
 mod a71_tests;
+
+// a74 (ROADMAP 171): Aion 1.0 Instruct 2.3B (the Domyn Edge 4B preview row was taken out on 2026-12-31)
+#[cfg(test)]
+#[path = "catalog_a74_h2_tests.rs"]
+mod a74_h2_tests;

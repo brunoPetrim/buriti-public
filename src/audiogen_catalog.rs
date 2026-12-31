@@ -287,6 +287,8 @@ pub static CATALOG: &[AudEntry] = &[
 include!("audiogen_catalog_gen.rs");
 // Kokoro 82M, one entry per language (a71, generated)
 include!("audiogen_catalog_kokoro.rs");
+// single-language VITS voices for interface languages that had none (a74)
+include!("audiogen_catalog_vits.rs");
 
 /// A small fake entry for the tests (never in the real catalog).
 #[cfg(test)]
@@ -366,7 +368,7 @@ const TEST_ENTRY_BASE: AudEntry = AudEntry {
 pub static EXTRA: std::sync::Mutex<Vec<&'static AudEntry>> = std::sync::Mutex::new(Vec::new());
 
 pub fn all() -> Vec<&'static AudEntry> {
-    let mut v: Vec<&'static AudEntry> = CATALOG.iter().chain(LANG_ENTRIES.iter()).chain(KOKORO_ENTRIES.iter()).collect();
+    let mut v: Vec<&'static AudEntry> = CATALOG.iter().chain(LANG_ENTRIES.iter()).chain(KOKORO_ENTRIES.iter()).chain(VITS_ENTRIES.iter()).collect();
     #[cfg(test)]
     {
         v.push(&TEST_ENTRY);

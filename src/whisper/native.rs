@@ -55,6 +55,9 @@ pub type Loader = Arc<dyn Fn(&Path) -> Result<Arc<dyn SpeechBackend>, String> + 
 
 pub fn real_loader() -> Loader {
     Arc::new(|p: &Path| {
+        if p.join(crate::native::tinyasr::FILE).is_file() {
+            return crate::native::tinyasr::TinyAsr::load(p).map(|m| Arc::new(m) as Arc<dyn SpeechBackend>);
+        }
         if p.join(crate::native::qwen3_asr::DECODER).is_file() {
             return crate::native::qwen3_asr::Qwen3Asr::load(p).map(|m| Arc::new(m) as Arc<dyn SpeechBackend>);
         }

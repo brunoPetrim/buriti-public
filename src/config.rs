@@ -88,6 +88,9 @@ pub struct Settings {
     pub whisper_vad: bool,
     /// Cohere Transcribe (`transcribe_engine` = "cohere"): leave out fillers and repetitions. Off = every word as it was said.
     pub cohere_clean: bool,
+    /// TinyASR (`transcribe_engine` = "tinyasr"): the language of the audio when a request names none ("en", "es", "it" or "pt"). The
+    /// model does not detect it; "" = every request must name it.
+    pub tinyasr_language: String,
     /// Read answers aloud (0.9.1): the voice model, the voice and the speed of the speaker button under an answer. "" = the smallest installed
     /// voice model (Nano, then Pico, then Mini) and its first voice. The ids are those of `audiogen_catalog` (letters, digits, `.`, `-`, `_`).
     pub speak_model: String,
@@ -188,6 +191,7 @@ impl Default for Settings {
             whisper_engine: "auto".into(),
             whisper_vad: false,
             cohere_clean: false,
+            tinyasr_language: String::new(),
             speak_model: String::new(),
             speak_voice: String::new(),
             speak_speed: 1.0,
@@ -297,8 +301,12 @@ impl Settings {
         }
         // transcription engine and Whisper model (D122): unknown values fall back to the default, never to an error
         self.transcribe_engine = self.transcribe_engine.trim().to_ascii_lowercase();
-        if !["voxtral", "whisper", crate::whisper::cohere::ENGINE].contains(&self.transcribe_engine.as_str()) && crate::whisper::qwen_asr::find(&self.transcribe_engine).is_none() {
+        if !["voxtral", "whisper", crate::whisper::cohere::ENGINE, crate::whisper::tinyasr::ENGINE].contains(&self.transcribe_engine.as_str()) && crate::whisper::qwen_asr::find(&self.transcribe_engine).is_none() {
             self.transcribe_engine = "auto".into();
+        }
+        self.tinyasr_language = self.tinyasr_language.trim().to_ascii_lowercase();
+        if !crate::native::tinyasr::is_language(&self.tinyasr_language) {
+            self.tinyasr_language = String::new();
         }
         self.whisper_model = self.whisper_model.trim().to_ascii_lowercase();
         if !crate::whisper::models::valid_id(&self.whisper_model) {
@@ -855,6 +863,9 @@ mod tests {
         assert_eq!(ok("VOXTRAL", "").transcribe_engine, "voxtral");
         assert_eq!(ok("Cohere", "").transcribe_engine, "cohere");
         assert_eq!(ok("Qwen3-ASR-1.7B", "").transcribe_engine, "qwen3-asr-1.7b");
+        assert_eq!(ok("TinyASR", "").transcribe_engine, "tinyasr");
+        let lang = |l: &str| Settings { tinyasr_language: l.into(), ..Settings::default() }.sanitize().unwrap().tinyasr_language;
+        assert_eq!((lang(" PT "), lang("es"), lang("fr"), lang("auto"), lang("../x"), old.tinyasr_language.as_str()), ("pt".to_string(), "es".to_string(), String::new(), String::new(), String::new(), ""));
         assert!(!old.cohere_clean);
         assert_eq!(ok("auto", "").transcribe_engine, "auto");
         for bad in ["", "ollama", "qwen3-asr-4b", "whisper;rm", "../whisper"] {

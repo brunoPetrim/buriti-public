@@ -8,6 +8,9 @@
 //   node tools/publish-latest.js smoke <exe> [--expect <x.y.z>]  --version, then the program starts, answers on 127.0.0.1 and is stopped (own pid)
 //   node tools/publish-latest.js sums <dir>                      prints the SHA256SUMS text of every buriti-* file in <dir>
 //   node tools/publish-latest.js notes <dir> --commit <sha> --run <url> --version <x.y.z> --rebuilt <ids>   prints the release notes (markdown)
+//   node tools/publish-latest.js manifest <dir> --version <x.y.z> --date <YYYY-MM-DD> --built <names> --prev <latest.json>   prints latest.json
+//   node tools/publish-latest.js proofs <dir> --ref <git ref> [--exe <buriti>]   every file of <dir>/latest.json and its <file>.sigstore.json
+//                                              are given to `<exe> --verify-proof`: exit 1 when the program itself would refuse an update
 
 const fs = require("fs");
 const path = require("path");
@@ -124,6 +127,55 @@ function notes(dir, o) {
   ].join("\n");
 }
 
+// The last check of the workflow (job `verify`): what a person's program would do with what is on the release NOW. <dir> holds the files
+// downloaded from the release (latest.json, every buriti-* file and its <file>.sigstore.json); <exe> is the program this run built. For
+// every line of latest.json: the file is there with the size and SHA-256 of the line, its proof is there, and `<exe> --verify-proof`
+// (src/update_proof.rs: the function of the updater, the signer publish-latest.yml@refs/heads/main) accepts it. One control keeps the
+// check honest: the same program must REFUSE a proof for a file it does not name. A run started from another branch is skipped, not
+// failed (its proof names that branch, which the program refuses by design); so is a run that did not build the Linux x64 program.
+const MAIN_REF = "refs/heads/main";
+const PROOF_SUFFIX = ".sigstore.json";
+function runExe(exe, args) {
+  const r = spawnSync(exe, args, { encoding: "utf8", timeout: 120000 });
+  return { status: r.status, stdout: String(r.stdout || "") + (r.error ? " " + r.error.message : "") };
+}
+function proofs(dir, o) {
+  const out = [];
+  if (o.ref !== MAIN_REF) {
+    return { ok: true, skipped: true, out: ["skipped: not main (this run was started from " + (o.ref || "an unknown ref") + "; the program only accepts a proof made for publish-latest.yml@" + MAIN_REF + ", so the files of this run cannot be installed by \"Check for a new version\")"] };
+  }
+  if (!o.exe || !fs.existsSync(o.exe)) {
+    return { ok: true, skipped: true, out: ["skipped: no Linux x64 build in this run (the proofs are checked by the program the run itself builds)"] };
+  }
+  const run = o.run || runExe;
+  let list = null;
+  try { list = JSON.parse(fs.readFileSync(path.join(dir, "latest.json"), "utf8")); } catch (_) {}
+  const names = list && list.schema === 1 && list.files && typeof list.files === "object" ? Object.keys(list.files).sort() : [];
+  if (!names.length) return { ok: false, skipped: false, out: ["FAIL latest.json is missing or lists no file: the program would find no update"] };
+  let bad = 0, control = false;
+  const fail = (m) => { bad++; out.push("FAIL " + m); };
+  const line = (r) => String(r.stdout).trim().split("\n")[0].slice(0, 300);
+  for (const n of names) {
+    const file = path.join(dir, n), proof = file + PROOF_SUFFIX, want = list.files[n];
+    if (!fs.existsSync(file)) { fail(n + ": listed in latest.json but not on the release"); continue; }
+    const sha = sha256(file), bytes = fs.statSync(file).size;
+    if (sha !== want.sha256 || bytes !== want.bytes) { fail(n + ": the file on the release is not the one latest.json describes (the program would discard the download)"); continue; }
+    if (!fs.existsSync(proof)) { fail(n + ": no " + n + PROOF_SUFFIX + " on the release (the program would refuse this update)"); continue; }
+    const r = run(o.exe, ["--verify-proof", file, proof]);
+    if (r.status === 0 && line(r).startsWith("proof of origin OK: ") && line(r).includes(sha)) out.push("PASS " + n + " " + want.version + ": " + line(r));
+    else { fail(n + ": the program refuses the proof of origin (exit " + r.status + "): " + line(r)); continue; }
+    if (!control) {
+      // the control: latest.json is a real file of the release that no proof names
+      control = true;
+      const c = run(o.exe, ["--verify-proof", path.join(dir, "latest.json"), proof]);
+      if (c.status === 1 && line(c).startsWith("proof of origin REFUSED: ")) out.push("PASS control: a file the proof does not name is refused");
+      else fail("control: the program did not refuse a proof for a file it does not name (exit " + c.status + "): " + line(c));
+    }
+  }
+  for (const n of listAssets(dir)) if (!names.includes(n)) out.push("note: " + n + " is on the release without a line in latest.json (the program offers no update for it)");
+  return { ok: bad === 0, skipped: false, out };
+}
+
 async function main(argv) {
   const [cmd, a, ...rest] = argv;
   const opt = (k) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : undefined; };
@@ -141,9 +193,14 @@ async function main(argv) {
     process.stdout.write(JSON.stringify(manifest(a, { version: opt("--version"), date: opt("--date"), built: opt("--built"), prev }), null, 1) + "\n");
     return 0;
   }
-  console.error("usage: publish-latest.js matrix|smoke|sums|notes|manifest ...");
+  if (cmd === "proofs") {
+    const r = proofs(a, { ref: opt("--ref"), exe: opt("--exe") });
+    for (const l of r.out) console.log(l);
+    return r.ok ? 0 : 1;
+  }
+  console.error("usage: publish-latest.js matrix|smoke|sums|notes|manifest|proofs ...");
   return 2;
 }
 
-module.exports = { PLATFORMS, matrix, sums, notes, smoke, manifest };
+module.exports = { PLATFORMS, matrix, sums, notes, smoke, manifest, proofs, MAIN_REF };
 if (require.main === module) main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error("error: " + e.message); process.exit(1); });

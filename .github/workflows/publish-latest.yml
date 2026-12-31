@@ -17,6 +17,10 @@
 # release assets; `finish`: SHA256SUMS and the notes), and nowhere else; the workflow itself stays `contents: read`. Nothing third-party is
 # downloaded or executed: the program is built from this repository with the Rust toolchain that ships on the image. Run it after the export and
 # after a green CI, so that nobody downloads a build of a broken commit.
+# The LAST job, `verify`, takes the files back from the release and gives each one and its proof of origin to the Linux x64 program this run
+# built (`buriti --verify-proof`, the check of "Check for a new version"): when Sigstore replaces a key or the layout of the proof changes, this
+# workflow fails here and not on a person's computer. It starts the built program, so it is as closed as the build job (contents: read, no
+# persisted credentials, no token in the step that runs the program). Started from another branch it says `skipped: not main`.
 name: publish-latest
 
 on:
@@ -209,3 +213,48 @@ jobs:
         run: |
           echo "At least one system failed to build or start: its file on the release is the previous one (or missing)."
           exit 1
+
+  verify:
+    name: The program itself accepts the proofs of origin
+    needs: [prepare, build, upload, finish]
+    # runs even when a system failed: what is on the release is what people download
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # This job STARTS the program that was built, so it is as closed as the build job: read only, no persisted credentials, and the step that
+    # runs the program holds no token (the read-only job token goes only to the step that takes the public files back from the release).
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # no artifact when that system was left out of this run or failed to build: the check then says skipped
+      - name: The Linux x64 program built in this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dist-linux-x64
+          merge-multiple: true
+          path: built
+      - name: The files that are on the release now, their proofs and the list
+        if: ${{ github.ref == 'refs/heads/main' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p dl
+          gh release download latest --dir dl --pattern 'buriti-*' --pattern 'latest.json' --clobber
+          ls -l dl
+      # src/update_proof.rs: the same function, trusted root and signer (publish-latest.yml@refs/heads/main) the updater uses; no network
+      - name: Every published file and its proof, checked by the program as its updater would
+        shell: bash
+        run: |
+          EXE=""
+          if [ -f built/buriti-linux-x64.tar.gz ]; then
+            mkdir -p exe
+            tar -xzf built/buriti-linux-x64.tar.gz -C exe buriti
+            EXE="exe/buriti"
+          fi
+          mkdir -p dl
+          node tools/publish-latest.js proofs dl --ref "$GITHUB_REF" --exe "$EXE"

@@ -103,6 +103,9 @@
  ],
  "alternatives": [
  {"family": "non-avx2 float order",
+  "machines": "Linux ARM64 (Neoverse-V3), macOS Apple Silicon (M1) and x86 with BURITI_FORCE_GENERIC=1",
+  "source": "the validate-helpme reports of 2026-12-25 (digests) and a scalar run on Windows x64 of the same day (tokens)",
+  "threshold": 0.35,
   "note": "prompt 'capital' flips at token 13 (a near-tie) on every CPU path that does not sum like the x86 AVX2 kernels: Linux ARM64, macOS Apple Silicon, and x86 with BURITI_FORCE_GENERIC=1; code and pt are unchanged",
   "recorded": {"date": "2026-12-25", "platform": "win32/x64", "variant": "scalar (BURITI_FORCE_GENERIC=1)", "how": "tools/models-run.js run --variant scalar, own engine on the CPU; its three digests equal those of Linux ARM64 (Neoverse-V3) and macOS (M1) in the validate-helpme reports of 2026-12-25"},
   "prompts": [

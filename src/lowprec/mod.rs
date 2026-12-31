@@ -8,6 +8,9 @@
 //!   mean square of the weights) of a trip through E4M3 and through E5M2 with one scale per tensor, and the bytes each format takes.
 //!   The model is not run.
 //! * `api.rs`: `GET /api/lowprec/model`, owner only (the row `/api/lowprec` of `lan::ROUTE_CLASSES`).
+//! * `act.rs` (round a74): the ACTIVATIONS. The model is run on one short sentence, in a child process, with the input of every
+//!   matrix product rounded to FP8 through the existing hook of `imatrix/collect.rs`, and the change of the logits of the last token
+//!   is reported next to the weights-only number (`POST /api/lowprec/activations`). Planted bugs `BURITI_PLANT_A74_FP8ACT`.
 //!
 //! What this is NOT: an FP8 kernel, a loader or a file format. Nothing in the engine computes in FP8 and no processor the project targets
 //! has FP8 arithmetic; the numbers say nothing about speed, and nothing about the quality of the answers of a model stored that way (only
@@ -21,6 +24,7 @@
 //!  that are not weight matrices; 13 a quantized tensor is reported as compared with the file's own floating-point numbers;
 //!  14 the error of the whole file is the plain mean of the tensors (a small tensor counts like a large one).
 
+pub mod act; // what rounding the activations to FP8 changes in the logits of one sentence, in a child process (a74)
 pub mod api;
 #[allow(dead_code)] // `encode`, the strict conversion and the names are used by the tests only
 pub mod fp8;

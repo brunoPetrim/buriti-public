@@ -63,7 +63,77 @@ fn hook_active(mm: &[u8], off: usize, cols: usize, xs: &[f32], n: usize) -> Opti
     if matched && super::plant(4) {
         return Some(xs.iter().map(|v| v * 1.001).collect()); // planted: the hook changes what the engine multiplies
     }
-    None
+    round_active(mm, cols, xs, n)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A second use of the same hook (round a74): a ROUNDER, for the low-precision panel (`src/lowprec/act.rs`)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// While a rounder is installed, EVERY matrix product of ONE model (the one whose mapped file starts at `base`) is given a copy of
+/// its input vectors changed by `round`, and multiplies that copy. Every product of the model, whatever the tensor: the engine keeps
+/// the quantized form of an input for the next products on the same vector (`ActCache`), so rounding some products of a vector and
+/// not others would give a number that depends on the order of the products. Products of other models are untouched.
+///
+/// This is a MEASURING tool. It is installed only by `lowprec::act` inside its own child process (and by its tests); nothing in the
+/// program installs it for a chat. The cost when nothing is installed is the one relaxed load of `hook`, as before.
+struct Rounder {
+    base: usize,
+    round: Box<dyn Fn(&mut [f32]) + Send>,
+    /// matrix products that were given a rounded input
+    products: u64,
+    /// input vectors rounded (a batched product has several)
+    vectors: u64,
+}
+
+static ROUNDER: Mutex<Option<Rounder>> = Mutex::new(None);
+
+#[cold]
+#[inline(never)]
+fn round_active(mm: &[u8], cols: usize, xs: &[f32], n: usize) -> Option<Vec<f32>> {
+    let mut g = ROUNDER.lock().unwrap_or_else(|e| e.into_inner());
+    let r = g.as_mut()?;
+    if r.base != mm.as_ptr() as usize || n == 0 || cols == 0 || xs.len() < n * cols {
+        return None;
+    }
+    let mut out = xs.to_vec();
+    for v in out[..n * cols].chunks_mut(cols) {
+        (r.round)(v);
+    }
+    r.products += 1;
+    r.vectors += n as u64;
+    Some(out)
+}
+
+/// Keeps a rounder installed; dropping it (also while unwinding) uninstalls it.
+pub struct RoundInstalled(());
+
+/// Installs `round` for the model whose mapped file is `mm`. The hook is one per process: `Err` when a collector or another
+/// rounder is installed.
+pub fn install_rounder(mm: &[u8], round: Box<dyn Fn(&mut [f32]) + Send>) -> Result<RoundInstalled, &'static str> {
+    let c = COLLECTOR.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = ROUNDER.lock().unwrap_or_else(|e| e.into_inner());
+    if c.is_some() || g.is_some() {
+        return Err("the activation hook is already in use");
+    }
+    *g = Some(Rounder { base: mm.as_ptr() as usize, round, products: 0, vectors: 0 });
+    ACTIVE.store(true, Ordering::SeqCst);
+    Ok(RoundInstalled(()))
+}
+
+impl RoundInstalled {
+    /// `(matrix products, input vectors)` rounded so far.
+    pub fn counts(&self) -> (u64, u64) {
+        let g = ROUNDER.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().map_or((0, 0), |r| (r.products, r.vectors))
+    }
+}
+
+impl Drop for RoundInstalled {
+    fn drop(&mut self) {
+        ACTIVE.store(false, Ordering::SeqCst);
+        *ROUNDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// One tensor of the model that can be multiplied.
@@ -225,7 +295,8 @@ pub struct Installed(());
 /// Installs `c` as THE collector. Only one can exist at a time (the hook is global): `Err(c)` gives it back when one is already installed.
 pub fn install(c: Collector) -> Result<Installed, Collector> {
     let mut g = COLLECTOR.lock().unwrap_or_else(|e| e.into_inner());
-    if g.is_some() {
+    // the hook is one per process: not while a rounder of the low-precision panel is installed either (lock order: collector, rounder)
+    if g.is_some() || ROUNDER.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
         return Err(c);
     }
     *g = Some(c);

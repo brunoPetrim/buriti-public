@@ -395,6 +395,9 @@ fn plant(n: u32) -> bool {
     *P.get_or_init(|| std::env::var("BURITI_PLANT_A73_UPD").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) == n
 }
 
+#[path = "update_proof.rs"]
+pub mod proof; // `buriti --verify-proof <file> <bundle.json>`: the same check, asked for by the publishing workflow (round a74)
+
 #[cfg(test)]
 #[path = "update_tests.rs"]
 mod tests;

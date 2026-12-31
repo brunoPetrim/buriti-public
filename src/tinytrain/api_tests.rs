@@ -14,10 +14,14 @@
 //!   10 the curve grows without a limit                       -> a72_ts_the_curve_goes_back_and_stays_small
 //!   11 a file that is not plain text is accepted             -> a72_ts_bad_requests_are_refused_with_codes
 //!   12 the other trainings are not told that this one runs   -> a72_ts_a_run_trains_and_leaves_one_model
+//! The tests of what comes back after a restart of the program (round a74) are in `api_resume_tests.rs`, a child of this module.
 //! The tests take the serial lock of the LoRA job tests (`lora_job::tests::temp_home`): the program runs one training at a time.
 //! None of this ever ran (round a72: written and checked by reading).
 
 use std::time::{Duration, Instant};
+
+#[path = "api_resume_tests.rs"]
+mod resume;
 
 use async_trait::async_trait;
 use tokio::sync::RwLock;

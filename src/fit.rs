@@ -680,7 +680,9 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let lfm_pattern: Vec<bool> = if name == "lfm3" { get("attention.sliding_window_pattern").and_then(|v| v.as_arr()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or_default() } else { Vec::new() };
     let lfm_local = |i: usize| -> bool { window > 0 && ((name == "lfm3" && lfm_pattern.get(i).copied().unwrap_or(false)) || (name.starts_with("lfm2") && plant_lfmfit() != 4)) };
     let g4 = name == "gemma4";
-    let g4_swa: Vec<bool> = if g4 { get("attention.sliding_window_pattern").and_then(|v| v.as_arr()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or_default() } else { Vec::new() };
+    // Domyn Edge (a74, llama.cpp only): the same two things as Gemma 4 here, a bool per layer and a head size of their own in the sliding layers
+    let dom = name == "domynedge";
+    let g4_swa: Vec<bool> = if g4 || dom { get("attention.sliding_window_pattern").and_then(|v| v.as_arr()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or_default() } else { Vec::new() };
     let g4_shared = if g4 { get("attention.shared_kv_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize } else { 0 };
     let mut lin_layers = 0u64;
     // Liquid LFM2 (round a21): `head_count_kv` is an array with 0 for the gated short-convolution layers; they keep no KV cache, only a state
@@ -693,14 +695,14 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         if g4 && i + g4_shared >= layers && g4_shared > 0 {
             continue;
         }
-        let g4_local = g4 && g4_swa.get(i).copied().unwrap_or(false);
+        let g4_local = (g4 || dom) && g4_swa.get(i).copied().unwrap_or(false);
         if interval > 0 && (i + 1) % interval != 0 {
             lin_layers += 1;
             continue;
         }
         let h = heads[i].max(1);
         let k = if g4_local { get("attention.key_length_swa").and_then(|v| v.as_u64()).or(klen)? } else { klen.or_else(|| emb.map(|e| e / h))? };
-        let v = if g4 { k } else { vlen.unwrap_or(k) };
+        let v = if g4 { k } else if g4_local { get("attention.value_length_swa").and_then(|v| v.as_u64()).unwrap_or(k) } else { vlen.unwrap_or(k) };
         if arch.head_dim == 0 || (g4 && k > arch.head_dim as u64) {
             arch.head_dim = k.min(u32::MAX as u64) as u32;
         }

@@ -192,11 +192,11 @@ jobs:
           DIAG: ${{ inputs.diag_phases && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          case "$ROUNDS" in ''|*[!0-9]*) echo "ROUNDS must be a whole number"; exit 1 ;; esac
-          case "$COOL" in ''|*[!0-9]*) echo "COOL must be a whole number"; exit 1 ;; esac
-          case "$CANDIDATES" in *[!a-z0-9_,]*) echo "CANDIDATES may hold only lower-case names, digits, underscores and commas"; exit 1 ;; esac
+          case "$ROUNDS" in ''|*[!0-9]*) echo "ROUNDS must be a whole number"; printf 'got: %q\n' "$ROUNDS"; exit 1 ;; esac
+          case "$COOL" in ''|*[!0-9]*) echo "COOL must be a whole number"; printf 'got: %q\n' "$COOL"; exit 1 ;; esac
+          case "$CANDIDATES" in *[!a-z0-9_,]*) echo "CANDIDATES may hold only lower-case names, digits, underscores and commas (a pasted text can carry a character that cannot be seen: type the names)"; printf 'got: %q\n' "$CANDIDATES"; exit 1 ;; esac
           MODEL="${MODEL:-qwen2.5-0.5b:Q4_K_M}"
-          case "$MODEL" in *[!A-Za-z0-9._:-]*) echo "MODEL may hold only letters, digits, dot, underscore, dash and one colon"; exit 1 ;; esac
+          case "$MODEL" in *[!A-Za-z0-9._:-]*) echo "MODEL may hold only letters, digits, dot, underscore, dash and one colon"; printf 'got: %q\n' "$MODEL"; exit 1 ;; esac
           data="$RUNNER_TEMP/perf-arm-data"
           mkdir -p "$data"
           node tools/ci-report.js run perf_arm -- node tools/ci-perf-arm.js run --candidates "$CANDIDATES" --model "$MODEL" --rounds "$ROUNDS" --cool "$COOL" --diag "$DIAG" --out ci-out --data "$data"

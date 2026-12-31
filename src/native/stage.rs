@@ -106,6 +106,7 @@ pub(super) fn placeholder_layer() -> Layer {
         w_down: empty_tensor(),
         moe: None,
         muse: None,
+        xb: None,
     }
 }
 

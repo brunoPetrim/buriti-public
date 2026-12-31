@@ -38,7 +38,7 @@ Ran slept sun happy sun slept ate house ate.\n\n\
 Little with river slept sat with new with with.\n\n\
 Saw sun over with new under and tree!\n";
 
-const TEXT_LONG: &str = "Jumped and little played sun red ran moon the under.\n\n\
+pub(super) const TEXT_LONG: &str = "Jumped and little played sun red ran moon the under.\n\n\
 Slept house old a old tree red small!\n\n\
 Slept dog sat fish bird saw and dog.\n\n\
 Old moon a the saw cat small moon!\n\n\
@@ -119,7 +119,7 @@ Bird river under ate a sun fish over.\n\n\
 Little old sun with tree tree.\n\n\
 Sat and little over jumped fish.\n";
 
-fn micro_plan(vocab_size: usize, steps: u64) -> Plan {
+pub(super) fn micro_plan(vocab_size: usize, steps: u64) -> Plan {
     Plan {
         name: "custom".to_string(),
         model: micro_cfg(vocab_size, 16, true, false),

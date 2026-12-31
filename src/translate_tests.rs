@@ -35,6 +35,8 @@ struct Fake {
     bug: Bug,
     history_dir: PathBuf,
     asked: Mutex<Vec<(Vec<(String, String)>, Option<f32>, Option<u32>)>>,
+    /// the thinking switch of every request, in the order of `asked` (a74)
+    thinking: Mutex<Vec<Option<bool>>>,
     events: Arc<Mutex<Vec<String>>>,
     /// a generation in progress (the "chat" of the user) and the flag a preempting engine raises to stop it
     running: Arc<AtomicBool>,
@@ -61,6 +63,7 @@ impl Engine for Fake {
     }
     async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String> {
         let first = req.messages.last().map(|m| m.content.clone()).unwrap_or_default();
+        self.thinking.lock().unwrap().push(req.sampling.enable_thinking);
         self.asked.lock().unwrap().push((req.messages.iter().map(|m| (m.role.clone(), m.content.clone())).collect(), req.temperature, req.max_tokens));
         if self.bug == Bug::SavesToHistory {
             std::fs::create_dir_all(&self.history_dir).unwrap();
@@ -126,6 +129,7 @@ async fn rig(bug: Bug) -> Rig {
         bug,
         history_dir: dir.join("history"),
         asked: Mutex::new(vec![]),
+        thinking: Mutex::new(vec![]),
         events: Arc::new(Mutex::new(vec![])),
         running: Arc::new(AtomicBool::new(false)),
         stop_running: Arc::new(AtomicBool::new(false)),
@@ -284,7 +288,7 @@ async fn planted_bugs_are_caught() {
     assert!(e.is_err(), "a translation that cancels the running chat went unnoticed");
 }
 
-/// D129: the catalog JSON the page loads carries `translation`, true for TranslateGemma, MADLAD-400 (a64) and Hy-MT3 (a70) only (the Translate button of the
+/// D129: the catalog JSON the page loads carries `translation`, true for TranslateGemma, MADLAD-400 (a64), Hy-MT3 (a70) and TranslatePsy-AfriSLM (a74) only (the Translate button of the
 /// chat is enabled from this flag). `drop_flag` plants the bug "the server forgets to send the field".
 async fn check_catalog_flag(drop_flag: bool) -> Result<(), String> {
     let r = rig(Bug::None).await;
@@ -303,7 +307,7 @@ async fn check_catalog_flag(drop_flag: bool) -> Result<(), String> {
             other => return Err(format!("{}: `translation` is {other}, not a bool", e["id"])),
         }
     }
-    if yes != ["translategemma-4b", "madlad400-3b-mt", "hy-mt3-1.8b"] {
+    if yes != ["translategemma-4b", "madlad400-3b-mt", "hy-mt3-1.8b", "afrislm-2b"] {
         return Err(format!("translation models: {yes:?}"));
     }
     Ok(())
@@ -316,7 +320,7 @@ async fn catalog_exposes_the_translation_flag_only_for_the_translation_models() 
     let e = tokio::time::timeout(Duration::from_secs(30), check_catalog_flag(true)).await.expect("timed out");
     assert!(e.is_err(), "a catalog without the flag went unnoticed");
     let n = crate::catalog::CATALOG.iter().filter(|e| e.translation).count();
-    assert_eq!(n, 3, "only three entries are translation models");
+    assert_eq!(n, 4, "only four entries are translation models");
     assert!(crate::catalog::find("translategemma-4b").unwrap().translation);
 }
 
@@ -381,6 +385,7 @@ fn translator_fake(r: &Rig, slow: bool) -> Arc<Fake> {
         bug: Bug::None,
         history_dir: r.dir.join("history"),
         asked: Mutex::new(vec![]),
+        thinking: Mutex::new(vec![]),
         events: Arc::new(Mutex::new(vec![])),
         running: Arc::new(AtomicBool::new(false)),
         stop_running: Arc::new(AtomicBool::new(false)),
@@ -548,7 +553,7 @@ async fn translate_models_route_lists_models_with_state_and_tiers() {
     };
     let j = get("/api/translate/models").await;
     let m = &j["models"].as_array().unwrap();
-    assert_eq!(m.len(), 3 + crate::translate_opus::MODELS.len(), "{j}");
+    assert_eq!(m.len(), 4 + crate::translate_opus::MODELS.len(), "{j}");
     // a71: the Opus-MT models come last, each with its own languages on each side
     let o = m.iter().find(|x| x["id"] == "opus-mt-en-pt").unwrap();
     assert!(o["seq2seq"] == true && o["installed"] == false && o["src_langs"] == json!(["en", "en-GB"]) && o["langs"] == json!(["pt-BR", "pt-PT"]) && o["weak_langs"].is_null());
@@ -561,6 +566,12 @@ async fn translate_models_route_lists_models_with_state_and_tiers() {
     assert!(m[2]["id"] == "hy-mt3-1.8b" && m[2]["seq2seq"] == false && m[2]["plain"] == true && m[2]["tiers"].is_null() && m[2]["tier_cutoff"].is_null());
     let has = |c: &str| m[2]["langs"].as_array().unwrap().iter().any(|l| l == c);
     assert!(has("pt-BR") && has("ht") && has("nb") && !has("yo") && !has("pap"));
+    // a74: TranslatePsy-AfriSLM is a chat model with its own languages and English on one side of every pair
+    assert!(m[3]["id"] == "afrislm-2b" && m[3]["seq2seq"] == false && m[3]["plain"] == false && m[3]["tiers"].is_null() && m[3]["opus"].is_null() && m[3]["src_langs"].is_null());
+    assert_eq!(m[3]["pivot"], json!(["en", "en-GB"]));
+    assert!(m[0]["pivot"].is_null() && m[1]["pivot"].is_null() && m[2]["pivot"].is_null() && o["pivot"].is_null(), "only that model has the rule");
+    let afri = |c: &str| m[3]["langs"].as_array().unwrap().iter().any(|l| l == c);
+    assert!(m[3]["langs"].as_array().unwrap().len() == 21 && afri("en") && afri("yo") && afri("om") && afri("wo") && afri("st") && !afri("pt-BR") && !afri("pap"));
     assert_eq!((m[0]["id"].as_str(), m[0]["installed"].as_bool()), (Some("translategemma-4b"), Some(false)));
     assert!(m[0]["size"].as_u64().unwrap() > 1_000_000_000);
     assert_eq!(m[0]["tiers"]["pt-BR"]["tier"], "well");
@@ -572,11 +583,12 @@ async fn translate_models_route_lists_models_with_state_and_tiers() {
     install_model(&r, "llama-3.2-1b.gguf");
     let j = get("/api/translate/models").await;
     let m = j["models"].as_array().unwrap();
-    assert_eq!(m.len(), 4 + crate::translate_opus::MODELS.len(), "{j}");
+    assert_eq!(m.len(), 5 + crate::translate_opus::MODELS.len(), "{j}");
     assert_eq!(m[0]["installed"], true);
     assert_eq!((m[1]["id"].as_str(), m[1]["installed"].as_bool()), (Some("madlad400-3b-mt"), Some(false)));
-    assert_eq!(m[3]["id"], "other-TranslateGemma-12b.gguf");
-    assert_eq!((m[3]["installed"].as_bool(), m[3]["seq2seq"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(m[4]["id"], "other-TranslateGemma-12b.gguf");
+    assert_eq!((m[4]["installed"].as_bool(), m[4]["seq2seq"].as_bool()), (Some(true), Some(false)));
+    assert!(m[4]["pivot"].is_null() && m[4]["langs"].is_null(), "a TranslateGemma file is not taken for the other family");
 }
 
 /// a64: an encoder-decoder model gets the plain text and the target in the role, never the written instruction of TranslateGemma.
@@ -659,6 +671,49 @@ async fn a70_hymt_the_route_sends_the_instruction_of_the_card() {
         assert_eq!(code, 200, "{body}");
         let want = "Translate the following text into Traditional Chinese. Note that you should only output the translated result without any additional explanation:\n\nHow are you?";
         assert_eq!(tf.asked.lock().unwrap().last().unwrap().0, vec![("user".to_string(), want.to_string())]);
+    })
+    .await
+    .expect("timed out");
+}
+
+/// a74: TranslatePsy-AfriSLM gets the system and the user message of its card with the thinking off; a pair without English, "detect" into English and
+/// a language it does not have never reach the engine. Another size of the family, installed by hand, is asked the same way; the other models keep
+/// their single message and their thinking switch untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a74_afri_the_route_sends_the_two_messages_of_the_card() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let _ram = RamGuard::roomy();
+        let r = rig(Bug::None).await;
+        let tf = translator_fake(&r, false);
+        install_model(&r, crate::catalog::find("afrislm-2b").unwrap().file);
+        let ask = |model: &str, source: &str, target: &str| json!({ "model": model, "source": source, "target": target, "text": " How are you? " });
+        for (s, t) in [("sw", "yo"), ("auto", "en"), ("en", "pt-BR"), ("pt-BR", "en"), ("en", "en-GB")] {
+            let (code, body) = translate(r.port, Some("t"), None, &ask("afrislm-2b", s, t)).await.unwrap();
+            assert!(code == 400 && body.contains(if t == "en-GB" { "err_tr_bad_request" } else { "err_tr_lang_model" }), "{s} to {t}: {code} {body}");
+        }
+        assert!(tf.asked.lock().unwrap().is_empty(), "a refused request reached the engine");
+        let system = |s: &str, t: &str| format!("You are a professional {s} to {t} translator. Your goal is to accurately convey the meaning and nuances of the original {s} text while adhering to {t} grammar, vocabulary, and cultural sensitivities. Produce only the {t} translation, without any additional explanations or commentary. ");
+        let user = |s: &str, t: &str| format!("Please translate the following {s} text into {t}: How are you?.\n\nTranslation:");
+        for (s, t, sn, tn) in [("auto", "yo", "English", "Yoruba"), ("en", "rw", "English", "Kinyarwanda"), ("om", "en", "Oromo", "English")] {
+            let (code, body) = translate(r.port, Some("t"), None, &ask("afrislm-2b", s, t)).await.unwrap();
+            assert_eq!(code, 200, "{s} to {t}: {body}");
+            let last = tf.asked.lock().unwrap().last().unwrap().clone();
+            assert_eq!(last.0, vec![("system".to_string(), system(sn, tn)), ("user".to_string(), user(sn, tn))], "{s} to {t}");
+            assert_eq!(last.1, Some(0.0), "temperature 0, as the card asks");
+            assert_eq!(tf.thinking.lock().unwrap().last().copied(), Some(Some(false)), "{s} to {t}: the thinking is off");
+        }
+        // another size of the family, put in the folder by hand
+        install_model(&r, "TranslatePsy-AfriSLM-0.8B-Q8_0.gguf");
+        let (code, body) = translate(r.port, Some("t"), None, &ask("TranslatePsy-AfriSLM-0.8B-Q8_0.gguf", "en", "zu")).await.unwrap();
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(tf.asked.lock().unwrap().last().unwrap().0.len(), 2);
+        assert_eq!(tf.thinking.lock().unwrap().last().copied(), Some(Some(false)));
+        // the other chat models keep one message and the default of the template
+        install_model(&r, crate::catalog::find("hy-mt3-1.8b").unwrap().file);
+        let (code, body) = translate(r.port, Some("t"), None, &ask("hy-mt3-1.8b", "auto", "sw")).await.unwrap();
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(tf.asked.lock().unwrap().last().unwrap().0.len(), 1);
+        assert_eq!(tf.thinking.lock().unwrap().last().copied(), Some(None));
     })
     .await
     .expect("timed out");

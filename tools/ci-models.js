@@ -41,6 +41,7 @@ const FAMILIES = [
   { id: "gemma3-1b", family: "Gemma 3", def: true },
   { id: "starcoder2-3b", family: "StarCoder2", def: true },
   { id: "phi-4-mini", family: "Phi-4-mini", def: true },
+  { id: "aion-1.0-2.3b", family: "Aion 1.0 Instruct 2.3B (aion: the Qwen3 layer with sliding and full layers; experimental, no golden yet)", def: false },
   { id: "granite-3.1-3b-moe", family: "Granite-MoE", def: true },
   { id: "olmoe-1b-7b", family: "OLMoE (4.2 GB: fits the disk; tight on the 7 GB macOS machine)", def: false },
   { id: "phi-3.5-mini", family: "Phi-3.5 mini", def: false },
@@ -73,6 +74,7 @@ const FAMILIES = [
   { id: "ministral-3-3b", family: "Ministral 3 3B (mistral3)", def: false },
   { id: "qwen3.5-2b", family: "Qwen 3.5 2B (Gated DeltaNet hybrid)", def: false },
   { id: "hy-mt3-1.8b", family: "Hy-MT3 1.8B (hunyuan-dense, translation)", def: false },
+  { id: "afrislm-2b", family: "TranslatePsy-AfriSLM 2B (a fine-tune of Qwen 3.5 2B, translation)", def: false },
   { id: "gemma4-e2b-qat", family: "Gemma 4 E2B QAT Q4_0 by Google (text only here)", def: false },
   { id: "qwen3vl-4b", family: "Qwen3-VL 4B (text only here)", def: false },
   { id: "ornith-1.5-9b", family: "Ornith 1.5 9B (Qwen 3.5 fine-tune; 5.8 GB)", def: false },
@@ -157,7 +159,7 @@ function compareTokens(g, r) {
   let maxd = 0;
   for (let i = 0; i < n; i++) {
     if (gt[i].k !== rt[i].k) { div = i; break; }
-    maxd = Math.max(maxd, Math.abs(gt[i].lp - rt[i].lp));
+    if (typeof gt[i].lp === "number" && typeof rt[i].lp === "number") maxd = Math.max(maxd, Math.abs(gt[i].lp - rt[i].lp)); // a key-only token of an alternate has no number
   }
   if (div === null && gt.length !== rt.length) div = n; // one of the two stopped earlier (end of text) and the other did not
   const out = { same: div === null, golden_tokens: gt.length, run_tokens: rt.length, first_divergence: div, max_abs_dlogprob_before: r4(maxd) };
@@ -196,17 +198,69 @@ const DRIFT = 0.01; // identical tokens but a log-probability that moved by more
 
 // All prompts of a run against the golden of the same file. Verdict: same / diverges late / diverges early (the first divergence of
 // the worst prompt: late = in the second half of the shorter continuation, early = in the first half).
-// A golden may carry `alternatives`: complete runs of the same file on another numerical family (the float summation order of the
-// non-AVX2 paths: Linux ARM64, macOS, x86 with BURITI_FORCE_GENERIC=1). A run that differs from the main golden but equals an alternative
-// token for token on every prompt is "same" and says which family it matched; anything else stays a finding. 2026-12-25.
+// A golden may carry `alternatives`: OTHER ACCEPTED ANSWERS of the same file, one per class of machines (the float summation order of the
+// non-AVX2 paths: Linux ARM64, macOS, x86 with BURITI_FORCE_GENERIC=1). A run that differs from the main golden but equals an alternate
+// token for token on every prompt is "same" and the report says "same as the accepted answer for <family>"; anything else stays a finding.
+// 2026-12-25; round a74 (2026-12-30) made the note and its facts mandatory. The same rules are in src/helpme/golden.rs (`alt_problems`):
+//   family     the class of machines, as the report prints it (for example "ARM64")
+//   machines   which machines gave this answer
+//   source     the run id or the day of the report it was taken from
+//   note       why it is accepted, in words
+//   threshold  a number above 0 and at most ALT_THRESHOLD_MAX: at the first token where the alternate leaves the main answer, the
+//              log-probability gap between the two choices (the smaller of what each side recorded) must be known, not negative, below it
+//   prompts    ONLY the prompts that differ need be listed: [{ id, tokens }]; a prompt that is not listed must equal the main answer.
+//              A token is its key ("5dd272b4") or the whole entry of the golden files ([key, logprob, [[key, logprob], ...]]).
+// An alternate is exact tokens, never a tolerance: the threshold decides whether the alternate may EXIST, not which runs match it.
+// An alternate that breaks a rule is REFUSED: never compared, and listed in `refused_alternatives`.
+const ALT_THRESHOLD_MAX = 0.5;
+const normTokens = (tokens) => (Array.isArray(tokens) ? tokens : []).map((t) => (typeof t === "string" ? { k: t, lp: null, top: [] } : Array.isArray(t) ? { k: t[0], lp: t[1], top: t[2] || [] } : t));
+function altProblems(golden, alt) {
+  if (!alt || typeof alt !== "object") return ["it is not an object"];
+  const bad = [];
+  const str = (x) => (typeof x === "string" ? x.trim() : "");
+  if (!str(alt.family)) bad.push("it does not name its class of machines (family)");
+  if (!str(alt.note)) bad.push("it has no note that says why it is accepted");
+  if (!str(alt.machines) || !str(alt.source)) bad.push("it does not say which machines gave it (machines) and in which run or on which day (source)");
+  if (!(typeof alt.threshold === "number" && alt.threshold > 0 && alt.threshold <= ALT_THRESHOLD_MAX)) bad.push("its threshold must be a number above 0 and at most " + ALT_THRESHOLD_MAX);
+  const ps = Array.isArray(alt.prompts) ? alt.prompts : [];
+  if (!ps.length) bad.push("it lists no prompt");
+  let differs = 0;
+  ps.forEach((p, i) => {
+    const id = p && p.id;
+    const m = ((golden && golden.prompts) || []).find((x) => x.id === id);
+    if (!m) { bad.push(`prompt '${id}' is not a prompt of this file`); return; }
+    if (ps.slice(0, i).some((q) => q && q.id === id)) bad.push(`prompt '${id}' is listed twice`);
+    const toks = normTokens(p.tokens);
+    if (!toks.length || toks.some((x) => !x || typeof x.k !== "string" || !x.k)) { bad.push(`prompt '${id}' has no tokens or an empty token`); return; }
+    const c = compareTokens({ tokens: normTokens(m.tokens) }, { tokens: toks });
+    if (c.same) return;
+    differs++;
+    const g = c.tie_gap;
+    if (typeof g !== "number") bad.push(`prompt '${id}' leaves the main answer at token ${c.first_divergence} and the gap between the two choices cannot be read (one answer ended there, or neither lists the other's token)`);
+    else if (!(g >= 0 && g < alt.threshold)) bad.push(`prompt '${id}' leaves the main answer at token ${c.first_divergence} with a gap of ${g.toFixed(4)}, which is not between 0 and its threshold ${alt.threshold}`);
+  });
+  if (!differs && ps.length && !bad.length) bad.push("it equals the main answer on every prompt it lists");
+  return bad;
+}
+// The prompts an alternate stands for: its own where it lists one, the main answer everywhere else.
+const altPrompts = (golden, alt) => (golden.prompts || []).map((m) => { const p = alt.prompts.find((x) => x.id === m.id); return p ? { ...p, tokens: normTokens(p.tokens) } : m; });
+// The words of the report for a run that equals an alternate.
+const altWords = (c) => `same as the accepted answer for ${c.matched_family} (machines: ${c.family_machines}; from: ${c.family_source}; where it leaves the main answer the gap between the two choices is below ${c.family_threshold}; ${c.family_note})`;
 function compareRun(golden, run, nTokens = 24) {
   const main = compareRunOne(golden, run, nTokens);
-  if (!golden || main.verdict === "same" || main.verdict === "could not compare" || !Array.isArray(golden.alternatives)) return main;
+  if (!golden || !Array.isArray(golden.alternatives) || !golden.alternatives.length) return main;
+  const refused = [];
+  let hit = null;
   for (const alt of golden.alternatives) {
-    const r = compareRunOne({ prompts: alt.prompts || [], recorded: golden.recorded }, run, nTokens);
-    if (r.verdict === "same") return { ...r, matched_family: alt.family || "alternative", family_note: alt.note || "", main_verdict: main.verdict, main_first_divergence: main.first_divergence };
+    const why = altProblems(golden, alt);
+    if (why.length) { refused.push(`${(alt && typeof alt.family === "string" && alt.family.trim()) || "(no family)"}: ${why[0]}`); continue; }
+    if (hit || main.verdict === "same" || main.verdict === "could not compare") continue;
+    const r = compareRunOne({ prompts: altPrompts(golden, alt), recorded: golden.recorded }, run, nTokens);
+    if (r.verdict === "same") hit = { ...r, matched_family: alt.family.trim(), family_note: alt.note.trim(), family_machines: alt.machines.trim(), family_source: alt.source.trim(), family_threshold: alt.threshold, main_verdict: main.verdict, main_first_divergence: main.first_divergence };
   }
-  return main;
+  const out = hit || main;
+  if (refused.length) out.refused_alternatives = refused;
+  return out;
 }
 
 function compareRunOne(golden, run, nTokens = 24) {
@@ -216,7 +270,10 @@ function compareRunOne(golden, run, nTokens = 24) {
     const gp = (golden.prompts || []).find((x) => x.id === rp.prompt_id);
     if (!gp) { prompts.push({ prompt_id: rp.prompt_id, error: "the golden has no such prompt" }); continue; }
     if (!rp.ok) { prompts.push({ prompt_id: rp.prompt_id, error: "the run failed: " + String(rp.error || "").slice(0, 120) }); continue; }
-    prompts.push({ prompt_id: rp.prompt_id, ...compareTokens(gp, rp) });
+    const one = compareTokens(gp, rp);
+    // the keys of a run that differs (hashes only): what `ci-models.js alt` needs to record it as another accepted answer
+    if (!one.same) one.run_keys = rp.tokens.map((x) => x.k).join(",");
+    prompts.push({ prompt_id: rp.prompt_id, ...one });
   }
   const diverged = prompts.filter((p) => p.first_divergence != null);
   const failed = prompts.filter((p) => p.error);
@@ -281,7 +338,7 @@ function findGolden(dir, sha) {
     const j = optJson(path.join(dir, f));
     if (j && j.schema === SCHEMA_GOLDEN && j.model && j.model.sha256 === sha) {
       // the file keeps one compact line per token, [key, logprob, [[key, logprob], ...]]
-      for (const p of [...(j.prompts || []), ...((j.alternatives || []).flatMap((a) => a.prompts || []))]) p.tokens = (p.tokens || []).map((t) => (Array.isArray(t) ? { k: t[0], lp: t[1], top: t[2] || [] } : t));
+      for (const p of [...(j.prompts || []), ...((Array.isArray(j.alternatives) ? j.alternatives : []).flatMap((a) => (a && Array.isArray(a.prompts) ? a.prompts : [])))]) if (p && typeof p === "object") p.tokens = normTokens(p.tokens);
       return j;
     }
   }
@@ -381,13 +438,15 @@ function renderModelsMd(L, m) {
     for (const l of r.cpu_path || []) L.push("- engine log: " + l);
     const c = r.comparison;
     if (c && c.status === "compared") {
-      if (c.matched_family) L.push(`- matched the alternative golden "${c.matched_family}" (the main golden differs at position ${c.main_first_divergence}): ${c.family_note}`);
+      if (c.matched_family) L.push(`- ${altWords(c)}; the main golden differs at position ${c.main_first_divergence}`);
+      for (const x of c.refused_alternatives || []) L.push("- an alternate of this golden was REFUSED and never compared (" + x + ")");
       L.push(`- golden recorded on ${c.golden_platform || "an unknown platform"}${c.golden_date ? " (" + c.golden_date + ")" : ""}; this run: ${r.platform}/${r.arch}`);
       L.push(`- prompts same ${c.prompts_same} of ${c.prompts_total}; first divergence ${c.first_divergence === null ? "none" : "position " + c.first_divergence}; max |dlogprob| before it ${c.max_abs_dlogprob_before}; diverged at a near-tie ${c.diverged_at_a_near_tie}${c.diverged_tie_unknown_sampler_adjusted ? ", tie unknown (sampler-adjusted, gap on raw logits) " + c.diverged_tie_unknown_sampler_adjusted : ""}; drift prompts ${c.drift_prompts}`);
       for (const p of c.prompts) {
         if (p.error) { L.push(`  - ${p.prompt_id}: ${p.error}`); continue; }
         if (p.same) { L.push(`  - ${p.prompt_id}: same ${p.run_tokens} tokens, max |dlogprob| ${p.max_abs_dlogprob_before}`); continue; }
         L.push(`  - ${p.prompt_id}: diverges at position ${p.first_divergence} of ${p.golden_tokens}/${p.run_tokens}; top-1 ${p.top1_differs ? "differs" : "n/a"}; the run's token was rank ${p.run_token_rank_in_golden_top === null || p.run_token_rank_in_golden_top === undefined ? "outside the top 5" : p.run_token_rank_in_golden_top} in the golden (gap ${p.golden_gap_top1_to_run_token}); ${p.sampler_adjusted ? "tie: unknown (gap on raw logits; SAMPLER-ADJUSTED, gap " + p.tie_gap + ": an emitted token is not the raw top-1, so the raw gap cannot tell a tie from a real difference)" : p.near_tie ? "NEAR-TIE (gap " + p.tie_gap + ")" : "not a near-tie" + (p.tie_gap != null ? " (gap " + p.tie_gap + ")" : "")}; max |dlogprob| before ${p.max_abs_dlogprob_before}`);
+        if (p.run_keys) L.push(`  - ${p.prompt_id}: keys of this run (to record it as another accepted answer: node tools/ci-models.js alt): ${p.run_keys}`);
       }
     }
     L.push("- token digests (compare these between jobs): " + (r.digests || []).map((d) => `${d.prompt_id} ${d.digest} (${d.tokens} tokens, ${d.finish || "?"}, ${JSON.stringify(d.excerpt_40 || "")})`).join("; "));
@@ -454,6 +513,9 @@ function checkAll(root = path.join(__dirname, "..")) {
       if (!p.tokens || !p.tokens.length) problems.push(`${f}: prompt ${p.id} has no tokens`);
       if ((p.excerpt_40 || "").length > 40) problems.push(`${f}: excerpt longer than 40 characters`);
     }
+    // every other accepted answer keeps the rules of altProblems (a note, the machines, the source, a gap below its threshold)
+    if (g.alternatives != null && !Array.isArray(g.alternatives)) problems.push(`${f}: alternatives is not a list`);
+    for (const a of Array.isArray(g.alternatives) ? g.alternatives : []) for (const why of altProblems(g, a)) problems.push(`${f}: alternate '${(a && a.family) || "(no family)"}': ${why}`);
   }
   const wf = path.join(root, ".github", "workflows", "validate-models.yml");
   if (fs.existsSync(wf)) problems.push(...checkWorkflow(fs.readFileSync(wf, "utf8")));
@@ -535,9 +597,76 @@ function cli(argv) {
     for (const p of r.problems) console.log("PROBLEM " + p);
     return r.problems.length ? 1 : 0;
   }
+  if (cmd === "alt") {
+    try { const r = altCommand(argv.slice(1)); for (const l of r.lines) console.log(l); return r.code; } catch (e) { console.error("refused: " + e.message); return 1; }
+  }
   if (cmd === "--self-test") return selfTest();
-  console.error("usage: node tools/ci-models.js matrix | entry <id> | format <label> | check | --self-test");
+  console.error("usage: node tools/ci-models.js matrix | entry <id> | format <label> | check | alt <golden.json> ... | --self-test");
   return 2;
+}
+
+// `node tools/ci-models.js alt <golden.json> --family <class> --machines <text> --source <run id or day> --note <why> --threshold <n>
+//        --prompt <id> --keys <k1,k2,...> [--prompt <id> --keys ...] [--write]`
+// Adds another accepted answer to a golden file from the KEYS a report printed for a run that differs ("keys of this run"). Nothing is
+// invented here: the gap at the token where the keys leave the main answer is read from the main answer's own list of choices, and the
+// alternate is refused unless it passes altProblems. Without --write it only says what it would do. The file keeps its layout (the text
+// before the alternate is not touched) and is parsed again before it is written.
+function altEntryText(alt) {
+  const q = JSON.stringify;
+  const ps = alt.prompts.map((p) => ` {"id": ${q(p.id)}, "tokens": ${q(p.tokens)}}`);
+  return ` {"family": ${q(alt.family)},\n  "machines": ${q(alt.machines)},\n  "source": ${q(alt.source)},\n  "threshold": ${q(alt.threshold)},\n  "note": ${q(alt.note)},\n  "prompts": [\n${ps.join(",\n")}\n ]}`;
+}
+function altInsert(raw, alt) {
+  const crlf = /\r\n/.test(raw);
+  const text = raw.replace(/\r\n/g, "\n").replace(/\s+$/, "");
+  const END = "\n ]\n}";
+  if (!text.endsWith(END)) throw new Error("the file does not end the way tools/models-run.js writes a golden");
+  const before = JSON.parse(text);
+  if (before.schema !== SCHEMA_GOLDEN) throw new Error("not a golden file");
+  const had = Array.isArray(before.alternatives) ? before.alternatives : [];
+  if (before.alternatives != null && !had.length) throw new Error("the file has an empty or malformed list of alternatives: fix it by hand first");
+  if (had.some((a) => a && String(a.family).trim().toLowerCase() === alt.family.trim().toLowerCase())) throw new Error(`the file already has an accepted answer for '${alt.family}'`);
+  const why = altProblems(before, alt);
+  if (why.length) throw new Error("this alternate would be refused: " + why.join("; "));
+  const body = text.slice(0, -END.length);
+  const out = (had.length ? body + ",\n" + altEntryText(alt) : body + "\n ],\n \"alternatives\": [\n" + altEntryText(alt)) + END + "\n";
+  const after = JSON.parse(out);
+  const strip = (j) => JSON.stringify({ ...j, alternatives: undefined });
+  if (strip(after) !== strip(before) || JSON.stringify(after.alternatives.slice(0, -1)) !== JSON.stringify(had) || JSON.stringify(after.alternatives[had.length]) !== JSON.stringify(alt)) throw new Error("the edit would change something else in the file: nothing written");
+  return crlf ? out.replace(/\n/g, "\r\n") : out;
+}
+function altCommand(argv) {
+  const file = argv[0];
+  if (!file || file.startsWith("--")) throw new Error("usage: alt <golden.json> --family .. --machines .. --source .. --note .. --threshold <n> --prompt <id> --keys <k1,k2,...> [--write]");
+  const alt = { family: "", machines: "", source: "", threshold: NaN, note: "", prompts: [] };
+  let write = false;
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i], v = argv[i + 1];
+    if (a === "--write") { write = true; continue; }
+    if (v === undefined) throw new Error(a + " needs a value");
+    i++;
+    if (a === "--family" || a === "--machines" || a === "--source" || a === "--note") alt[a.slice(2)] = v.trim();
+    else if (a === "--threshold") alt.threshold = Number(v);
+    else if (a === "--prompt") alt.prompts.push({ id: v, tokens: [] });
+    else if (a === "--keys") {
+      if (!alt.prompts.length || alt.prompts[alt.prompts.length - 1].tokens.length) throw new Error("--keys comes right after its --prompt");
+      const keys = v.split(",").map((s) => s.trim()).filter(Boolean);
+      if (!keys.length || keys.some((k) => !/^[0-9a-f]{8}$/.test(k))) throw new Error("--keys is a list of 8 hex digit token keys, as the report prints them");
+      alt.prompts[alt.prompts.length - 1].tokens = keys;
+    } else throw new Error("unknown option " + a);
+  }
+  const raw = fs.readFileSync(file, "utf8");
+  const out = altInsert(raw, alt);
+  const g = JSON.parse(raw);
+  const lines = [];
+  for (const p of alt.prompts) {
+    const m = g.prompts.find((x) => x.id === p.id);
+    const c = compareTokens({ tokens: normTokens(m.tokens) }, { tokens: normTokens(p.tokens) });
+    lines.push(`prompt '${p.id}': leaves the main answer at token ${c.first_divergence} of ${c.golden_tokens}/${c.run_tokens}; gap ${c.tie_gap} (read from the main answer's own choices), below the threshold ${alt.threshold}`);
+  }
+  if (write) { fs.writeFileSync(file, out); lines.push("written: " + path.basename(file) + " now has an accepted answer for '" + alt.family + "'"); }
+  else lines.push("not written (add --write): the alternate passes the rules");
+  return { code: 0, lines };
 }
 
 function selfTest() {
@@ -558,7 +687,9 @@ function selfTest() {
   assert.strictEqual(compareRun(null, run(keys)).verdict, "no golden");
   { // alternatives: a run equal to the second family is "same" and says so; a run equal to neither stays a finding
     const alt = keys.map((k, i) => (i === 20 ? "X" : k));
-    const g2 = { ...gold, alternatives: [{ family: "fam2", note: "n", prompts: [{ id: "p", tokens: mk(alt).tokens }] }] };
+    const near = { prompts: [{ id: "p", tokens: gold.prompts[0].tokens.map((x, i) => (i === 20 ? { ...x, top: [[x.k, x.lp], ["X", x.lp - 0.01]] } : x)) }] };
+    assert.ok(altProblems(gold, { family: "fam2", note: "n", machines: "m", source: "s", threshold: 0.05, prompts: [{ id: "p", tokens: alt }] }).length, "the gap at token 20 cannot be read: refused");
+    const g2 = { ...near, alternatives: [{ family: "fam2", note: "n", machines: "m", source: "s", threshold: 0.05, prompts: [{ id: "p", tokens: alt }] }] };
     const r2 = compareRun(g2, run(alt));
     assert.strictEqual(r2.verdict, "same");
     assert.strictEqual(r2.matched_family, "fam2");
@@ -575,6 +706,6 @@ function selfTest() {
 if (require.main === module) process.exitCode = cli(process.argv.slice(2));
 module.exports = {
   FAMILIES, DEFAULT_FORMATS, OSES, SCHEMA_GOLDEN, SCHEMA_RUN, SCHEMA_CONVERT, FIXTURES, NEAR_TIE, DRIFT,
-  planMatrix, keyOf, tokensOfChoice, digestOf, compareTokens, compareRun, findGolden, catalogEntries, loadCatalog, loadFormats, loadPrompts,
+  planMatrix, keyOf, tokensOfChoice, digestOf, compareTokens, compareRun, altProblems, altWords, altInsert, altCommand, normTokens, ALT_THRESHOLD_MAX, findGolden, catalogEntries, loadCatalog, loadFormats, loadPrompts,
   goldenCoverage, GOLDEN_SETS, buildModelsSection, renderModelsMd, phaseWhat, checkAll, checkProvenance, checkWorkflow, NOT_COVERED_MODELS,
 };

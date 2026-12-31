@@ -20,8 +20,18 @@
 //! STOP ends the child and removes the folder of the run and the (still empty) folder of the model. The driver does not look at a
 //! cancel while it learns the vocabulary or writes the token file: a pause or a stop asked then is obeyed when that phase ends (the
 //! child is killed after its grace time if the phase takes longer). A run that stopped by itself for low memory is a paused run.
-//! A paused run is kept only in memory: after a restart of the program it cannot be continued from the page (the next start cleans
-//! the folder).
+//!
+//! **After a restart of the program (round a74).** What the screen knows of an unfinished run is also kept on disk, in the folder of
+//! the run (`saved.rs`: `job.state`, written whole or not at all, with a checksum). It is written when the run starts, when its
+//! phase changes, at every step where the driver writes a checkpoint, at a sample, at a pause, at a failure that keeps its checkpoint
+//! and at a resume. The first request of a server looks at the disk ONCE (`restore_from_disk`): a paused run comes back paused, a
+//! failed one failed, and a run that was at work when the program died comes back as `interrupted`, never as running (its child died
+//! with the program: `child_guard`). The restored run shows the step of its CHECKPOINT (the place it continues from) and the curve
+//! up to there, and `resume` starts a child on the same folder. The run that continues gives the same bits as one that never stopped
+//! (the checkpoint holds the weights, the two moments, the step and the place in the data; the schedule and the samples are functions
+//! of the step and the seed; `run.rs`); the loss curve is only what was saved, for the eyes. A damaged state file is counted
+//! (`damaged` of the status) and left out, and never hides another run. One run is shown: the newest. A start still replaces the
+//! run that waits and cleans the work folders.
 //!
 //! **The result** is `<home>/tinytrain/models/<id>/tinytrain-<size>.gguf` with a `meta.json` beside it, in a NEW folder. It is NOT
 //! put among the chat models: the file has no chat template, and the chat would send it a layout it never saw.
@@ -49,6 +59,7 @@ use super::{
     child::ChildRunner,
     model::Layout,
     run::{checkpoint_path, estimate_memory, estimate_seconds, Plan, RunEnd, Spec, Update},
+    saved::{self, res_plant, Saved},
 };
 use crate::{errcode::coded, server::Shared};
 
@@ -198,7 +209,7 @@ pub(crate) fn runner_for(port: u16) -> Arc<dyn Runner> {
 // ------------------------------------------------------------------------------------------------ the job
 
 /// One sample of text written by the model during the run.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct SampleView {
     pub step: u64,
     /// the most likely token at every place
@@ -211,7 +222,8 @@ pub(crate) struct SampleView {
 #[derive(Serialize, Clone, Debug)]
 pub(crate) struct View {
     pub run: u64,
-    /// `starting`, `preparing`, `training`, `exporting` (these four: a child is at work), `paused`, `stopped`, `done` or `failed`
+    /// The state. An interrupted run is one that was at work when the program was closed or died, found on disk at the next start.
+    /// `starting`, `preparing`, `training`, `exporting` (these four: a child is at work), `paused`, `interrupted`, `stopped`, `done` or `failed`
     pub status: &'static str,
     /// the last phase the child told: `vocabulary`, `tokenizing`, `training`, `exporting`; empty before its first line
     pub phase: &'static str,
@@ -251,6 +263,8 @@ pub(crate) struct View {
     pub params: Option<u64>,
     pub bytes: Option<u64>,
     pub vocab: Option<u64>,
+    /// this run was found on disk after a restart of the program (and was not continued yet)
+    pub restored: bool,
 }
 
 /// A child is at work for a run in this state.
@@ -285,6 +299,8 @@ pub(crate) struct Job {
     spec: Spec,
     eval_every: u64,
     text_name: String,
+    /// the state file of the run is written at every step that is a multiple of this (the steps where the driver writes a checkpoint)
+    save_every: u64,
     view: Mutex<View>,
     cancel: AtomicBool,
     intent: AtomicU8,
@@ -294,10 +310,186 @@ static RUN_SEQ: AtomicU64 = AtomicU64::new(1);
 /// The job of each server (a server of the tests has its own port): the last one started; running, paused or finished.
 static ACTIVE: Mutex<Vec<(u16, Arc<Job>)>> = Mutex::new(Vec::new());
 
-/// Tests: a new server on a port that an earlier test used starts without the job of that test.
+/// The servers that already looked at the disk for a run of an earlier session, each with the number of state files it refused.
+static SCANNED: Mutex<Vec<(u16, u64)>> = Mutex::new(Vec::new());
+
+/// Tests: a new server on a port that an earlier test used starts without the job of that test. It is also how a test "restarts the
+/// program": the job in memory is forgotten and the next request looks at the disk again.
 #[cfg(test)]
 pub(crate) fn forget_port(port: u16) {
     ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(p, _)| *p != port);
+    SCANNED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(p, _)| *p != port);
+}
+
+/// Tests: the state file of the runs of a server is written every this many steps (the driver of a test writes its checkpoints
+/// more often than the sizes of the screen).
+#[cfg(test)]
+pub(crate) static TEST_SAVE_EVERY: Mutex<Vec<(u16, u64)>> = Mutex::new(Vec::new());
+
+/// Every how many steps the state file of a run of this plan is written: the steps where the driver writes a checkpoint.
+fn save_every_for(port: u16, plan: &Plan) -> u64 {
+    #[cfg(test)]
+    if let Some((_, n)) = TEST_SAVE_EVERY.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|(p, _)| *p == port) {
+        return (*n).max(1);
+    }
+    let _ = port;
+    plan.ckpt_every.max(1)
+}
+
+/// The state files this server refused when it looked at the disk.
+fn damaged_on(port: u16) -> u64 {
+    if res_plant(11) {
+        return 0;
+    }
+    SCANNED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| *p == port).map_or(0, |(_, n)| *n)
+}
+
+/// The run waits (no child is at work) and can be continued or discarded.
+fn is_waiting(v: &View) -> bool {
+    matches!(v.status, "paused" | "interrupted") || (v.status == "failed" && v.can_resume)
+}
+
+/// A job from a state file found on disk, as the screen shows it after a restart. `None` = nothing to show: the run had in fact
+/// finished (its model is there; the left-over work folder is removed).
+///
+/// The step and the curve are cut back to the step of the CHECKPOINT, because that is where the run continues: the steps after it
+/// are computed again. With no checkpoint the run starts again from its first step (it was still preparing the text), so nothing of
+/// the curve is kept. A checkpoint whose header does not read is left for the driver to refuse at the resume.
+pub(crate) fn job_from_saved(home: &Path, port: u16, s: Saved) -> Option<Job> {
+    let plan = Plan::by_name(&s.size)?;
+    let work = work_root(home).join(&s.id);
+    let model_dir = models_dir(home).join(&s.id);
+    if model_file(home, &s.id).is_some() {
+        let _ = std::fs::remove_dir_all(&work);
+        return None;
+    }
+    let out = model_dir.join(model_file_name(&plan.name));
+    // a model file without its description: the program died between the two; the continued run writes it again
+    let _ = std::fs::remove_file(&out);
+    let _ = std::fs::create_dir_all(&model_dir);
+    let ckpt = checkpoint_path(&work);
+    let has_ckpt = ckpt.is_file();
+    let status: &'static str = match s.status.as_str() {
+        "paused" => "paused",
+        "failed" => "failed",
+        // planted (2): a run whose child died with the program is shown as running
+        x if is_active(x) && res_plant(2) => "training",
+        x if is_active(x) || x == "interrupted" => "interrupted",
+        _ => return None,
+    };
+    let paused_for: Option<&'static str> = match (status, s.paused_for.as_deref()) {
+        ("paused", Some("memory")) => Some("memory"),
+        ("paused", Some("time")) => Some("time"),
+        ("paused", _) => Some("user"),
+        _ => None,
+    };
+    let (saved_step, total) = (s.step, s.steps);
+    let (mut step, mut loss, mut heldout) = (saved_step, s.loss, s.heldout);
+    let (mut curve, mut heldout_curve, mut samples) = (s.curve, s.heldout_curve, s.samples);
+    // planted (12): the header of the checkpoint is not read
+    let in_ckpt = if res_plant(12) { None } else { super::optim::checkpoint_step(&ckpt) };
+    let at = if has_ckpt { in_ckpt.unwrap_or(saved_step) } else { 0 };
+    if at != saved_step {
+        let k = at;
+        step = k.min(total);
+        curve.retain(|p| p.0 <= k);
+        heldout_curve.retain(|p| p.0 <= k);
+        samples.retain(|x| x.step <= k);
+        loss = curve.last().filter(|p| p.0 == k).map(|p| p.1);
+        heldout = heldout_curve.last().map(|p| p.1);
+    }
+    // planted (5): the curve is lost
+    if res_plant(5) {
+        curve.clear();
+        heldout_curve.clear();
+    }
+    // planted (8): the seed of the run is forgotten
+    let seed = if res_plant(8) { 1 } else { s.seed };
+    let text = PathBuf::from(&s.text);
+    let mut spec = Spec::new(&text, &work, &out, plan.clone());
+    spec.steps = total;
+    spec.seed = seed;
+    spec.min_free_mb = MIN_FREE_MB;
+    spec.threads = s.threads as usize;
+    Some(Job {
+        id: s.id,
+        home: home.to_path_buf(),
+        model_dir,
+        spec,
+        eval_every: plan.eval_every,
+        text_name: text.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        save_every: save_every_for(port, &plan),
+        view: Mutex::new(View {
+            run: RUN_SEQ.fetch_add(1, Ordering::SeqCst),
+            status,
+            phase: "",
+            phase_done: 0,
+            phase_total: 0,
+            wanted: None,
+            paused_for,
+            size: plan.name.clone(),
+            file: crate::recipes::display_path(&text),
+            name: s.name,
+            seed,
+            step,
+            steps: total,
+            loss,
+            heldout,
+            tokens_per_s: None,
+            eta_s: None,
+            curve,
+            heldout_curve,
+            stride: s.stride.max(1),
+            samples,
+            can_resume: status != "failed" || has_ckpt,
+            error: if status == "failed" { s.error } else { None },
+            model_id: None,
+            params: None,
+            bytes: None,
+            vocab: None,
+            restored: true,
+        }),
+        cancel: AtomicBool::new(false),
+        intent: AtomicU8::new(INTENT_NONE),
+    })
+}
+
+/// Looks at the disk ONCE per server for the run an earlier session of the program left, and puts the newest one in the slot of the
+/// server when the slot is empty. Reads the disk: call it from a blocking thread. Planted (1): the disk is never looked at.
+pub(crate) fn restore_from_disk(port: u16, home: &Path) {
+    {
+        let mut g = SCANNED.lock().unwrap_or_else(|e| e.into_inner());
+        if g.iter().any(|(p, _)| *p == port) {
+            return;
+        }
+        g.push((port, 0));
+    }
+    if res_plant(1) {
+        return;
+    }
+    let found = saved::scan(home);
+    if !found.damaged.is_empty() {
+        if let Some(row) = SCANNED.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|(p, _)| *p == port) {
+            row.1 = found.damaged.len() as u64;
+        }
+    }
+    for s in found.runs {
+        let Some(job) = job_from_saved(home, port, s) else { continue };
+        let mut g = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.iter().any(|(p, _)| *p == port) {
+            g.push((port, Arc::new(job)));
+        }
+        return;
+    }
+}
+
+/// The first request of a server looks at the disk (off the async threads); the later ones cost one lock.
+async fn restored(st: &Shared) -> Result<(), ApiErr> {
+    if SCANNED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(p, _)| *p == st.port) {
+        return Ok(());
+    }
+    let (port, home) = (st.port, st.paths.home.clone());
+    tokio::task::spawn_blocking(move || restore_from_disk(port, &home)).await.map_err(err500)
 }
 
 fn job_of(port: u16) -> Option<Arc<Job>> {
@@ -320,7 +512,7 @@ fn claim_slot(port: u16, job: &Arc<Job>) -> Result<Option<Arc<Job>>, ()> {
         if is_active(v.status) && !ts_plant(2) {
             return Err(());
         }
-        if v.status == "paused" || v.status == "failed" {
+        if matches!(v.status, "paused" | "failed" | "interrupted") {
             v.status = "stopped";
             v.can_resume = false;
         }
@@ -343,10 +535,43 @@ impl Job {
         &self.spec.work
     }
 
-    /// One line of the child.
+    /// What is kept on disk of this run, as it is now.
+    fn to_saved(&self) -> Saved {
+        self.edit(|v| Saved {
+            id: self.id.clone(),
+            status: v.status.to_string(),
+            paused_for: v.paused_for.map(str::to_string),
+            size: v.size.clone(),
+            text: self.spec.text.to_string_lossy().to_string(),
+            name: v.name.clone(),
+            seed: v.seed,
+            steps: v.steps,
+            threads: self.spec.threads as u64,
+            step: v.step.min(v.steps),
+            loss: v.loss.filter(|x| x.is_finite()),
+            heldout: v.heldout.filter(|x| x.is_finite()),
+            curve: v.curve.clone(),
+            heldout_curve: v.heldout_curve.clone(),
+            stride: v.stride.max(1),
+            samples: v.samples.clone(),
+            error: v.error.clone(),
+            updated: crate::history::now(),
+        })
+    }
+
+    /// Writes the state file of the run into its folder (whole or not at all, `saved::write`). A run whose folder is gone (stopped,
+    /// done) writes nothing. A failure to write is not a failure of the training: the run goes on, and only the restart loses it.
+    fn persist(&self) {
+        let _ = saved::write(self.work(), &self.to_saved());
+    }
+
+    /// One line of the child. The state file is written when the phase changes, at the steps where the driver wrote a checkpoint
+    /// (the line of a step comes after its checkpoint) and at a sample.
     fn apply(&self, u: &Update) {
-        self.edit(|v| match u {
+        let save = self.edit(|v| match u {
             Update::Phase { phase, done, total } => {
+                let new_phase = v.phase != *phase;
+                v.restored = false;
                 v.phase = *phase;
                 v.phase_done = *done;
                 v.phase_total = *total;
@@ -355,6 +580,7 @@ impl Job {
                     "exporting" => "exporting",
                     _ => "preparing",
                 };
+                new_phase
             }
             Update::Step(s) => {
                 v.status = "training";
@@ -378,6 +604,7 @@ impl Job {
                         v.heldout_curve.push((s.step, h));
                     }
                 }
+                s.step % self.save_every.max(1) == 0 || s.step >= s.total
             }
             Update::Sample { step, greedy, sampled } => {
                 v.samples.retain(|s| s.step < *step);
@@ -385,8 +612,12 @@ impl Job {
                 while v.samples.len() > MAX_SAMPLES {
                     v.samples.remove(0);
                 }
+                true
             }
         });
+        if save {
+            self.persist();
+        }
     }
 
     /// Removes what an unfinished run leaves: its work folder and the folder of the model. Planted (6): nothing is removed.
@@ -420,6 +651,10 @@ impl Job {
             v.eta_s = None;
             v.tokens_per_s = None;
         });
+        // planted (7): a pause leaves the state of a run at work on disk
+        if !res_plant(7) {
+            self.persist();
+        }
     }
 
     /// A run that failed keeps its folder when a checkpoint is there (the person may try to continue); otherwise nothing is left.
@@ -436,6 +671,9 @@ impl Job {
             v.eta_s = None;
             v.tokens_per_s = None;
         });
+        if keep {
+            self.persist();
+        }
     }
 }
 
@@ -668,6 +906,7 @@ pub(crate) static TEST_FOREIGN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
 async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<StartBody>) -> Result<Json<Value>, ApiErr> {
     owner(&headers)?;
+    restored(&st).await?;
     let (plan, steps) = plan_of(&b).map_err(bad)?;
     let (file, plan2) = (b.file.clone(), plan.clone());
     let text = tokio::task::spawn_blocking(move || check_text(&file, &plan2)).await.map_err(err500)?.map_err(bad)?;
@@ -702,6 +941,7 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Start
         spec,
         eval_every: plan.eval_every,
         text_name: text.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+        save_every: save_every_for(st.port, &plan),
         view: Mutex::new(View {
             run: RUN_SEQ.fetch_add(1, Ordering::SeqCst),
             status: "starting",
@@ -730,6 +970,7 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Start
             params: None,
             bytes: None,
             vocab: None,
+            restored: false,
         }),
         cancel: AtomicBool::new(false),
         intent: AtomicU8::new(INTENT_NONE),
@@ -750,7 +991,14 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Start
     }
     if !ts_plant(2) {
         let _ = std::fs::remove_dir_all(work_root(&job.home));
+        // the damaged state files went with the folders
+        if let Some(row) = SCANNED.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|(p, _)| *p == st.port) {
+            row.1 = 0;
+        }
     }
+    // from here on the run is on disk: a program that dies now finds it again as interrupted
+    let _ = std::fs::create_dir_all(job.work());
+    job.persist();
     let first = json!({ "run": view_json(&job) });
     if !launch(&job, runner_for(st.port), false) {
         job.settle_failed(failed_text("could not start the training thread"));
@@ -761,17 +1009,20 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Start
 
 async fn status(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
     owner(&headers)?;
+    restored(&st).await?;
     let run = job_of(st.port).map(|j| view_json(&j)).unwrap_or(Value::Null);
     let sizes = sizes_json();
     let home = st.paths.home.clone();
     let list = tokio::task::spawn_blocking(move || list_models(&home)).await.map_err(err500)?;
     Ok(Json(json!({
         "run": run, "sizes": sizes["sizes"], "cores": sizes["cores"], "limits": { "steps": [1, MAX_STEPS] }, "free_mb": free_mb(), "keep_free_mb": MIN_FREE_MB, "models": list,
+        "damaged": damaged_on(st.port),
     })))
 }
 
 async fn pause(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
     owner(&headers)?;
+    restored(&st).await?;
     let Some(j) = job_of(st.port) else { return Ok(Json(json!({ "run": null }))) };
     // a stop that was already asked for is not turned into a pause
     if is_active(j.status()) && j.intent.compare_exchange(INTENT_NONE, INTENT_PAUSE, Ordering::SeqCst, Ordering::SeqCst).is_ok() && !ts_plant(8) {
@@ -782,6 +1033,7 @@ async fn pause(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Valu
 
 async fn stop(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
     owner(&headers)?;
+    restored(&st).await?;
     let Some(j) = job_of(st.port) else { return Ok(Json(json!({ "run": null }))) };
     // decided under the lock of the state: either a child is at work (it is asked to end) or the run waits (its folders go now)
     let waiting = j.edit(|v| {
@@ -791,8 +1043,9 @@ async fn stop(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value
                 j.cancel.store(true, Ordering::SeqCst);
             }
             false
-        } else if v.status == "paused" || (v.status == "failed" && v.can_resume) {
+        } else if is_waiting(v) && !(v.status == "interrupted" && res_plant(10)) {
             v.status = "stopped";
+            v.restored = false;
             v.paused_for = None;
             v.can_resume = false;
             true
@@ -810,6 +1063,7 @@ async fn stop(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value
 async fn resume(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
     owner(&headers)?;
     let nothing = || bad(coded("err_tt_nothing", &[], "There is no paused training to continue."));
+    restored(&st).await?;
     let Some(j) = job_of(st.port) else { return Err(nothing()) };
     if is_active(j.status()) {
         // already at work (a pause that was asked for cannot be taken back: the child was told to end)
@@ -818,11 +1072,13 @@ async fn resume(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Val
     if foreign_busy(&st) {
         return Err(busy_other());
     }
-    let has_checkpoint = checkpoint_path(j.work()).is_file();
+    // planted (6): the checkpoint is not continued
+    let has_checkpoint = checkpoint_path(j.work()).is_file() && !res_plant(6);
     // taken under the lock of the state, so two requests cannot start two children
     let taken = j.edit(|v| {
-        if v.status == "paused" || (v.status == "failed" && v.can_resume) {
+        if is_waiting(v) {
             v.status = "starting";
+            v.restored = false;
             v.phase = "";
             v.paused_for = None;
             v.error = None;
@@ -836,6 +1092,9 @@ async fn resume(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Val
     }
     j.intent.store(INTENT_NONE, Ordering::SeqCst);
     j.cancel.store(false, Ordering::SeqCst);
+    // on disk the run is at work again: a program that dies now finds it as interrupted
+    let j2 = j.clone();
+    tokio::task::spawn_blocking(move || j2.persist()).await.map_err(err500)?;
     if !launch(&j, runner_for(st.port), has_checkpoint) {
         j.settle_failed(failed_text("could not start the training thread"));
         return Err(err500("could not start the training thread"));

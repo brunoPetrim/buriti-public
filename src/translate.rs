@@ -17,7 +17,8 @@
 //!
 //! a64: two kinds of model. The chat kind (TranslateGemma) gets a long written instruction; the `seq2seq` kind (MADLAD-400, an
 //! encoder-decoder, `src/native/seq2seq/`) gets the plain text and the target language, translates sentence by sentence and reports its
-//! progress (`buriti_progress`). Hy-MT3 (a70) is a chat model with the short instruction of its card (`translate_hymt`). `seq2seq::engine::TranslationEngine` picks the engine from the header of the file.
+//! progress (`buriti_progress`). Hy-MT3 (a70) is a chat model with the short instruction of its card (`translate_hymt`). TranslatePsy-AfriSLM (a74) is a chat
+//! model too, asked with the system and the user message of its card, only between English and its 19 African languages (`translate_afrislm`). `seq2seq::engine::TranslationEngine` picks the engine from the header of the file.
 
 use std::{
     collections::HashMap,
@@ -48,7 +49,7 @@ use crate::{
     errcode::coded,
     native::model::seq2seq,
     server::{active, Shared},
-    translate_hymt, translate_opus,
+    translate_afrislm, translate_hymt, translate_opus,
     translate_typed::{instruction, lang_name},
 };
 
@@ -100,6 +101,8 @@ pub struct TrModel {
     pub seq2seq: bool,
     /// Hy-MT3 (`translate_hymt`): a chat model with its own short instruction and its own list of languages
     pub hymt: bool,
+    /// TranslatePsy-AfriSLM (`translate_afrislm`): a chat model with a system message, English on one side of every pair
+    pub afri: bool,
     /// an Opus-MT model (`translate_opus`), with its own languages on each side
     pub opus: Option<&'static translate_opus::OpusModel>,
 }
@@ -120,7 +123,7 @@ fn is_madlad_file(name: &str) -> bool {
     l.ends_with(".gguf") && l.contains("madlad400") && l.contains("-mt")
 }
 
-/// Catalog entries with `translation: true` plus installed local files named `translategemma*`, `madlad400*-mt*` or `hy-mt3*` that no entry covers.
+/// Catalog entries with `translation: true` plus installed local files named `translategemma*`, `madlad400*-mt*`, `hy-mt3*` or `translatepsy-afrislm*` that no entry covers.
 pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
     let mut out: Vec<TrModel> = crate::catalog::CATALOG
         .iter()
@@ -135,6 +138,7 @@ pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
             key: e.id.to_string(),
             seq2seq: is_seq2seq_id(e.id),
             hymt: translate_hymt::is_id(e.id),
+            afri: translate_afrislm::is_id(e.id),
             opus: None,
         })
         .collect();
@@ -143,17 +147,18 @@ pub fn list_models(models_dir: &std::path::Path) -> Vec<TrModel> {
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().to_string();
-                let (madlad, hymt) = (is_madlad_file(&name), translate_hymt::is_file(&name));
-                ((is_translategemma_file(&name) || madlad || hymt) && !out.iter().any(|m| m.file == name)).then(|| TrModel {
+                let (madlad, hymt, afri) = (is_madlad_file(&name), translate_hymt::is_file(&name), translate_afrislm::is_file(&name));
+                ((is_translategemma_file(&name) || madlad || hymt || afri) && !out.iter().any(|m| m.file == name)).then(|| TrModel {
                     id: name.clone(),
                     name: name.clone(),
                     size: e.metadata().map(|m| m.len()).unwrap_or(0),
                     file: name,
                     installed: true,
                     desc: String::new(),
-                    key: if hymt { translate_hymt::ID } else if madlad { "madlad400-3b-mt" } else { "translategemma-4b" }.to_string(),
+                    key: if afri { translate_afrislm::ID } else if hymt { translate_hymt::ID } else if madlad { "madlad400-3b-mt" } else { "translategemma-4b" }.to_string(),
                     seq2seq: madlad,
                     hymt,
+                    afri,
                     opus: None,
                 })
             })
@@ -191,10 +196,12 @@ pub async fn models_handler(State(st): State<Shared>) -> Json<Value> {
             "tiers": crate::translate_tiers::table_json(&m.key), "tier_cutoff": if m.key == "translategemma-4b" { json!((f64::from(crate::translate_tiers::CUTOFF_4B) * 100.0).round() / 100.0) } else { Value::Null },
             // a64: what the page needs to know about the other kind (the languages it has; the ones probably learned without parallel text)
             "seq2seq": m.seq2seq, "plain": m.hymt,
+            // a74: the codes of the one language every pair of this model must have on one side (English), or null
+            "pivot": if m.afri { json!(translate_afrislm::ENGLISH) } else { Value::Null },
             "opus": m.opus.map(translate_opus::info),
             // the languages it reads, when they are not the ones it writes (`langs`)
             "src_langs": m.opus.map(|o| o.from),
-            "langs": if let Some(o) = m.opus { json!(o.to.iter().map(|l| l.0).collect::<Vec<_>>()) } else if m.seq2seq { json!(seq2seq::langs::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else if m.hymt { json!(translate_hymt::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else { Value::Null },
+            "langs": if let Some(o) = m.opus { json!(o.to.iter().map(|l| l.0).collect::<Vec<_>>()) } else if m.seq2seq { json!(seq2seq::langs::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else if m.hymt { json!(translate_hymt::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else if m.afri { json!(translate_afrislm::LANGS.iter().map(|l| l.0).collect::<Vec<_>>()) } else { Value::Null },
             "weak_langs": if m.seq2seq && m.opus.is_none() { json!(seq2seq::langs::NO_PARALLEL) } else { Value::Null } }))
         .collect();
     Json(json!({ "models": items, "max_chars": MAX_CHARS }))
@@ -312,14 +319,17 @@ pub async fn handler(State(st): State<Shared>, Json(body): Json<Value>) -> Resul
         (if ["err_tr_not_installed", "err_opus_not_installed"].contains(&code.as_str()) { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, e)
     })?;
     let beams = body.get("beams").and_then(Value::as_u64).map_or(if tm.opus.is_some() { translate_opus::BEAMS } else { 1 }, |b| b.clamp(1, seq2seq::run::MAX_BEAMS as u64) as usize);
-    let message = if let Some(o) = tm.opus {
-        translate_opus::message(o, &source, &target, &text, beams).map_err(bad)?
+    let messages = if let Some(o) = tm.opus {
+        vec![translate_opus::message(o, &source, &target, &text, beams).map_err(bad)?]
     } else if tm.seq2seq {
-        seq2seq_message(&source, &target, &text, beams).map_err(bad)?
+        vec![seq2seq_message(&source, &target, &text, beams).map_err(bad)?]
+    } else if tm.afri {
+        // a74: the only model with a system message; its thinking is turned off below
+        translate_afrislm::messages(&source, &target, &text).map_err(bad)?
     } else if tm.hymt {
-        ChatMsg { role: "user".into(), content: translate_hymt::prompt(&source, &target, &text).map_err(bad)? }
+        vec![ChatMsg { role: "user".into(), content: translate_hymt::prompt(&source, &target, &text).map_err(bad)? }]
     } else {
-        ChatMsg { role: "user".into(), content: build_prompt(&source, &target, &text).map_err(bad)? }
+        vec![ChatMsg { role: "user".into(), content: build_prompt(&source, &target, &text).map_err(bad)? }]
     };
     let max_tokens = body.get("max_tokens").and_then(Value::as_u64).map(|v| (v as u32).clamp(16, 8192));
 
@@ -346,11 +356,11 @@ pub async fn handler(State(st): State<Shared>, Json(body): Json<Value>) -> Resul
     };
 
     let req = ChatRequest {
-        messages: vec![message],
+        messages,
         temperature: Some(0.0),
         max_tokens,
         stop: vec![],
-        sampling: Default::default(),
+        sampling: if tm.afri { translate_afrislm::sampling() } else { Default::default() },
         images: vec![],
         audios: vec![],
         constraint: None,

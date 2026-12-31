@@ -24,6 +24,7 @@ pub(crate) mod npy;
 pub(crate) mod split;
 pub(crate) mod supertonic;
 pub(crate) mod types;
+pub(crate) mod vits; // single-language VITS voices: characters in, one graph (a74)
 pub(crate) mod vocab;
 pub(crate) mod voices;
 pub(crate) mod wav;
@@ -40,6 +41,8 @@ mod npy_tests;
 mod split_tests;
 #[cfg(test)]
 mod supertonic_tests;
+#[cfg(test)]
+mod vits_tests;
 #[cfg(test)]
 mod vocab_tests;
 #[cfg(test)]

@@ -1774,6 +1774,14 @@ fn real_cfg(g: &Gguf) -> Result<(Cfg, usize, usize), String> {
     if x.fused_gate_up && !g.tensors.contains_key("blk.0.ffn_up.weight") {
         return Err("the feed-forward matrices are missing".into());
     }
+    // a74: two things the own engine now reads in `llama` files and the trainer's forward pass does not have: the biases of the attention output
+    // and of the feed-forward matrices (Granite Code) and the older linear RoPE factor `rope.scale_linear` (DeepSeek-Coder)
+    if arch == "llama" && ["attn_output.bias", "ffn_gate.bias", "ffn_up.bias", "ffn_down.bias"].iter().any(|t| g.tensors.contains_key(&format!("blk.0.{t}"))) {
+        return Err("a model with a bias on the attention output or on the feed-forward matrices is not covered by the trainer".into());
+    }
+    if arch == "llama" && g.f64(&key("rope.scale_linear")).is_some() && g.f64(&key("rope.scaling.factor")).is_none() {
+        return Err("the older linear RoPE factor (rope.scale_linear) is not covered by the trainer".into());
+    }
     let c = Cfg {
         d,
         nh,

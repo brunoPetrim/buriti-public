@@ -37,6 +37,7 @@ pub(crate) mod ops_nn;
 pub(crate) mod ops_seq;
 pub(crate) mod ops_stft; // STFT and NonZero for the Kokoro graph (a71)
 pub(crate) mod ops_tts;
+pub(crate) mod ops_vits; // Ceil, GatherND, GatherElements, ReduceL2 for the single-language VITS voices (a74)
 pub(crate) mod proto;
 pub(crate) mod session;
 pub(crate) mod tensor;
@@ -61,6 +62,8 @@ mod ops_seg_tests;
 mod ops_stft_tests;
 #[cfg(test)]
 mod ops_tts_tests;
+#[cfg(test)]
+mod ops_vits_tests;
 
 pub use session::Session;
 pub use types::{IoSpec, Tensor, TensorData};

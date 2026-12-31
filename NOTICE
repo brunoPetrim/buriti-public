@@ -14,3 +14,8 @@ src/tts/g2p/zh.rs, zh_norm.rs, zh_sandhi.rs and zh_symbols.rs are a rewrite in R
 (https://github.com/hexgrad/misaki, Apache License 2.0), which adapts PaddleSpeech
 (https://github.com/PaddlePaddle/PaddleSpeech, Apache License 2.0),
 Copyright (c) 2021 PaddlePaddle Authors. All Rights Reserved.
+
+src/native/tinyasr/ is written in Rust from the TinyASR library (https://github.com/dkaraush/tinyasr, Apache License 2.0)
+and from the exporter of its model repository (https://huggingface.co/TelegramMessenger/TinyASR, Apache License 2.0), by
+their authors; the encoder they describe is the Zipformer of icefall (https://github.com/k2-fsa/icefall, Apache License 2.0).
+tools/ci-tinyasr/probe.rs is appended to a copy of that library in the comparison workflow only.

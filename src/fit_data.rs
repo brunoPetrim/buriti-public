@@ -93,6 +93,9 @@ pub const ROWS: &[Row] = &[
     hybrid(r("qwen3.5-0.8b", "qwen35", 24, 2, 256, 262144, "header"), 6, 20_201_472),
     // same layout as the 0.8B (24 layers, 6 with KV, 16 value heads): the same 20,201,472 bytes of state; hidden 2048
     hybrid(r("qwen3.5-2b", "qwen35", 24, 2, 256, 262144, "header"), 6, 20_201_472),
+    // a74: TranslatePsy-AfriSLM 2B, a full fine-tune of Qwen 3.5 2B (architecture and context from the Hugging Face API; layers and heads are the ones of its
+    // base, NOT read from its own header)
+    hybrid(r("afrislm-2b", "qwen35", 24, 2, 256, 262144, "config"), 6, 20_201_472),
     // read from the real headers on 2026-12-15 (the five models validated against llama.cpp on 2026-12-14, D248): 8 of the 32 layers of the Qwen3.5 4B and 9B keep a
     // cache (4 KV heads of 256), the other 24 a recurrent state
     hybrid(r("qwen3.5-4b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
@@ -132,6 +135,8 @@ pub const ROWS: &[Row] = &[
     r("granite-4.2-3b", "granite", 40, 8, 64, 131072, "header"),
     r("granite-4.2-8b", "granite", 40, 8, 128, 131072, "header"),
     r("smollm3-3b", "smollm3", 36, 4, 128, 65536, "header"),
+    // a74, llama.cpp only (header of the maker's Q4_K_M): 36 layers, 8 KV heads; 12 full layers with heads of 256 and 24 sliding layers (window 1025) with
+    // heads of 64. K+V elements per token: 12 x 8 x 512 and 24 x 8 x 128
     // A28: 22 weight sets run twice, so 44 layers keep a KV cache (header: block_count 22, num_loops 2, 8 kv heads of 128)
     r("nanbeige4.3-3b", "nanbeige", 44, 8, 128, 524288, "header"),
     // A21 (Liquid LFM2.5 and LFM3, header numbers read from the real Q4_K_M files): the gated short-convolution layers keep a state and no KV cache. LFM2.5-1.2B: 16 layers,
@@ -174,6 +179,9 @@ pub const ROWS: &[Row] = &[
     r("phi-3.1-mini", "phi3", 32, 32, 96, 4096, "header"),
     r("phi-3.5-mini", "phi3", 32, 32, 96, 131072, "header"),
     r("phi-4-mini", "phi3", 32, 8, 128, 131072, "header"),
+    // a74 (header of the published Q4_K_M, read by range requests): 28 layers, 8 KV heads of 128; 21 layers slide (window 2048), but the own engine keeps the
+    // whole cache for them, as for Mellum, so no window here
+    r("aion-1.0-2.3b", "aion", 28, 8, 128, 32768, "header"),
     r("phi-4", "phi3", 40, 10, 128, 16384, "header"),
     r("starcoder2-3b", "starcoder2", 30, 2, 128, 16384, "header"),
     r("starcoder2-15b-instruct", "starcoder2", 40, 4, 128, 16384, "header"),

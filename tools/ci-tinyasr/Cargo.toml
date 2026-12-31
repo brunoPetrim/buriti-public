@@ -1,0 +1,15 @@
+# The small program that .github/workflows/compare-tinyasr.yml builds in a throw-away machine to ask the TinyASR library
+# (dkaraush/tinyasr, Apache-2.0) for its tokens and its encoder output. It is never built on a developer machine and is no
+# part of Buriti: tools/ci-tinyasr.js copies this folder beside the checked sources of the library (`../upstream`) first.
+# The library has no dependency and no lock file, so nothing comes from a registry: the build runs with --offline.
+[package]
+name = "buriti-ci-tinyasr"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tinyasr = { path = "../upstream" }
+
+[profile.release]
+opt-level = 3

@@ -40,17 +40,34 @@ pub struct Golden {
     pub platform: String,
     pub date: String,
     pub prompts: Vec<GPrompt>,
-    /// Complete runs of the same file on another numerical family (the float summation order of the non-AVX2 paths); see `compare_run_family`.
+    /// Other accepted answers of the same file, one per class of machines (the float summation order of the non-AVX2 paths, ARM64...); see
+    /// `compare_run_family`. Only the ones that passed `alt_problems` are here.
     pub alternatives: Vec<Alt>,
+    /// The alternates of the file that were REFUSED (no note, no machines, no source, a gap that is not below the stated threshold...):
+    /// "<family>: <why>". They are never compared with a run.
+    pub refused: Vec<String>,
 }
 
-/// A second accepted result of the same file: every prompt, as recorded on another numerical family.
+/// Another accepted answer of the same file, for one class of machines (round a74 made the note and its facts mandatory).
+/// It is EXACT tokens, never a tolerance. `prompts` holds the prompts that differ from the main answer; a prompt it does not list must
+/// equal the main answer. A token is its key alone or the whole entry of the golden files.
 #[derive(Clone, Debug)]
 pub struct Alt {
+    /// the class of machines, as the report prints it: "same as the accepted answer for ARM64"
     pub family: String,
+    /// why it is accepted, in words
     pub note: String,
+    /// which machines gave it
+    pub machines: String,
+    /// the run id or the date of the report it was taken from
+    pub source: String,
+    /// at the first token where it leaves the main answer, the log-probability gap between the two choices must be below this
+    pub threshold: f64,
     pub prompts: Vec<GPrompt>,
 }
+
+/// No alternate may state a threshold above this: beyond it the two choices are not close in any sense.
+pub const ALT_THRESHOLD_MAX: f64 = 0.5;
 
 #[derive(Clone, Debug)]
 pub struct FixedPrompt {
@@ -88,10 +105,14 @@ fn parse_prompts(list: &Value) -> Option<Vec<GPrompt>> {
                 .as_array()
                 .map(|a| {
                     a.iter()
-                        .map(|t| Tok {
-                            k: t[0].as_str().unwrap_or("").to_string(),
-                            lp: t[1].as_f64().unwrap_or(0.0),
-                            top: t[2].as_array().map(|x| x.iter().map(|e| (e[0].as_str().unwrap_or("").to_string(), e[1].as_f64().unwrap_or(0.0))).collect()).unwrap_or_default(),
+                        .map(|t| match t.as_str() {
+                            // the key alone (an alternate taken from a report that only lists the keys): no number to compare
+                            Some(k) => Tok { k: k.to_string(), lp: f64::NAN, top: vec![] },
+                            None => Tok {
+                                k: t[0].as_str().unwrap_or("").to_string(),
+                                lp: t[1].as_f64().unwrap_or(0.0),
+                                top: t[2].as_array().map(|x| x.iter().map(|e| (e[0].as_str().unwrap_or("").to_string(), e[1].as_f64().unwrap_or(0.0))).collect()).unwrap_or_default(),
+                            },
                         })
                         .collect()
                 })
@@ -103,10 +124,16 @@ fn parse_prompts(list: &Value) -> Option<Vec<GPrompt>> {
 fn parse(v: &Value) -> Option<Golden> {
     let m = &v["model"];
     let prompts = parse_prompts(&v["prompts"])?;
-    let alternatives = v["alternatives"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|x| Some(Alt { family: x["family"].as_str()?.to_string(), note: x["note"].as_str().unwrap_or("").to_string(), prompts: parse_prompts(&x["prompts"])? })).collect())
-        .unwrap_or_default();
+    let (mut alternatives, mut refused) = (vec![], vec![]);
+    for x in v["alternatives"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        let s = |k: &str| x[k].as_str().unwrap_or("").trim().to_string();
+        let alt = Alt { family: s("family"), note: s("note"), machines: s("machines"), source: s("source"), threshold: x["threshold"].as_f64().unwrap_or(f64::NAN), prompts: parse_prompts(&x["prompts"]).unwrap_or_default() };
+        let first = alt_problems(&prompts, &alt).into_iter().next();
+        match first {
+            None => alternatives.push(alt),
+            Some(why) => refused.push(format!("{}: {why}", if alt.family.is_empty() { "(no family)" } else { alt.family.as_str() })),
+        }
+    }
     Some(Golden {
         label: m["label"].as_str()?.to_string(),
         file: m["file"].as_str().unwrap_or("").to_string(),
@@ -116,6 +143,7 @@ fn parse(v: &Value) -> Option<Golden> {
         date: v["recorded"]["date"].as_str().unwrap_or("").to_string(),
         prompts,
         alternatives,
+        refused,
     })
 }
 
@@ -260,22 +288,91 @@ pub fn compare_run(golden: &Golden, runs: &[(String, Vec<Tok>)], n_tokens: usize
     (cmps, v)
 }
 
-/// Like `compare_run`, and when the main golden does not match it tries the alternatives of the file: a run that equals one of them on EVERY
-/// prompt is `same` and the alternative is returned (2026-12-25: Linux ARM64 and macOS flip a near-tie of Qwen3 0.6B that x86 AVX2 does not).
-/// A run that equals none of them keeps the verdict of the main golden, so a real regression is still a finding.
+/// What is wrong with an alternate of a golden whose main answer is `main` (empty = it may be used). The rules (round a74):
+/// a family, a note, the machines and the source are all there; the threshold is a number above 0 and not above `ALT_THRESHOLD_MAX`;
+/// every prompt it lists is a prompt of the file, once, with tokens; at least one differs from the main answer; and where one differs,
+/// both answers have a token at that place and the log-probability gap between the two choices (the smaller of what each side recorded,
+/// as in `compare_tokens`) is known, not negative (a negative gap is a sampler decision, not a tie) and below the threshold.
+pub fn alt_problems(main: &[GPrompt], alt: &Alt) -> Vec<String> {
+    let mut bad = vec![];
+    if alt.family.is_empty() {
+        bad.push("it does not name its class of machines (family)".to_string());
+    }
+    if alt.note.is_empty() && !plant_alt(1) {
+        bad.push("it has no note that says why it is accepted".to_string());
+    }
+    if (alt.machines.is_empty() || alt.source.is_empty()) && !plant_alt(2) {
+        bad.push("it does not say which machines gave it (machines) and in which run or on which day (source)".to_string());
+    }
+    if !(alt.threshold > 0.0 && alt.threshold <= ALT_THRESHOLD_MAX) && !plant_alt(7) {
+        bad.push(format!("its threshold must be a number above 0 and at most {ALT_THRESHOLD_MAX}"));
+    }
+    if alt.prompts.is_empty() {
+        bad.push("it lists no prompt".to_string());
+    }
+    let mut differs = 0;
+    for (i, p) in alt.prompts.iter().enumerate() {
+        let Some(m) = main.iter().find(|m| m.id == p.id) else {
+            bad.push(format!("prompt '{}' is not a prompt of this file", p.id));
+            continue;
+        };
+        if alt.prompts[..i].iter().any(|q| q.id == p.id) {
+            bad.push(format!("prompt '{}' is listed twice", p.id));
+        }
+        if p.tokens.is_empty() || p.tokens.iter().any(|t| t.k.is_empty()) {
+            bad.push(format!("prompt '{}' has no tokens or an empty token", p.id));
+            continue;
+        }
+        let c = compare_tokens(&p.id, &m.tokens, &p.tokens);
+        if c.first_divergence.is_none() {
+            continue;
+        }
+        differs += 1;
+        if plant_alt(3) {
+            continue;
+        }
+        match c.gap {
+            Some(g) if g >= 0.0 && g < alt.threshold => {}
+            Some(g) => bad.push(format!("prompt '{}' leaves the main answer at token {} with a gap of {g:.4}, which is not between 0 and its threshold {}", p.id, c.first_divergence.unwrap_or(0), alt.threshold)),
+            None => bad.push(format!("prompt '{}' leaves the main answer at token {} and the gap between the two choices cannot be read (one answer ended there, or neither lists the other's token)", p.id, c.first_divergence.unwrap_or(0))),
+        }
+    }
+    if differs == 0 && !alt.prompts.is_empty() && bad.is_empty() {
+        bad.push("it equals the main answer on every prompt it lists".to_string());
+    }
+    bad
+}
+
+/// The prompts an alternate stands for: its own where it lists one, the main answer everywhere else.
+fn alt_prompts(golden: &Golden, alt: &Alt) -> Vec<GPrompt> {
+    golden.prompts.iter().filter_map(|m| alt.prompts.iter().find(|p| p.id == m.id).or(if plant_alt(4) { None } else { Some(m) }).cloned()).collect()
+}
+
+/// Like `compare_run`, and when the main golden does not match it tries the other accepted answers of the file: a run that equals one of
+/// them token for token on EVERY prompt is `same` and the alternate is returned (2026-12-25: Linux ARM64 and macOS flip a near-tie of
+/// Qwen3 0.6B that x86 AVX2 does not). A run that equals none of them keeps the verdict of the main golden, so a real regression is still a
+/// finding. Never a tolerance: the gap rule of `alt_problems` decides which alternates exist, not which runs match them.
 pub fn compare_run_family<'a>(golden: &'a Golden, runs: &[(String, Vec<Tok>)], n_tokens: usize) -> (Vec<PromptCmp>, &'static str, Option<&'a Alt>) {
     let (cmps, v) = compare_run(golden, runs, n_tokens);
     if v == "same" || cmps.is_empty() || plant_family(1) {
         return (cmps, v, None);
     }
     for alt in &golden.alternatives {
-        let (c2, v2) = compare_prompts(&alt.prompts, runs, n_tokens);
-        // every prompt of the run must be covered by the alternative, or a missing prompt would count as a match
-        if v2 == "same" && !c2.is_empty() && c2.len() == cmps.len() {
-            return (c2, v2, Some(alt));
+        let (c2, v2) = compare_prompts(&alt_prompts(golden, alt), runs, n_tokens);
+        // every prompt of the run must be covered, or a missing prompt would count as a match
+        if (v2 == "same" || (plant_alt(5) && v2 == "diverges late")) && !c2.is_empty() && (c2.len() == cmps.len() || plant_alt(4)) {
+            return (c2, "same", Some(alt));
         }
     }
     (cmps, v, None)
+}
+
+/// The words of the report for a run that equals an alternate: which class of machines, where it came from and why it is accepted.
+pub fn family_words(alt: &Alt) -> String {
+    if plant_alt(6) {
+        return "same as the golden".to_string();
+    }
+    format!("same as the accepted answer for {} (machines: {}; from: {}; where it leaves the main answer the gap between the two choices is below {}; {})", alt.family, alt.machines, alt.source, alt.threshold, alt.note)
 }
 
 fn compare_prompts(prompts: &[GPrompt], runs: &[(String, Vec<Tok>)], n_tokens: usize) -> (Vec<PromptCmp>, &'static str) {
@@ -288,3 +385,14 @@ fn compare_prompts(prompts: &[GPrompt], runs: &[(String, Vec<Tok>)], n_tokens: u
 fn plant_family(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_A56_FAMILY").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
+
+/// Test-only, `BURITI_PLANT_A74_ALTGOLD=<n>`: 1 an alternate without a note is used, 2 one without machines or source is used, 3 the gap
+/// where it leaves the main answer is not checked, 4 a prompt the alternate does not list counts as matching, 5 a run that leaves the
+/// alternate in its second half still matches it, 6 the report does not name the class of machines, 7 any threshold is taken.
+fn plant_alt(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A74_ALTGOLD").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+#[cfg(test)]
+#[path = "golden_alt_tests.rs"]
+mod alt_tests;

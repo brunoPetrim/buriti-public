@@ -50,6 +50,8 @@ pub(super) const RAW: &[(&str, &str)] = &[
     ("golden-sea-lion-v5-e2b-f526c36f5df7.json", include_str!("../../tools/fixtures/models/golden-sea-lion-v5-e2b-f526c36f5df7.json")),
     ("golden-nemotron-3-nano-4b-be5d9a656a51.json", include_str!("../../tools/fixtures/models/golden-nemotron-3-nano-4b-be5d9a656a51.json")),
     ("golden-occ-4b-75302914f86f.json", include_str!("../../tools/fixtures/models/golden-occ-4b-75302914f86f.json")),
+    ("golden-afrislm-2b-fc2a80532e58.json", include_str!("../../tools/fixtures/models/golden-afrislm-2b-fc2a80532e58.json")),
+    ("golden-aion-1.0-2.3b-4bb0c3055540.json", include_str!("../../tools/fixtures/models/golden-aion-1.0-2.3b-4bb0c3055540.json")),
     ("golden-smollm3-3b-8334b850b7bd.json", include_str!("../../tools/fixtures/models/golden-smollm3-3b-8334b850b7bd.json")),
     ("golden-starcoder2-3b-d8fb39287a46.json", include_str!("../../tools/fixtures/models/golden-starcoder2-3b-d8fb39287a46.json")),
     ("golden-ternary-bonsai-2-2b-c2893fa6f951.json", include_str!("../../tools/fixtures/models/golden-ternary-bonsai-2-2b-c2893fa6f951.json")),

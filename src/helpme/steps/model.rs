@@ -195,12 +195,14 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
                     if let Some((_, toks)) = runs.iter().find(|(id, _)| id == &c.prompt_id) {
                         // hashes and numbers only (no text of the answer): what `tools/fixtures/models/*.json` keeps for an accepted result
                         j.line("models", &format!("{}: run of prompt '{}', to record it as an accepted result: {}", m.name, c.prompt_id, golden::run_json(toks)));
+                        // the same run as keys only: short enough to survive the cut of a CI notice (`node tools/ci-models.js alt` takes it)
+                        j.line("models", &format!("{}: keys of prompt '{}' in this run: {}", m.name, c.prompt_id, toks.iter().map(|t| t.k.as_str()).collect::<Vec<_>>().join(",")));
                     }
                 }
             }
             let st = if verdict == "same" { Status::Pass } else { Status::Finding };
             let detail = match family {
-                Some(a) => format!("{verdict}, matching the second accepted result '{}' of this file ({}); the main golden was recorded on {} on {}", a.family, a.note, gd.platform, gd.date),
+                Some(a) => format!("{}; the main golden was recorded on {} on {}", golden::family_words(a), gd.platform, gd.date),
                 None => format!("{verdict} (golden recorded on {} on {} with the same file)", gd.platform, gd.date),
             };
             j.item("models", st, "golden comparison", &detail, g);

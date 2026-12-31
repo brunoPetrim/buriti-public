@@ -11,6 +11,11 @@
 // does not change, and "Measure again" asks for a new one (`fresh=1`).
 // Accessibility: native <details>, a real <button>, a real table with column headers, results as text; the summary is announced only after a press
 // of the button (never when the box opens by itself), and the page is built with h() and textContent only.
+// Round a74, the ACTIVATIONS: a second button, "Measure the activations (runs the model)". POST /api/lowprec/activations starts a child process
+// that runs the chosen model on one short sentence four times (twice as it is, once with the input of every matrix product rounded to E4M3, once to
+// E5M2) and answers with the change of the scores of the next token (`act::to_json`, src/lowprec/act.rs). It is an emulation and is slower than a
+// normal run: the page says so, and says that the number is one sample and is not added to the number about the weights. It runs ONLY on a press
+// of that button, never when the box opens.
 // The English texts below are the fallback until the translations arrive (t() answers with the key when a text is missing).
 (function () {
   "use strict";
@@ -52,6 +57,31 @@
     lowp_busy: "Another measurement is running. Try again in a moment.",
     lowp_failed: "The weights could not be read.",
     dsh_go_low: "Show what 8-bit floating point would cost for your model",
+    lowp_act_what: "The numbers above are about the stored weights. The numbers that flow through the model while it answers (the activations) can be rounded to FP8 too. The button below runs the chosen model on one short sentence four times: twice as it is, once with the input of every matrix product rounded to E4M3 and once to E5M2. Then it compares the scores the model gives to the next word.",
+    lowp_act_slow: "This is an emulation: the processor has no FP8 arithmetic, so the rounded runs are slower than a normal one and say nothing about speed. The model is loaded a second time, in a separate process, and nothing in the chat changes. It can take from a few seconds to a few minutes.",
+    lowp_act_run: "Measure the activations (runs the model)",
+    lowp_act_running: "Running the model on one sentence, four times. This can take a few minutes.",
+    lowp_act_done: "{model} read the sentence \"{prompt}\" ({tokens} tokens). Every {group} values of an input shared one scale and were rounded to the format.",
+    lowp_act_row_same: "{layout}: the scores of the next word moved by {mean} on average and by {max} at most; the ten most likely words moved by {top10} in log-probability. The first choice stayed the same.",
+    lowp_act_row_changed: "{layout}: the scores of the next word moved by {mean} on average and by {max} at most; the ten most likely words moved by {top10} in log-probability. The first choice changed.",
+    lowp_act_int8: "After the rounding the engine did what it always does with an input (for a quantized file: 8-bit integers per block). The weights stayed as the file stores them, so this is a separate measurement from the one about the weights; the two are not added.",
+    lowp_act_float: "This run kept the activations in floating point (a diagnostic setting), so the change comes from the FP8 rounding alone. The weights stayed as the file stores them, so this is a separate measurement from the one about the weights; the two are not added.",
+    lowp_act_repeat_ok: "The two normal runs gave exactly the same scores, so the changes above come from the rounding.",
+    lowp_act_repeat_bad: "The two normal runs differed by {x}: a change of that size is noise, not an effect of the rounding.",
+    lowp_act_sample: "One sentence is one sample: it shows the size of the effect on this model, not how good its answers would be. {products} matrix products had their input rounded. Time: {ms} ms.",
+    lowp_act_caption: "Change of the scores of the next word with rounded activations",
+    lowp_act_th_layout: "Format",
+    lowp_act_th_max: "Largest change",
+    lowp_act_th_mean: "Mean change",
+    lowp_act_th_top10: "Ten most likely (log-probability)",
+    lowp_act_th_top1: "First choice",
+    lowp_act_same: "same",
+    lowp_act_changed: "changed",
+    lowp_act_r_busy_other: "The computer is busy with a chat answer or another job. Try again when it ends.",
+    lowp_act_r_memory: "There is not enough free memory to load the model a second time for this measurement.",
+    lowp_act_r_arch: "This model family runs through its own code in the engine, where the activations cannot be rounded from outside yet. Nothing was measured.",
+    lowp_act_r_timeout: "The measurement took too long and was stopped.",
+    lowp_act_r_failed: "The activations could not be measured.",
   };
   const tx = (k) => { const v = typeof t === "function" ? t(k) : k; return v && v !== k ? v : EN[k] || k; };
   const fill = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => (k in o ? o[k] : "{" + k + "}"));
@@ -133,7 +163,37 @@
     return r === "no_model" ? "lowp_none" : r === "not_gguf" ? "lowp_not_gguf" : r === "busy" ? "lowp_busy" : "lowp_failed";
   }
 
-  const pure = { fmtBytes, pct, bpwText, sizeRatio, sizeText, refGroups, rowsModel, lines, notes, reasonKey, EN };
+  // ---- the activations (round a74): `a` is the answer of POST /lowprec/activations, `w` one of its two rows
+  // a change of a score: three decimals, or two digits for a very small one
+  function num3(x) {
+    if (typeof x !== "number" || !(x >= 0)) return "?";
+    if (x === 0) return "0";
+    return x >= 0.001 ? x.toFixed(3) : x.toPrecision(2);
+  }
+  function actRows(a) {
+    return ((a && a.rows) || []).map((w) => ({
+      layout: String(w.layout), max: num3(w.max_abs), mean: num3(w.mean_abs), top10: num3(w.top10), same: w.top1_same === true,
+      top1: tx(w.top1_same === true ? "lowp_act_same" : "lowp_act_changed"),
+    }));
+  }
+  // the sentences of a finished measurement, in order (also what is announced)
+  function actLines(a) {
+    const out = [fill(tx("lowp_act_done"), { model: a.model || "", prompt: a.prompt || "", tokens: String(a.tokens), group: String(a.group) })];
+    for (const w of actRows(a)) out.push(fill(tx(w.same ? "lowp_act_row_same" : "lowp_act_row_changed"), { layout: w.layout, mean: w.mean, max: w.max, top10: w.top10 }));
+    out.push(a.repeat_max === 0 ? tx("lowp_act_repeat_ok") : fill(tx("lowp_act_repeat_bad"), { x: num3(a.repeat_max) }));
+    return out;
+  }
+  function actNotes(a) {
+    const products = ((a && a.rows) || []).reduce((n, w) => n + (Number(w.products) || 0), 0);
+    return [tx(a.int8 === false ? "lowp_act_float" : "lowp_act_int8"), fill(tx("lowp_act_sample"), { products: String(products), ms: String(a.ms) })];
+  }
+  function actReasonKey(a) {
+    const why = a && a.reason;
+    if (why === "no_model" || why === "not_gguf" || why === "busy") return reasonKey(a);
+    return ["busy_other", "memory", "arch", "timeout"].includes(why) ? "lowp_act_r_" + why : "lowp_act_r_failed";
+  }
+
+  const pure = { fmtBytes, pct, bpwText, sizeRatio, sizeText, refGroups, rowsModel, lines, notes, reasonKey, num3, actRows, actLines, actNotes, actReasonKey, EN };
   if (typeof module !== "undefined" && module.exports) { module.exports = pure; }
   if (typeof document === "undefined" || typeof window === "undefined") return;
   window.lowprecPure = pure;
@@ -169,8 +229,49 @@
       h("div", { id: "lowp-main" }),
       h("div", { class: "row" },
         h("button", { type: "button", class: "btn sec sm", id: "lowp-refresh" }, tx("lowp_refresh")),
-        h("span", { class: "hint", id: "lowp-when" })));
+        h("span", { class: "hint", id: "lowp-when" })),
+      h("p", { class: "hint" }, tx("lowp_act_what")),
+      h("p", { class: "hint" }, tx("lowp_act_slow")),
+      h("div", { class: "row" }, h("button", { type: "button", class: "btn sec sm", id: "lowp-act-run" }, tx("lowp_act_run"))),
+      h("div", { id: "lowp-act-main" }));
     $("lowp-refresh").onclick = () => refresh(true);
+    $("lowp-act-run").onclick = () => runAct();
+  }
+
+  function renderAct(a) {
+    const out = $("lowp-act-main");
+    out.textContent = "";
+    if (!a || !a.available) {
+      out.append(h("p", { class: "hint" }, tx(actReasonKey(a))));
+      return;
+    }
+    for (const s of actLines(a)) out.append(h("p", {}, s));
+    const th = (k) => h("th", { scope: "col" }, tx(k));
+    out.append(h("div", { style: "overflow-x:auto" }, h("table", { class: "mem-ex-table" },
+      h("caption", { class: "hint" }, tx("lowp_act_caption")),
+      h("thead", {}, h("tr", {}, th("lowp_act_th_layout"), th("lowp_act_th_max"), th("lowp_act_th_mean"), th("lowp_act_th_top10"), th("lowp_act_th_top1"))),
+      h("tbody", {}, actRows(a).map((w) => h("tr", {}, h("th", { scope: "row" }, w.layout), h("td", {}, w.max), h("td", {}, w.mean), h("td", {}, w.top10), h("td", {}, w.top1)))))));
+    for (const s of actNotes(a)) out.append(h("p", { class: "hint" }, s));
+  }
+
+  // only on a press of the button: the model is run, in a separate process of the program
+  let actBusy = false;
+  async function runAct() {
+    if (actBusy) return;
+    actBusy = true;
+    const b = $("lowp-act-run");
+    const sp = h("span", { class: "spin", "aria-hidden": "true" });
+    b.setAttribute("aria-busy", "true"); b.prepend(sp);
+    const main = $("lowp-act-main");
+    main.textContent = "";
+    main.append(h("p", { class: "hint" }, tx("lowp_act_running")));
+    if (typeof announce === "function") announce(tx("lowp_act_running"));
+    try {
+      let a = null;
+      try { a = await (await post("/lowprec/activations", {})).json(); } catch (e) { a = { available: false, reason: "failed" }; }
+      renderAct(a);
+      if (typeof announce === "function") announce(a && a.available ? actLines(a).join(" ") : tx(actReasonKey(a)));
+    } finally { sp.remove(); b.removeAttribute("aria-busy"); actBusy = false; }
   }
 
   // `fresh`: a press of the button (measure again and announce the result); false: the box was opened (the kept answer is fine, nothing is announced)

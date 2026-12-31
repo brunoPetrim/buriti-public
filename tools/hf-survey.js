@@ -27,7 +27,7 @@ const EXPAND = ["downloads", "likes", "createdAt", "lastModified", "tags", "pipe
 const NOW = new Date();
 
 // architectures (GGUF `general.architecture`) that the own engine loads: the err_arch message of src/native/model.rs, plus the encoders and glm4 (GLM-OCR)
-const ENGINE = new Set(["qwen2", "qwen3", "qwen3vl", "qwen35", "qwen35moe", "qwen3next", "qwen4exp", "llama", "gemma2", "gemma3", "phi3", "starcoder2", "olmoe", "granitemoe", "qwen3moe", "gpt-oss", "mistral3", "deepseek2", "laguna", "glm-dsa", "glm5-next", "glm4", "hunyuan-dense", "mellum", "minicpm5_moe", "bert", "gemma-embedding"]);
+const ENGINE = new Set(["qwen2", "qwen3", "qwen3vl", "qwen35", "qwen35moe", "qwen3next", "qwen4exp", "llama", "gemma2", "gemma3", "phi3", "starcoder2", "olmoe", "granitemoe", "qwen3moe", "gpt-oss", "mistral3", "deepseek2", "laguna", "glm-dsa", "glm5-next", "glm4", "hunyuan-dense", "mellum", "aion", "minicpm5_moe", "bert", "gemma-embedding"]);
 // close to a supported architecture (INFERRED from the shape of the families; each must be checked against the llama.cpp graph before work starts)
 const NEAR = {
   granite: "Llama graph with four scalar multipliers (embedding, residual, attention, logits)",
@@ -101,7 +101,7 @@ const haveKeys = new Set([...have].map(norm));
 // does the list of architectures above still match the loader? (a warning, not an error)
 try {
   const m = fs.readFileSync(path.join(ROOT, "src", "native", "model.rs"), "utf8");
-  const missing = [...ENGINE].filter((a) => !["glm4", "hunyuan-dense", "mellum", "bert", "gemma-embedding"].includes(a) && !m.includes(`"${a}"`));
+  const missing = [...ENGINE].filter((a) => !["glm4", "hunyuan-dense", "mellum", "aion", "bert", "gemma-embedding"].includes(a) && !m.includes(`"${a}"`));
   if (missing.length) console.error("WARNING: these architectures of the survey list are not named in src/native/model.rs: " + missing.join(", "));
 } catch { /* the survey also runs in a tree without the engine sources */ }
 
