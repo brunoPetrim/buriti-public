@@ -71,6 +71,26 @@ pub fn same_error(a: &Run, b: &Run) -> bool {
     a.loss.len() == b.loss.len() && a.loss.iter().zip(&b.loss).all(|(x, y)| (x - y).abs() <= 0.02 * x.abs().max(0.1))
 }
 
+/// The line that compares the two runs. `times` = the speed of the run that asked for the GPU as a multiple of the processor's. The training child
+/// keeps what it knows to itself: its reason ("the GPU trainer is not used: ...") goes to its error output, which the parent does not read, and the
+/// lines of its protocol carry no word about the GPU. So the battery cannot SAY which one the trainer used; it says what the speed suggests. A real
+/// Apple M5 read "1.01 times" and nothing else (report of 2026-12-30).
+pub fn gpu_line(times: f64) -> String {
+    let head = "The battery cannot see whether the trainer really used the GPU (the training process does not pass that on)";
+    if !times.is_finite() || times <= 0.0 {
+        return format!("{head}, and the two runs had too few steps to compare their speed.");
+    }
+    let same = (0.87..=1.15).contains(&times) && !plant(16);
+    let guess = if same {
+        "about 1.00 means the trainer most likely ran on the processor both times: it goes back to the processor by itself when the GPU cannot be used"
+    } else if times > 1.0 {
+        "a step this much faster means the trainer most likely used the GPU"
+    } else {
+        "a step this much slower means the trainer most likely used the GPU, and the GPU is slower than the processor for this training on this computer"
+    };
+    format!("The step with the GPU asked for ran at {times:.2} times the speed of the processor's. {head}: {guess}.")
+}
+
 fn train(model: &std::path::Path, dir: &std::path::Path, gpu: bool, cancel: &AtomicBool) -> Result<Run, String> {
     let _ = std::fs::remove_dir_all(dir); // the scratch folder of the battery: a checkpoint left there would be resumed
     std::fs::create_dir_all(dir).map_err(|e| format!("could not create the scratch folder: {e}"))?;
@@ -155,8 +175,7 @@ pub async fn run(ctx: &Ctx, done: &[&ModelRef]) {
                 match &cpu {
                     None => cpu = Some(r),
                     Some(c) => {
-                        let faster = c.typical() / r.typical();
-                        j.line("train", &format!("The step with the GPU asked for took {:.2} times the speed of the processor's (the trainer goes back to the processor by itself when the GPU cannot be used; about 1.00 can mean that).", faster));
+                        j.line("train", &gpu_line(c.typical() / r.typical()));
                         if !same_error(c, &r) {
                             j.item("train", Status::Finding, "training, GPU against processor", "the errors of the two runs differ by more than 2%", Some(&m.name));
                         }
@@ -192,6 +211,19 @@ mod tests {
         assert!(same_error(&r(&[3.0, 2.0]), &r(&[3.01, 2.01])));
         assert!(!same_error(&r(&[3.0, 2.0]), &r(&[3.0, 2.2])));
         assert!(!same_error(&r(&[3.0, 2.0]), &r(&[3.0])));
+    }
+
+    /// Fails with `BURITI_PLANT_A68_CHECKS=16`.
+    #[test]
+    fn a73_train_a_gpu_step_as_fast_as_the_processor_is_said_to_be_the_processor() {
+        let l = gpu_line(1.01);
+        assert!(l.contains("1.01 times") && l.contains("most likely ran on the processor") && l.contains("cannot see"), "{l}");
+        assert!(gpu_line(0.93).contains("most likely ran on the processor"));
+        let l = gpu_line(2.4);
+        assert!(l.contains("2.40 times") && l.contains("faster") && l.contains("most likely used the GPU"), "{l}");
+        let l = gpu_line(0.7);
+        assert!(l.contains("slower") && l.contains("most likely used the GPU"), "{l}");
+        assert!(gpu_line(f64::NAN).contains("too few steps"));
     }
 
     #[test]

@@ -160,3 +160,52 @@ test("the plain-scalar check has teeth: the two lines that broke publish-latest.
   assert.deepStrictEqual(plainScalarProblems('      - name: "Release build (profile: lto)"\n        run: |\n          echo a: b\n'), []);
   assert.deepStrictEqual(plainScalarProblems("      - name: Simple name\n"), []);
 });
+
+// ---- latest.json, the list read by "Check for a new version" (src/update.rs)
+test("manifest: a file built in this run gets this version; one that was not keeps its earlier line only while its bytes are the same", () => {
+  const os = require("os");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "buriti-manifest-"));
+  try {
+    fs.writeFileSync(path.join(d, "buriti-linux-x64.tar.gz"), "new linux");
+    fs.writeFileSync(path.join(d, "buriti-macos-arm64.tar.gz"), "old mac");
+    fs.writeFileSync(path.join(d, "buriti-windows-x64.exe"), "changed and not built");
+    fs.writeFileSync(path.join(d, "buriti-notes.txt"), "not a build");
+    fs.writeFileSync(path.join(d, "buriti-linux-x64.tar.gz.sigstore.json"), "{}");
+    const sha = (s) => require("crypto").createHash("sha256").update(s).digest("hex");
+    const prev = { schema: 1, files: {
+      "buriti-macos-arm64.tar.gz": { version: "0.9.9", date: "2026-12-30", sha256: sha("old mac"), bytes: 7 },
+      "buriti-windows-x64.exe": { version: "0.9.9", date: "2026-12-30", sha256: sha("something else"), bytes: 14 },
+    } };
+    const m = P.manifest(d, { version: "0.9.10", date: "2027-01-05", built: "buriti-linux-x64.tar.gz,", prev });
+    assert.strictEqual(m.schema, 1);
+    assert.deepStrictEqual(m.files["buriti-linux-x64.tar.gz"], { version: "0.9.10", date: "2027-01-05", sha256: sha("new linux"), bytes: 9 });
+    assert.deepStrictEqual(m.files["buriti-macos-arm64.tar.gz"], prev.files["buriti-macos-arm64.tar.gz"], "the Mac that was not built keeps 0.9.9");
+    assert.ok(!("buriti-windows-x64.exe" in m.files), "a file nobody can vouch for has no line");
+    assert.ok(!("buriti-notes.txt" in m.files));
+    assert.ok(!P.sums(d).includes("sigstore"), "a proof of origin is not listed as a build");
+    // no earlier list: only what was built
+    assert.deepStrictEqual(Object.keys(P.manifest(d, { version: "0.9.10", date: "2027-01-05", built: "buriti-linux-x64.tar.gz" }).files), ["buriti-linux-x64.tar.gz"]);
+    assert.throws(() => P.manifest(d, { version: "latest", date: "2027-01-05" }));
+    assert.throws(() => P.manifest(d, { version: "0.9.10", date: "05/01/2027" }));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("manifest: the workflow uploads latest.json next to SHA256SUMS, and the names are the ones the program asks for", () => {
+  const y = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "publish-latest.yml"), "utf8");
+  assert.ok(/publish-latest\.js manifest dl --version "\$VERSION" --date/.test(y) && /gh release upload latest SHA256SUMS latest\.json --clobber/.test(y));
+  const rs = fs.readFileSync(path.join(__dirname, "..", "src", "update.rs"), "utf8");
+  for (const p of P.PLATFORMS) assert.ok(rs.includes('"' + p.file + '"'), p.file + " is not known to src/update.rs");
+  assert.ok(rs.includes('const LIST: &str = "latest.json";'));
+});
+
+test("attestation: only the job that never compiles may ask for a signing identity, and the proofs go beside the files", () => {
+  const y = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "publish-latest.yml"), "utf8");
+  assert.strictEqual((y.match(/id-token: write/g) || []).length, 1);
+  assert.strictEqual((y.match(/attestations: write/g) || []).length, 1);
+  const build = y.slice(y.indexOf("\n  build:"), y.indexOf("\n  upload:"));
+  assert.ok(/cargo build --release/.test(build) && !/id-token|attestations|contents: write/.test(build), "the job that compiles has no such permission");
+  const finish = y.slice(y.indexOf("\n  finish:"));
+  assert.ok(/id-token: write/.test(finish) && !/cargo build/.test(finish));
+  assert.ok(/uses: actions\/attest@[0-9a-f]{40} # v\d/.test(finish), "the official action, pinned by its commit");
+  assert.ok(/subject-path: built\/buriti-\*/.test(finish) && /\.sigstore\.json/.test(finish));
+});

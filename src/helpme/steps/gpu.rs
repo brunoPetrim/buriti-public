@@ -21,6 +21,16 @@ const CHILD_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// The number of the next scratch folder.
 static FOLDER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// What the comparison with llama.cpp takes from this step for its "GPU against GPU" rows (a73): for each model that ran WHOLE on the GPU in the
+/// plain way, its plain greedy answers and its speed, kept as an `Outcome` so that the comparison reads them like the processor's. Emptied when the
+/// step starts; filled only when the comparison with llama.cpp is ticked as well.
+static WHOLE: std::sync::Mutex<Vec<(String, Outcome)>> = std::sync::Mutex::new(Vec::new());
+
+/// File name and GPU run of each model of the last GPU step, in the order they ran.
+pub fn whole_runs() -> Vec<(String, Outcome)> {
+    WHOLE.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
 pub async fn kill(child: &mut tokio::process::Child) {
     let _ = child.start_kill();
     let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
@@ -30,6 +40,9 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)]) {
     let j = &ctx.job;
     j.step("gpu", "GPU");
     j.touch("gpu");
+    if let Ok(mut g) = WHOLE.lock() {
+        g.clear();
+    }
     let d = crate::gpu::discover_isolated().await;
     let Ok(index) = select_adapter(&d.adapters, &AdapterSelector::parse("best")) else {
         j.item("gpu", Status::Skipped, "GPU tests", "no GPU adapter was found on this computer", None);
@@ -227,6 +240,18 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, way:
     }
     j.line("gpu", &format!("{}{v}: {} of {} prompts gave the identical tokens on the GPU and on the CPU", m.name, ok_runs, fixed.prompts.len()));
 
+    // the plain greedy answers of the whole model on the GPU, for the "GPU against GPU" rows of the comparison with llama.cpp
+    let mut whole = (v.is_empty() && way.layers == 0 && on_gpu && j.opts.llama).then(|| Outcome { loaded: true, ..Default::default() });
+    if let Some(w) = whole.as_mut() {
+        for p in &fixed.prompts {
+            match ctx.chat(t, &p.text, fixed.n_tokens, fixed.top_logprobs, Some(super::model::neutral_sampler())).await {
+                Ok(c) => w.neutral.push((p.id.clone(), c.tokens, c.prompt_tokens)),
+                Err(e) if is_stop(&e) => return Err(e),
+                Err(e) => j.line("gpu", &format!("{}: the plain greedy run of '{}' on the GPU failed ({}); its GPU against GPU comparison with llama.cpp is skipped", m.name, p.id, clip(&e, 120))),
+            }
+        }
+    }
+
     // an answer that must follow a JSON schema (the mask is applied to what comes back from the GPU)
     if first && v.is_empty() {
         let body = serde_json::json!({ "messages": [{ "role": "user", "content": "Give me the name and the number of legs of a dog." }], "max_tokens": 60, "temperature": 0, "stream": false,
@@ -255,7 +280,14 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, way:
             Err(e) => j.line("gpu", &format!("speed round {} failed: {}", round + 1, clip(&e, 160))),
         }
     }
-    match (median(pre), median(gen)) {
+    let (pre, gen) = (median(pre), median(gen));
+    if let Some(mut w) = whole {
+        (w.prefill_tps, w.gen_tps) = (pre, gen);
+        if let Ok(mut g) = WHOLE.lock() {
+            g.push((m.name.clone(), w));
+        }
+    }
+    match (pre, gen) {
         (Some(p), Some(q)) => j.item(
             "gpu",
             Status::Pass,

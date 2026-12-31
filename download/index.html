@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Download Buriti for Windows, Linux and macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Ready-made test builds of Buriti for Windows, Linux and macOS (x64 and ARM64): one file that starts the local web interface, the command line and the local API. Not signed yet.">
+<meta data-i18n-a="8af92b0d" name="description" content="Ready-made test builds of Buriti for Windows, Linux and macOS (x64 and ARM64): one file that starts the local web interface, the command line and the local API. No Windows or Apple signature yet; from version 0.9.10 each file carries a proof of origin.">
 <link rel="canonical" href="https://buriti.ai/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -82,7 +82,7 @@
     <h1 data-i18n="ecb31104">Download Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">One file. It starts everything.</p>
     <p data-i18n="edcc9976" class="lead">Pick the file for your system, put it in a folder of its own and start it: your browser opens the Buriti web interface, and the same file is the command line and the local API for your code editor. It works as if you had built it from the source.</p>
-    <p data-i18n="7bec8c87" class="sub">These are test builds, not signed yet, and only the newest one is kept: every publication replaces the previous files.</p>
+    <p data-i18n="7e320d78" class="sub">These are test builds without a Windows or Apple signature, and only the newest one is kept: every publication replaces the previous files. From version 0.9.10 each file carries a proof of origin that you can check: see <a href="#verify">Check the file</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Recommended for your computer</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -115,7 +115,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">First start</h2>
-    <p data-i18n="843acae6" class="kicker">The files are not signed, so your system warns you the first time. That is expected for a test build. Put the program in a folder of its own: it creates a folder called buriti-data next to itself, with your models and your encrypted chats.</p>
+    <p data-i18n="4f548d03" class="kicker">The files have no Windows or Apple signature, so your system warns you the first time. That is expected for a test build. Put the program in a folder of its own: it creates a folder called buriti-data next to itself, with your models and your encrypted chats.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -142,7 +142,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Everything runs on your computer: the program listens only on 127.0.0.1 and sends nothing anywhere, except the downloads you ask for.</p>
+    <p data-i18n="6f20364f">Everything runs on your computer: the program listens only on 127.0.0.1, unless you switch on the access from your private network (off by default and off again at every start), and sends nothing anywhere. It uses the network for the downloads you ask for and, when you press its button in Settings, to look for a new version.</p>
   </div>
 </section>
 
@@ -154,6 +154,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Download <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. If the numbers differ, do not run the file.</p>
+    <h3 data-i18n="ed48a174">Proof of origin (from version 0.9.10)</h3>
+    <p data-i18n="d849bce5">The checksum says that the download is intact; it does not say who built the file. From version 0.9.10 each published file also carries a GitHub artifact attestation (Sigstore, with no stored key), which says that the file was built by the publishing workflow of the public repository. Anyone who has the GitHub command line can check it:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti makes the same verification with its own code before it replaces itself in an update. This is not a Windows or Apple signature: SmartScreen and Gatekeeper still warn on the first start. Until 0.9.10 is published no attestation of a Buriti file exists yet, so the command fails for the files of older versions.</p>
   </div>
 </section>
 
@@ -161,7 +165,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">What is not tested</h2>
     <ul>
-      <li data-i18n="ec4f782d">These are test builds meant to widen the group of testers. They are not signed or notarized, and there is no automatic update: download again to get the newest build.</li>
+      <li data-i18n="c1106f2f">These are test builds meant to widen the group of testers. They have no Windows or Apple signature and are not notarized. Nothing updates by itself: since 0.9.10, <strong>Check for a new version</strong> in Settings asks whether a newer build exists, only when you press it; it shows the version, the day and the size and, after you confirm, downloads the file, checks its size, its checksum and its proof of origin, replaces the program and starts again. 0.9.10 is the first version with this button, so the first real update will be the one to the version after it; no update between two published versions has happened yet, and the restart was not tried on Linux or macOS. With an older version, download again to get the newest build.</li>
       <li data-i18n="d6ac5c2a">The builds are made by GitHub machines and started there for a few seconds. Other people have already used the downloaded files on their own computers and it worked, but not every system and feature has been covered yet: the tray icon and the option to start with the system are the parts most likely to need fixes.</li>
       <li data-i18n="215f42d9">Models are not included. You pick one from the catalog inside the program, or point to a file you already have.</li>
       <li data-i18n="587b5c2d">If something breaks, the Report a problem button inside the program opens a prepared issue, and the project page on GitHub is the place to ask.</li>

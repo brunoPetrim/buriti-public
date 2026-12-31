@@ -39,6 +39,46 @@ pub fn judge(held: &[u64], file_mb: u64) -> (Status, String) {
     }
 }
 
+/// `phys_footprint` of THIS process in MB (the Activity Monitor number), macOS only. The model and MLX steps load the model in this very process,
+/// so there is no log of a child to read the engine's memory line from: this is the call behind that line (`vm_info_now` in `src/native/mod.rs`:
+/// `task_info`, flavor 22, phys_footprint at byte 144, 8-byte words).
+#[cfg(target_os = "macos")]
+pub fn footprint_now_mb() -> Option<u64> {
+    extern "C" {
+        static mach_task_self_: u32;
+        fn task_info(task: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
+    }
+    const TASK_VM_INFO: i32 = 22;
+    let mut buf = [0u64; 64];
+    let mut count: u32 = (buf.len() * 2) as u32; // in 4-byte words (natural_t)
+    // SAFETY: the buffer holds `count` 4-byte words; task_info writes at most that many and sets `count` to what it wrote.
+    let kr = unsafe { task_info(mach_task_self_, TASK_VM_INFO, buf.as_mut_ptr() as *mut i32, &mut count) };
+    (kr == 0 && count as usize / 2 >= 19).then(|| buf[18] >> 20)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn footprint_now_mb() -> Option<u64> {
+    None
+}
+
+/// The verdict of "memory after unload" of the model and MLX steps. `left` = resident MB above the level before the load, 30 s after the unload;
+/// `footprint_left` = the same for `phys_footprint`, when the system gives it. On macOS the resident size still counts pages the program gave back
+/// and the system has not taken yet (reusable): a real Apple M5 reported 206 to 450 MB "above the start" from it while the footprint was 12 to 54 MB
+/// (report of 2026-12-30). So on macOS the footprint is the judge when it is known; everywhere else, and without it, the resident size is.
+pub fn after_unload(left: u64, allowed: u64, footprint_left: Option<u64>, macos: bool) -> (Status, String) {
+    if let Some(fp) = footprint_left.filter(|_| macos && !plant(15)) {
+        return if fp <= allowed {
+            (Status::Pass, format!("footprint (phys_footprint, what the program really holds) {fp} MB above the starting level (allowed: {allowed} MB); the resident size is {left} MB above it, but on macOS that still counts pages the system can take back (reusable)"))
+        } else {
+            (Status::Finding, format!("footprint (phys_footprint) {fp} MB above the starting level 30 s after unloading (allowed: {allowed} MB; resident size {left} MB above it): memory may not be returned to the system"))
+        };
+    }
+    if left <= allowed {
+        (Status::Pass, format!("{left} MB above the starting level (allowed: {allowed} MB)"))
+    } else {
+        (Status::Finding, format!("{left} MB above the starting level 30 s after unloading (allowed: {allowed} MB): memory may not be returned to the system"))
+    }
+}
+
 async fn rss_of(pid: Option<u32>) -> u64 {
     let Some(pid) = pid.map(sysinfo::Pid::from_u32) else { return 0 };
     let mut sys = sysinfo::System::new();
@@ -125,7 +165,10 @@ async fn cycles(ctx: &Ctx, m: &ModelRef, what: &str, env: &[(&'static str, Strin
 /// Test-only, `BURITI_PLANT_A68_CHECKS=<n>`: 1 a growing memory is not reported, 2 a file others can read is not reported, 3 words that are wrong count
 /// as right, 4 silence counts as speech, 5 a limited licence is not marked, 6 the disk rule ignores the biggest file, 7 a second family is not taken
 /// for the GPU, 8 an error that does not go down counts as training, 9 the largest Whisper hears only one voice, 10 a model without a GPU path is not
-/// known from the log, 11 a translation model does the file tasks, 12 a file without a chat template is compared in chat. Never true outside tests.
+/// known from the log, 11 a translation model does the file tasks, 12 a file without a chat template is compared in chat, 13 a model without tool
+/// calling does the file tasks, 14 a file whose header has no chat template is compared in chat, 15 macOS judges the memory after an unload by the
+/// resident size again, 16 a training step as fast as the processor's is not said to be the processor's, 17 the GPU against GPU rows run off macOS.
+/// Never true outside tests.
 pub fn plant(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_A68_CHECKS").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
@@ -148,5 +191,24 @@ mod tests {
         let l = "[native] memory 25 s after unload: macOS vm: resident 712 MiB, reusable 460 MiB, phys_footprint 246 MiB, malloc in use 31 MiB of 400 MiB held";
         assert_eq!(footprint_of(l), Some(246));
         assert_eq!(footprint_of("something else"), None);
+    }
+
+    /// Fails with plant 15. The line is the one a real Apple M5 wrote (report of 2026-12-30): the old rule called its 228 MB a finding.
+    #[test]
+    fn a73_on_macos_the_footprint_judges_the_memory_after_an_unload() {
+        let l = "[native] memory 25 s after unload: macOS vm: resident 228 MiB, reusable 163 MiB, phys_footprint 49 MiB, malloc in use 9 MiB of 120 MiB held";
+        let (resident, allowed) = (228, 200);
+        let (st, d) = after_unload(resident, allowed, footprint_of(l), true);
+        assert_eq!(st, Status::Pass, "{d}");
+        assert!(d.contains("49 MB") && d.contains("228 MB") && d.contains("allowed: 200 MB"), "both numbers are said: {d}");
+        // a footprint that stays is still a finding, with both numbers
+        let (st, d) = after_unload(resident, allowed, Some(450), true);
+        assert_eq!(st, Status::Finding, "{d}");
+        assert!(d.contains("450 MB") && d.contains("228 MB"), "{d}");
+        // the old rule: other systems, and macOS when the footprint is not known
+        assert_eq!(after_unload(resident, allowed, footprint_of(l), false).0, Status::Finding);
+        assert_eq!(after_unload(resident, allowed, None, true).0, Status::Finding);
+        assert_eq!(after_unload(150, allowed, None, false), (Status::Pass, "150 MB above the starting level (allowed: 200 MB)".to_string()));
+        assert!(after_unload(resident, allowed, None, false).1.starts_with("228 MB above the starting level 30 s after unloading (allowed: 200 MB)"));
     }
 }

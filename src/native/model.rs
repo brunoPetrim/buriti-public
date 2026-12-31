@@ -197,6 +197,10 @@ mod nvfp4_tests;
 #[cfg(test)]
 #[path = "lowbit_tests.rs"]
 mod lowbit_tests;
+/// TQ1_0 and TQ2_0 weights (`lowbit.rs`, ggml 34 and 35): hand-computed blocks, the kernels of 1, 4 and 8 activations, a tiny model.
+#[cfg(test)]
+#[path = "lowbit_tq_tests.rs"]
+mod lowbit_tq_tests;
 /// Prefetch hint, bounded expert cache and lazy repack of the routed experts of a MoE (ROADMAP item 49), all off by default.
 #[path = "moe_stream.rs"]
 pub(crate) mod moe_stream;

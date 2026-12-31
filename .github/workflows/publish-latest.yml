@@ -4,7 +4,7 @@
 # x64 and ARM64, macOS Apple Silicon and Intel), starts each one for real (tools/publish-latest.js smoke: --version, the program starts on a
 # free loopback port, serves the web page and its settings route), and uploads the files to ONE fixed release called `latest`, overwriting the
 # previous files (--clobber): no version history is kept, the repository does not grow (the files are release assets, not commits).
-# It then writes SHA256SUMS and the notes of the release (commit, run, size and SHA-256 of each file, and which system was tested how).
+# It then writes SHA256SUMS, latest.json (the list the program reads when a person presses "Check for a new version") and the notes of the release (commit, run, size and SHA-256 of each file, and which system was tested how).
 # The download page of the site (download/) links to these files. NOTHING IS SIGNED (owner decision, 2026-12-22: wider testing first), so
 # Windows SmartScreen and macOS Gatekeeper warn on the first start; the page explains it.
 #
@@ -145,29 +145,62 @@ jobs:
           done
 
   finish:
-    name: SHA256SUMS and notes
+    name: Attestation, SHA256SUMS and notes
     needs: [prepare, build, upload]
     # runs even when one system failed: the others are already uploaded and the notes must say what is there
     if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # id-token and attestations: only here, for the attestation of the built files (a short-lived Sigstore certificate for THIS workflow;
+    # no key and no secret is stored anywhere). This job never compiles anything.
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # only the NAMES of the files built in this run are read here (which lines of latest.json get this run's version); the bytes come from the release
+      - name: The files that were built in this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: built
+      # The proof of origin the program checks before it replaces itself (src/attest.rs): one Sigstore bundle that names the SHA-256 of
+      # every file built in this run, signed for this workflow file on this ref. It must be started from the main branch: the program
+      # accepts only publish-latest.yml@refs/heads/main of this repository.
+      - name: Attest the files built in this run
+        id: attest
+        if: ${{ hashFiles('built/buriti-*') != '' }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: built/buriti-*
       - name: Checksums and notes from the files that are on the release now
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORMS: ${{ inputs.platforms }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
+          # the proof beside each file it covers, under the name the program asks for (<file>.sigstore.json)
+          if [ -n "$BUNDLE" ] && [ -s "$BUNDLE" ]; then
+            mkdir -p proofs
+            for f in built/buriti-*; do cp "$BUNDLE" "proofs/$(basename "$f").sigstore.json"; done
+            gh release upload latest proofs/*.sigstore.json --clobber
+          fi
           mkdir -p dl
           gh release download latest --dir dl --pattern 'buriti-*' --clobber
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           node tools/publish-latest.js sums dl > SHA256SUMS
+          # the list read by "Check for a new version" in the program: version, day, size and SHA-256 of each file (src/update.rs)
+          mkdir -p prev built
+          gh release download latest --dir prev --pattern 'latest.json' --clobber || true
+          BUILT="$(ls built 2>/dev/null | tr '\n' ',')"
+          node tools/publish-latest.js manifest dl --version "$VERSION" --date "$(date -u +%Y-%m-%d)" --built "$BUILT" --prev prev/latest.json > latest.json
+          cat latest.json
           node tools/publish-latest.js notes dl --commit "$GITHUB_SHA" --run "$RUN_URL" --version "$VERSION" --rebuilt "$PLATFORMS" > notes.md
-          gh release upload latest SHA256SUMS --clobber
+          gh release upload latest SHA256SUMS latest.json --clobber
           gh release edit latest --notes-file notes.md --prerelease --latest=false
           cat SHA256SUMS
       - name: Say so if a system did not build

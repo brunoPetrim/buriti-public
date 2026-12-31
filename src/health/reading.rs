@@ -84,10 +84,7 @@ impl Sampler {
         self.sys.refresh_cpu_usage();
         const MB: f64 = 1_048_576.0;
         let total = self.sys.total_memory();
-        let free = match self.sys.available_memory() {
-            0 if background => crate::memavail::available_bytes(&self.sys),
-            n => n,
-        };
+        let free = if background { crate::memavail::reading_bytes(&self.sys) } else { self.sys.available_memory() };
         let some = |n: u64| (n > 0).then_some(n as f64 / MB);
         t.set("mem_total_mb", Val::of(some(total), NOT_REPORTED));
         t.set("mem_free_mb", Val::of(some(free.min(total)), NOT_REPORTED));

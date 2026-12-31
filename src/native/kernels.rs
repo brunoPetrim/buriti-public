@@ -52,6 +52,10 @@ impl Act {
             // Q1_0, Q2_0, PTQ1_0 (lowbit.rs): the vec_dot_type of ggml is Q8_0, blocks of 32 like the formats above
             Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 if ggml => Some(Self::quantize_ggml(x, false)),
             Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 => Some(Self::quantize(x, super::lowbit::act_block(dtype), true)),
+            // TQ1_0, TQ2_0 (lowbit.rs): ggml multiplies them against Q8_K (blocks of 256); the kernels here read groups of 32, so the activation is
+            // the Q8_0 one in both modes (the diagnostic mode keeps the ggml rounding, not the ggml block size)
+            Dtype::TQ1_0 | Dtype::TQ2_0 if ggml => Some(Self::quantize_ggml(x, false)),
+            Dtype::TQ1_0 | Dtype::TQ2_0 => Some(Self::quantize(x, super::lowbit::act_block(dtype), true)),
             // NVFP4 (nvfp4.rs): the vec_dot_type of ggml is Q8_0 too, one block of weights (64) covers two activation blocks of 32
             Dtype::NVFP4 if ggml => Some(Self::quantize_ggml(x, false)),
             Dtype::NVFP4 => Some(Self::quantize(x, 32, true)),
@@ -75,7 +79,7 @@ impl Act {
         match dtype {
             Dtype::F32 | Dtype::F16 | Dtype::BF16 => None,
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K => Some(0),
-            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 | Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 | Dtype::NVFP4 => Some(2),
+            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 | Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 | Dtype::TQ1_0 | Dtype::TQ2_0 | Dtype::NVFP4 => Some(2),
             Dtype::Q4_1 | Dtype::Q5_1 => Some(3),
             Dtype::IQ4NL => Some(2),
             _ => Some(0), // Q2_K, Q3_K e os demais IQ: blocos de 256, como os formatos K

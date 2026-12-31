@@ -124,6 +124,9 @@ pub enum Dtype {
     PTQ1_0,
     // PQ2_0 (`lowbit.rs`, type 142 of the PrismML fork of llama.cpp: Q2_0 with one scale per 128 weights); before `Q2K` too
     PQ2_0,
+    // TQ1_0 and TQ2_0 (`lowbit.rs`, ggml 34 and 35: ternary, blocks of 256); before `Q2K` too
+    TQ1_0,
+    TQ2_0,
     // NVFP4 (`nvfp4.rs`, ggml 40); it must stay before `Q2K` too (`is_ik` is `>= Q2K`)
     NVFP4,
     // Q2_K, Q3_K e a familia IQ (`quant_ik.rs`); todos a partir de `Q2K`
@@ -141,9 +144,9 @@ pub enum Dtype {
 }
 
 impl Dtype {
-    pub const COUNT: usize = 28;
+    pub const COUNT: usize = 30;
     pub const NAMES: [&'static str; Dtype::COUNT] = [
-        "F32", "F16", "Q4_0", "Q5_0", "Q8_0", "Q4_K", "Q6_K", "Q4_1", "Q5_1", "Q5_K", "BF16", "MXFP4", "Q1_0", "Q2_0", "PTQ1_0", "PQ2_0", "NVFP4", "Q2_K", "Q3_K",
+        "F32", "F16", "Q4_0", "Q5_0", "Q8_0", "Q4_K", "Q6_K", "Q4_1", "Q5_1", "Q5_K", "BF16", "MXFP4", "Q1_0", "Q2_0", "PTQ1_0", "PQ2_0", "TQ1_0", "TQ2_0", "NVFP4", "Q2_K", "Q3_K",
         "IQ4_NL", "IQ4_XS",
         "IQ3_XXS", "IQ3_S", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ1_S", "IQ1_M",
     ];
@@ -180,6 +183,8 @@ impl Dtype {
             Dtype::IQ4XS => 23,
             Dtype::IQ1M => 29,
             Dtype::BF16 => 30,
+            Dtype::TQ1_0 => 34,
+            Dtype::TQ2_0 => 35,
             Dtype::MXFP4 => 39,
             Dtype::NVFP4 => 40,
             Dtype::Q1_0 => 41,
@@ -214,6 +219,8 @@ impl Dtype {
             23 => Dtype::IQ4XS,
             29 => Dtype::IQ1M,
             30 => Dtype::BF16,
+            34 => Dtype::TQ1_0,
+            35 => Dtype::TQ2_0,
             39 => Dtype::MXFP4,
             40 => Dtype::NVFP4,
             41 => Dtype::Q1_0,
@@ -241,6 +248,9 @@ impl Dtype {
             Dtype::Q2_0 => (64, 18),
             Dtype::PTQ1_0 => (128, 28),
             Dtype::PQ2_0 => (128, 34),
+            // ggml-common.h `block_tq1_0` (qs[48], qh[4], d) and `block_tq2_0` (qs[64], d)
+            Dtype::TQ1_0 => (256, 54),
+            Dtype::TQ2_0 => (256, 66),
             Dtype::Q4K => (256, 144),
             Dtype::Q5K => (256, 176),
             Dtype::Q6K => (256, 210),

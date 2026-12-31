@@ -178,6 +178,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/attach/pdf-page", post(crate::pdf_scan::attach_pdf_page).layer(DefaultBodyLimit::disable()))
         .route("/attach/docx", post(attach_docx).layer(DefaultBodyLimit::disable()))
         .route("/apikey", get(apikey_get).post(apikey_regenerate))
+        .route("/update/check", get(update_check))
+        .route("/update/apply", post(update_apply))
         .route("/chats", get(chats_list).post(chat_create))
         .route("/chats/{id}", get(chat_get).put(chat_put).delete(chat_delete))
         // saved conversation states (A28): size and "clear all"
@@ -331,6 +333,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/teach.js", get(|| async { js(web!("teach.js")) }))
         .route("/remember.js", get(|| async { js(web!("remember.js")) }))
         .route("/health.js", get(|| async { js(web!("health.js")) }))
+        .route("/update.js", get(|| async { js(web!("update.js")) }))
         .route("/grpo.js", get(|| async { js(web!("grpo.js")) }))
         .route("/tinytrain.js", get(|| async { js(web!("tinytrain.js")) }))
         .route("/autostart.js", get(|| async { js(web!("autostart.js")) }))
@@ -644,7 +647,7 @@ async fn resources(State(st): State<Shared>) -> Json<Value> {
     let total_mb = sys.total_memory() / 1_048_576;
     Json(json!({
         "ram_total_mb": total_mb,
-        "ram_used_mb": total_mb.saturating_sub(crate::memavail::available_bytes(&sys) / 1_048_576),
+        "ram_used_mb": total_mb.saturating_sub(crate::memavail::reading_bytes(&sys) / 1_048_576),
         "app_mb": app / 1_048_576,
         "idle_auto_minutes": crate::idle::idle_minutes("auto", total_mb, model_bytes),
     }))
@@ -1140,6 +1143,16 @@ async fn attach_docx(body: Body) -> Result<Json<Value>, ApiErr> {
 // ------------------------------------------------ chave da API (/v1)
 
 /// Mostra a chave da API para a tela "API" (protegido pelo token de sessão, como o resto de /api).
+/// Is there a newer build of Buriti for this system? Asked by the person in Settings only (`update.rs`); owner only.
+async fn update_check(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
+    crate::update::check(&st.downloads.http()).await.map(Json).map_err(err400)
+}
+
+/// Download the version the person confirmed, check it, replace the program file and start again (`update.rs`); owner only.
+async fn update_apply(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Json<Value>, ApiErr> {
+    crate::update::apply(&st.downloads.http(), body["version"].as_str().unwrap_or("")).await.map(Json).map_err(err400)
+}
+
 async fn apikey_get(State(st): State<Shared>) -> Json<Value> {
     Json(json!({ "key": st.api_key.read().await.clone(), "port": st.port }))
 }

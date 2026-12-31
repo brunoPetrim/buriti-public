@@ -15,8 +15,30 @@ pub struct Basic {
     pub arch: &'static str,
     pub cores: usize,
     pub ram_mb: u64,
+    /// what a load may count on (`memavail::available_bytes`): every step decides with this one
     pub ram_free_mb: u64,
+    /// what the system says is available (`memavail::reading_bytes`): only printed
+    pub ram_read_mb: u64,
     pub free_disk_mb: Option<u64>,
+}
+
+/// The memory line of the machine block. When the two numbers differ (macOS with no memory pressure) both are printed with the reason.
+pub fn ram_line(total_mb: u64, read_mb: u64, counted_mb: u64) -> String {
+    if counted_mb > read_mb && !crate::memavail::plant73(5) {
+        format!("RAM: {total_mb} MB total, {read_mb} MB read as available now; {counted_mb} MB counted for the tests (the system reports no memory pressure, so it can make room)")
+    } else {
+        format!("RAM: {total_mb} MB total, {counted_mb} MB available now")
+    }
+}
+
+#[cfg(test)]
+mod a73_mem_tests {
+    #[test]
+    fn a73_mem_the_report_prints_the_reading_and_what_is_counted() {
+        let l = super::ram_line(16384, 638, 4096);
+        assert!(l.contains("638 MB read as available now") && l.contains("4096 MB counted") && l.contains("no memory pressure"), "{l}");
+        assert_eq!(super::ram_line(16384, 9000, 9000), "RAM: 16384 MB total, 9000 MB available now");
+    }
 }
 
 pub fn basic(st: &Shared) -> Basic {
@@ -29,6 +51,7 @@ pub fn basic(st: &Shared) -> Basic {
         cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         ram_mb: sys.total_memory() / 1_048_576,
         ram_free_mb: crate::memavail::available_bytes(&sys) / 1_048_576,
+        ram_read_mb: crate::memavail::reading_bytes(&sys) / 1_048_576,
         free_disk_mb: free.map(|b| b / 1_048_576),
     }
 }
@@ -115,7 +138,7 @@ pub async fn run(ctx: &Ctx) {
     for l in crate::native::kernel_state_lines() {
         j.line("machine", &l);
     }
-    j.line("machine", &format!("RAM: {} MB total, {} MB available now", b.ram_mb, b.ram_free_mb));
+    j.line("machine", &ram_line(b.ram_mb, b.ram_read_mb, b.ram_free_mb));
     j.line("machine", &format!("Free disk (models folder): {}", b.free_disk_mb.map_or("unknown".to_string(), |m| format!("{m} MB"))));
     for g in gpus_json().await {
         j.line(

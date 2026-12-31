@@ -326,6 +326,9 @@
   #hm-panel a.hm-a[aria-disabled="true"] { opacity:.6; cursor:not-allowed; }
   #hm-panel button[aria-disabled="true"], #hmdlg button[aria-disabled="true"] { opacity:.6; cursor:not-allowed; }
   #modelinfo .mi { padding:16px 20px; overflow-wrap:anywhere; }
+  #upddlg { width:min(560px,94vw); }
+  #upddlg .mi { padding:16px 20px; overflow-wrap:anywhere; }
+  #upddlg h2 { margin:0 0 8px; font-size:1.1rem; }
   #advdlg .mi { padding:16px 20px; overflow-wrap:anywhere; }
   #advdlg label { display:block; margin:12px 0 4px; }
   #advdlg textarea { display:block; width:100%; box-sizing:border-box; resize:vertical; min-height:5em; }
@@ -871,7 +874,9 @@
   <section id="s-cfg" aria-labelledby="t-cfg">
     <h2 class="sr" data-i18n="tab_cfg"></h2>
     <div class="rl-top"><button class="btn sec sm" type="button" id="rl-open" aria-haspopup="dialog" data-i18n="rl_open"></button></div>
-    <div class="card"><strong data-i18n="sys_title"></strong><div id="sys" class="hint">…</div></div>
+    <div class="card"><strong data-i18n="sys_title"></strong><div id="sys" class="hint">…</div>
+      <div class="row" style="margin-top:8px"><button class="btn sec sm" type="button" id="upd-check" aria-haspopup="dialog" data-i18n="upd_check"></button> <span id="upd-msg" class="hint"></span></div>
+    </div>
 
     <label for="enginekind" data-i18n="engine_kind_label"></label>
     <select id="enginekind">
@@ -1378,8 +1383,8 @@
     </ol>
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
-      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_think"></li><li data-i18n="help_f_longchat"></li><li data-i18n="help_f_facts"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_health"></li><li data-i18n="help_f_tinytrain"></li><li data-i18n="help_f_offline"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_translate2"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_sheet"></li><li data-i18n="help_f_agent"></li><li data-i18n="help_f_recipes"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_teach"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_split"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_video"></li><li data-i18n="help_f_compare"></li><li data-i18n="help_f_evals"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li><li data-i18n="help_f_connect"></li><li data-i18n="help_f_speed"></li><li data-i18n="help_f_tools"></li><li data-i18n="help_f_cached"></li>
+      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_think"></li><li data-i18n="help_f_longchat"></li><li data-i18n="help_f_facts"></li><li data-i18n="help_f_json"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_health"></li><li data-i18n="help_f_tinytrain"></li><li data-i18n="help_f_offline"></li><li data-i18n="help_f_tray"></li><li data-i18n="help_f_update"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_translate2"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_sheet"></li><li data-i18n="help_f_forecast"></li><li data-i18n="help_f_agent"></li><li data-i18n="help_f_recipes"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_stt"></li><li data-i18n="help_f_whospoke"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lowprec"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_join"></li><li data-i18n="help_f_teach"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_split"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_imgselect"></li><li data-i18n="help_f_video"></li><li data-i18n="help_f_compare"></li><li data-i18n="help_f_evals"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_apiextras"></li><li data-i18n="help_f_resident"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li><li data-i18n="help_f_connect"></li><li data-i18n="help_f_speed"></li><li data-i18n="help_f_tools"></li><li data-i18n="help_f_cached"></li>
     </ul>
 
     <div id="helpme"></div>
@@ -1533,6 +1538,15 @@
     <h2 id="mi-title" tabindex="-1" autofocus></h2>
     <div id="mi-body"></div>
     <button class="btn" id="mi-close" type="button" data-i18n="mi_close"></button>
+  </div>
+</dialog>
+<!-- "Check for a new version" (update.js), opened from Settings after the check found one -->
+<dialog id="upddlg" aria-labelledby="upd-title">
+  <div class="mi">
+    <h2 id="upd-title" tabindex="-1" data-i18n="upd_title"></h2>
+    <div id="upd-body"></div>
+    <p class="hint" id="upd-err" role="status" hidden></p>
+    <div class="row"><button class="btn" id="upd-go" type="button" data-i18n="upd_confirm"></button> <button class="btn sec" id="upd-cancel" type="button" data-i18n="upd_cancel"></button></div>
   </div>
 </dialog>
 <!-- "Tell me what you want to do" (advisor.js), opened from the Models screen -->
@@ -3022,6 +3036,7 @@ function addCloseX(dlg) {
   bar.append(b); dlg.prepend(bar);
 }
 for (const id of ["modelinfo", "advdlg", "qzdlg", "trdlg", "rldlg"]) addCloseX($(id));
+addCloseX($("upddlg"));
 // New issue on GitHub: the title starts with the running version, in English
 function setIssueLink(version) {
   const a = document.querySelector('a[data-i18n="help_fb_link_new"]');
@@ -5406,6 +5421,7 @@ applyLang(); tab("chat");
 <script src="/dev.js"></script>
 <script src="/runlog.js"></script>
 <script src="/health.js"></script>
+<script src="/update.js"></script>
 <script src="/helpme.js"></script>
 <script src="/imagegen.js"></script>
 <script src="/audiogen.js"></script>

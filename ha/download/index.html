@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Zazzage Buriti don Windows, Linux da macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Ginin gwaji na Buriti da aka riga aka shirya don Windows, Linux da macOS (x64 da ARM64): fayil guda wanda ke fara mu'amalar yanar gizo ta cikin kwamfuta, layin umarni da API na cikin kwamfuta. Ba a sa masa hannu ba tukuna.">
+<meta data-i18n-a="8af92b0d" name="description" content="Ginin gwaji na Buriti da aka riga aka shirya don Windows, Linux da macOS (x64 da ARM64): fayil guda wanda ke fara mu'amalar yanar gizo ta cikin kwamfuta, layin umarni da API na cikin kwamfuta. Babu sa hannun Windows ko Apple tukuna; daga sigar 0.9.10 kowane fayil yana ɗauke da shaidar asali.">
 <link rel="canonical" href="https://buriti.ai/ha/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Zazzage Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Fayil ɗaya. Yana fara komai.</p>
     <p data-i18n="edcc9976" class="lead">Zaɓi fayil ɗin tsarinka, ka sa shi a babban fayil nasa, ka fara shi: burauzarka tana buɗe mu'amalar yanar gizo ta Buriti, kuma fayil ɗin nan ne layin umarni da API na cikin kwamfuta don editan lambarka. Yana aiki kamar ka gina shi daga tushen lamba.</p>
-    <p data-i18n="7bec8c87" class="sub">Waɗannan ginin gwaji ne, ba a sa musu hannu ba tukuna, kuma sabon ɗaya kawai ake adanawa: kowace buga tana maye gurbin fayilolin da suka gabata.</p>
+    <p data-i18n="7e320d78" class="sub">Waɗannan ginin gwaji ne marasa sa hannun Windows ko Apple, kuma sabon ɗaya kawai ake adanawa: kowace buga tana maye gurbin fayilolin da suka gabata. Daga sigar 0.9.10 kowane fayil yana ɗauke da shaidar asali da za ka iya dubawa: duba <a href="#verify">Duba fayil ɗin</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Abin da ake ba da shawara don kwamfutarka</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Farawa na farko</h2>
-    <p data-i18n="843acae6" class="kicker">Ba a sa wa fayilolin hannu ba, don haka tsarinka zai yi maka gargaɗi a karon farko. Hakan abin da ake tsammani ne ga ginin gwaji. Ka sa shirin a babban fayil nasa: yana ƙirƙirar babban fayil mai suna buriti-data kusa da shi, mai ɗauke da samfuranka da hirarrakinka na ɓoye.</p>
+    <p data-i18n="4f548d03" class="kicker">Fayilolin ba su da sa hannun Windows ko Apple, don haka tsarinka zai yi maka gargaɗi a karon farko. Hakan abin da ake tsammani ne ga ginin gwaji. Ka sa shirin a babban fayil nasa: yana ƙirƙirar babban fayil mai suna buriti-data kusa da shi, mai ɗauke da samfuranka da hirarrakinka na ɓoye.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Komai yana aiki a kwamfutarka: shirin yana sauraro ne kawai a 127.0.0.1 kuma ba ya aika komai ko'ina, sai zazzagewar da ka nema.</p>
+    <p data-i18n="6f20364f">Komai yana aiki a kwamfutarka: shirin yana sauraro ne kawai a 127.0.0.1, sai dai idan ka kunna shiga daga hanyar sadarwarka ta sirri (a kashe a asali kuma a kashe kuma a kowane farawa), kuma ba ya aika komai ko'ina. Yana amfani da hanyar sadarwa don zazzagewar da ka nema kuma, idan ka danna maɓallinsa a Saituna, don neman sabuwar siga.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Zazzage <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Idan lambobin sun bambanta, kada ka gudanar da fayil ɗin.</p>
+    <h3 data-i18n="ed48a174">Shaidar asali (daga sigar 0.9.10)</h3>
+    <p data-i18n="d849bce5">Checksum yana cewa zazzagewar ba ta lalace ba; ba ya faɗin wanda ya gina fayil ɗin. Daga sigar 0.9.10 kowane fayil da aka buga yana kuma ɗauke da attestation na artifact na GitHub (Sigstore, ba tare da wani maɓalli da aka adana ba), wanda ke cewa workflow na bugawa na ma'ajiyar jama'a ne ya gina fayil ɗin. Duk wanda yake da layin umarni na GitHub zai iya duba shi:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti yana yin wannan tabbatarwar da lambarsa ta kansa kafin ya maye gurbin kansa a sabuntawa. Wannan ba sa hannun Windows ko Apple ba ne: SmartScreen da Gatekeeper har yanzu suna gargaɗi a farawa ta farko. Har sai an buga 0.9.10 babu wani attestation na fayil ɗin Buriti tukuna, don haka umarnin yana kasawa ga fayilolin tsofaffin sigogi.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Abin da ba a gwada ba</h2>
     <ul>
-      <li data-i18n="ec4f782d">Waɗannan ginin gwaji ne da aka yi don faɗaɗa ƙungiyar masu gwaji. Ba a sa musu hannu ko tabbatarwa ba, kuma babu sabuntawa ta atomatik: sake zazzagewa don samun sabon gini.</li>
+      <li data-i18n="c1106f2f">Waɗannan ginin gwaji ne da aka yi don faɗaɗa ƙungiyar masu gwaji. Ba su da sa hannun Windows ko Apple kuma ba a yi musu notarize ba. Babu abin da ke sabunta kansa: tun 0.9.10, <strong>Duba ko akwai sabuwar siga</strong> a Saituna yana tambayar ko akwai sabon gini, sai idan ka danna shi kawai; yana nuna sigar, ranar da girman kuma, bayan ka tabbatar, yana zazzage fayil ɗin, yana duba girmansa, checksum ɗinsa da shaidar asalinsa, yana maye gurbin shirin ya sake farawa. 0.9.10 ita ce sigar farko mai wannan maɓallin, don haka sabuntawa ta gaske ta farko za ta kasance wadda za ta kai ga sigar da ke biye da ita; sabuntawa tsakanin sigogi biyu da aka buga ba ta taɓa faruwa ba tukuna, kuma ba a gwada sake farawar a Linux ko macOS ba. Da tsohuwar siga, sake zazzagewa don samun sabon gini.</li>
       <li data-i18n="d6ac5c2a">Na'urorin GitHub ne ke yin ginin kuma suna fara shi a can na secondi kaɗan. Wasu mutane sun riga sun yi amfani da fayilolin da aka zazzage a kwamfutocinsu kuma ya yi aiki, amma ba a gwada kowane tsari da kowane fasali ba tukuna: alamar tray da zaɓin farawa tare da tsarin su ne sassan da suka fi buƙatar gyara.</li>
       <li data-i18n="215f42d9">Ba a haɗa samfura ba. Kana zaɓar ɗaya daga cikin kataloji a cikin shirin, ko ka nuna fayil ɗin da kake da shi.</li>
       <li data-i18n="587b5c2d">Idan wani abu ya lalace, maɓallin Bayar da rahoton matsala a cikin shirin yana buɗe issue da aka shirya, kuma shafin aikin a GitHub shi ne wurin yin tambaya.</li>

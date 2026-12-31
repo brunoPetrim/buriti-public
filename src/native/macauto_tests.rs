@@ -1,5 +1,5 @@
 //! Tests of `macauto.rs` (round a72). Everything here runs on every system: the rule, the switches, the kept choice and the way a model
-//! carries its choice are portable; only the times of a real trial are a Mac's. Plants: `BURITI_PLANT_A72_MACAUTO=1..12` (filter `a72_macauto_`).
+//! carries its choice are portable; only the times of a real trial are a Mac's. Plants: `BURITI_PLANT_A72_MACAUTO=1..15` (filter `a72_macauto_`).
 
 use super::super::lora_tests::{model_hd32, Files};
 use super::*;
@@ -7,12 +7,12 @@ use super::*;
 /// The times of the report of the real Apple M1 Pro (Qwen3 0.6B Q4_K_M), in seconds: the own kernels read 32 tokens in 96 ms; one library
 /// pass costs 0.144 s plus 1.0625 ms per token (32 tokens 178 ms, 128 tokens 280 ms); a token of the answer 9.4 ms.
 fn real_mac() -> Times {
-    Times { own: 0.096, lib_small: 0.178, lib_large: 0.280, decode_own: 0.0094, decode_lib: 0.0096, rounds: 2 }
+    Times { own: 0.096, lib_small: 0.178, lib_large: 0.280, decode_own: 0.0094, decode_lib: 0.0096, rounds: 3 }
 }
 
 /// A library with no fixed part that reads a token in 1 ms, against own kernels `x` times slower.
 fn flat(x: f64) -> Times {
-    Times { own: 0.032 * x, lib_small: 0.032, lib_large: 0.128, decode_own: 0.010, decode_lib: 0.010, rounds: 2 }
+    Times { own: 0.032 * x, lib_small: 0.032, lib_large: 0.128, decode_own: 0.010, decode_lib: 0.010, rounds: 3 }
 }
 
 const ALL: [usize; 3] = [128, 256, 512];
@@ -36,7 +36,7 @@ fn a72_macauto_the_numbers_of_the_real_mac_choose_the_largest_pass() {
 #[test]
 fn a72_macauto_the_library_must_win_by_the_margin_and_a_tie_keeps_the_smaller_pass() {
     // the virtual M1 of the CI: no gain worth the name
-    let ci = Times { own: 0.096, lib_small: 0.100, lib_large: 0.380, decode_own: 0.010, decode_lib: 0.010, rounds: 2 };
+    let ci = Times { own: 0.096, lib_small: 0.100, lib_large: 0.380, decode_own: 0.010, decode_lib: 0.010, rounds: 3 };
     let v = decide(&ci, &ALL);
     assert_eq!((v.way, v.why), (Way::Own, Some(Why::Margin)), "{v:?}");
     assert!(v.gain > 0.9 && v.gain < 1.1, "{}", v.gain);
@@ -95,6 +95,82 @@ fn a72_macauto_only_the_pass_sizes_that_fit_the_context() {
     assert_eq!(sizes_for(512), [128, 256]);
     assert_eq!(sizes_for(256), [128]);
     assert!(sizes_for(255).is_empty());
+}
+
+/// Fails with `=13` (the first measurement is taken) and with `=14` (the largest is taken).
+#[test]
+fn a72_macauto_the_median_is_the_middle_measurement_and_never_nan() {
+    assert_eq!(median(&[5.0]), 5.0, "one value is its own median");
+    assert_eq!(median(&[3.0, 1.0, 2.0]), 2.0);
+    assert_eq!(median(&[1.0, 3.0, 2.0]), 2.0);
+    assert_eq!(median(&[2.0, 2.0, 9.0]), 2.0);
+    assert_eq!(median(&[9.0, 2.0, 2.0]), 2.0);
+    assert_eq!(median(&[4.0, 1.0, 3.0, 2.0, 5.0]), 3.0);
+    assert_eq!(median(&[0.5, 0.25, 4.0, 0.125, 1.0, 2.0, 8.0]), 1.0);
+    assert_eq!(median(&[1.0, 2.0]), 1.5, "an even count: the mean of the two in the middle");
+    // the measurements are not changed and not expected in order
+    let xs = [0.243, 0.035, 0.096];
+    assert_eq!(median(&xs), 0.096);
+    assert_eq!(xs, [0.243, 0.035, 0.096]);
+    // nothing measured, or a measurement that is not a number: a failed time (infinity), never NaN
+    let (inf, nan) = (f64::INFINITY, f64::NAN);
+    let bad: [&[f64]; 8] = [&[], &[nan], &[1.0, nan, 2.0], &[nan, nan, nan], &[inf], &[1.0, 2.0, inf], &[f64::NEG_INFINITY, inf], &[f64::NEG_INFINITY, 1.0, 2.0]];
+    for xs in bad {
+        assert_eq!(median(xs), inf, "{xs:?}");
+    }
+    let fine: [&[f64]; 4] = [&[0.0], &[-1.0, 1.0], &[f64::MAX, f64::MAX], &[f64::MIN_POSITIVE, 0.0, -0.0]];
+    for xs in fine {
+        assert!(median(xs).is_finite(), "{xs:?}");
+    }
+}
+
+/// What the CI and the real M5 showed: the own kernels read the same 32 tokens in 35 to 243 ms from one load to the next, and the choice went
+/// with them. With three measurements one odd one, in any place, changes nothing. Fails with `=13` and with `=14`.
+#[test]
+fn a72_macauto_one_odd_measurement_of_three_does_not_change_the_choice() {
+    let steady = Samples { own: vec![0.096; 3], lib_small: vec![0.178; 3], lib_large: vec![0.280; 3], decode_own: vec![0.0094; 3], decode_lib: vec![0.0096; 3] };
+    assert_eq!(steady.times(3), real_mac());
+    assert_eq!(decide(&steady.times(3), &ALL).way, CHOSEN);
+    // each list in turn gets one odd measurement, too short or too long, first, in the middle or last
+    for which in 0..5 {
+        for odd in [0.2, 0.36, 2.5, 9.0] {
+            for at in 0..3 {
+                let mut s = steady.clone();
+                let list = match which {
+                    0 => &mut s.own,
+                    1 => &mut s.lib_small,
+                    2 => &mut s.lib_large,
+                    3 => &mut s.decode_own,
+                    _ => &mut s.decode_lib,
+                };
+                list[at] *= odd;
+                let t = s.times(3);
+                assert_eq!(t, real_mac(), "list {which}, x{odd} at {at}");
+                assert_eq!(decide(&t, &ALL).way, CHOSEN, "list {which}, x{odd} at {at}");
+            }
+        }
+    }
+    // one of those measurements alone would have chosen otherwise: the own kernels at 35 ms, the large library pass disturbed, a slow token
+    assert_eq!(decide(&Times { own: 0.035, ..real_mac() }, &ALL).why, Some(Why::Margin));
+    assert_eq!(decide(&Times { lib_large: 0.280 * 9.0, ..real_mac() }, &ALL).why, Some(Why::Margin));
+    assert_eq!(decide(&Times { decode_lib: 0.0096 * 2.5, ..real_mac() }, &ALL).why, Some(Why::Decode));
+    // a slow model is measured once: the one measurement is the time
+    let once = Samples { own: vec![2.4], lib_small: vec![3.1], lib_large: vec![9.0], decode_own: vec![0.12], decode_lib: vec![0.13] };
+    assert_eq!(once.times(1), Times { own: 2.4, lib_small: 3.1, lib_large: 9.0, decode_own: 0.12, decode_lib: 0.13, rounds: 1 });
+    // a trial that gave up after its first library pass: the other times stay unset and the own kernels stay
+    let gave_up = Samples { lib_small: vec![3.5], decode_lib: vec![0.4], ..Default::default() }.times(0);
+    assert_eq!((gave_up.lib_small, gave_up.decode_lib, gave_up.rounds), (3.5, 0.4, 0));
+    assert!(gave_up.own.is_infinite() && gave_up.lib_large.is_infinite() && gave_up.decode_own.is_infinite());
+    assert_eq!(decide(&gave_up, &ALL).why, Some(Why::Failed));
+}
+
+/// Fails with `=15`.
+#[test]
+fn a72_macauto_a_slow_model_is_not_measured_three_times() {
+    assert!(repeats_after(0.035) && repeats_after(0.243) && repeats_after(0.5));
+    assert!(!repeats_after(0.501), "32 tokens in more than half a second: one measurement of each, as before");
+    assert!(!repeats_after(30.0));
+    assert!(!repeats_after(f64::INFINITY) && !repeats_after(f64::NAN), "no first measurement: nothing to repeat");
 }
 
 #[test]
@@ -222,7 +298,8 @@ fn a72_macauto_the_trial_runs_and_puts_the_way_of_the_model_back() {
         m.mac_read().set(before);
         let t = measure(&m, &pool);
         assert_eq!(m.mac_read().get(), before, "the trial changed the model");
-        assert!(t.rounds >= 1, "{t:?}");
+        // three measurements of each time; one only if this computer took more than 2 s for 32 tokens of a tiny model
+        assert!(t.rounds == REPEATS as u32 || t.rounds == 1, "{t:?}");
         assert!(t.list().iter().all(|x| x.is_finite() && *x >= 0.0), "{t:?}");
     }
     m.mac_read().set(Way::Process);
@@ -315,7 +392,7 @@ fn a72_macauto_a_verdict_for_the_own_kernels_is_kept_too_and_a_damaged_file_is_n
     let f = Fix::new("a72-macauto-own");
     let a = f.ask(Some("m.gguf|1000|5;"), 8, 2048, true);
     let e = env("Apple M1 (Virtual)|macOS 26.2");
-    let slow = Times { own: 0.096, lib_small: 0.100, lib_large: 0.380, decode_own: 0.010, decode_lib: 0.010, rounds: 2 };
+    let slow = Times { own: 0.096, lib_small: 0.100, lib_large: 0.380, decode_own: 0.010, decode_lib: 0.010, rounds: 3 };
     let calls = std::cell::Cell::new(0);
     let run = |a: &Ask| {
         settle_with(a, &e, &|| {
@@ -381,9 +458,21 @@ fn a72_macauto_no_trial_where_it_is_switched_off_or_does_not_apply() {
 fn a72_macauto_the_log_line_says_the_way_and_the_times() {
     let f = Fix::new("a72-macauto-line");
     let (_, _, line) = settle_with(&f.ask(None, 8, 2048, true), &env("x"), &real_mac);
-    assert_eq!(line, "prompt on this Mac: Accelerate, 512 tokens per pass from 96 (trial: own kernels 32 tokens in 96 ms; Accelerate 32 in 178, 128 in 280 ms; answer 9.4 and 9.6 ms a token; 2.2x expected)");
+    assert_eq!(line, "prompt on this Mac: Accelerate, 512 tokens per pass from 96 (trial, medians of 3: own kernels 32 tokens in 96 ms; Accelerate 32 in 178, 128 in 280 ms; answer 9.4 and 9.6 ms a token; 2.2x expected)");
     let (_, _, line) = settle_with(&f.ask(None, 8, 2048, true), &env("x"), &|| Times { decode_lib: 0.0108, ..real_mac() });
-    assert_eq!(line, "prompt on this Mac: the engine's own kernels (trial: own kernels 32 tokens in 96 ms; Accelerate 32 in 178, 128 in 280 ms; answer 9.4 and 11 ms a token; the answer got slower after it)");
+    assert_eq!(line, "prompt on this Mac: the engine's own kernels (trial, medians of 3: own kernels 32 tokens in 96 ms; Accelerate 32 in 178, 128 in 280 ms; answer 9.4 and 11 ms a token; the answer got slower after it)");
+    // a slow model was measured once, and the line says so; a trial that gave up says no count
+    let (_, _, line) = settle_with(&f.ask(None, 8, 2048, true), &env("x"), &|| Times { rounds: 1, ..real_mac() });
+    assert!(line.contains("(trial, one slow measurement: own kernels 32 tokens in 96 ms;") && !line.contains("medians"), "{line}");
+    let inf = f64::INFINITY;
+    let (_, _, line) = settle_with(&f.ask(None, 8, 2048, true), &env("x"), &|| Times { own: inf, lib_small: 3.5, lib_large: inf, decode_own: inf, decode_lib: 0.4, rounds: 0 });
+    assert!(line.contains("(trial: own kernels 32 tokens in ? ms;") && !line.contains("medians") && !line.contains("one slow"), "{line}");
+    // the kept choice remembers how many measurements stand behind its times
+    let (_, _, line) = settle_with(&f.ask(Some("kept"), 8, 2048, true), &env("x"), &real_mac);
+    assert!(line.contains("(trial, medians of 3: "), "{line}");
+    let (source, _, line) = settle_with(&f.ask(Some("kept"), 8, 2048, true), &env("x"), &|| -> Times { panic!("no second trial") });
+    assert_eq!(source, Source::Saved);
+    assert!(line.contains("(earlier trial, medians of 3: own kernels 32 tokens in 96 ms;") && line.len() <= 200, "{line}");
     f.model.mac_read().set(Way::Process);
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         assert!(report_line().is_none(), "only a load on a Mac leaves a line");

@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Buriti downloaden voor Windows, Linux en macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Kant-en-klare testversies van Buriti voor Windows, Linux en macOS (x64 en ARM64): één bestand dat de lokale webinterface, de opdrachtregel en de lokale API start. Nog niet ondertekend.">
+<meta data-i18n-a="8af92b0d" name="description" content="Kant-en-klare testbuilds van Buriti voor Windows, Linux en macOS (x64 en ARM64): één bestand dat de lokale webinterface, de opdrachtregel en de lokale API start. Nog geen Windows- of Apple-ondertekening; vanaf versie 0.9.10 heeft elk bestand een bewijs van herkomst.">
 <link rel="canonical" href="https://buriti.ai/nl/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Buriti downloaden</h1>
     <p data-i18n="139c08a8" class="tagline">Eén bestand. Het start alles.</p>
     <p data-i18n="edcc9976" class="lead">Kies het bestand voor jouw systeem, zet het in een eigen map en start het: je browser opent de Buriti-webinterface en hetzelfde bestand is de opdrachtregel en de lokale API voor je code-editor. Het werkt alsof je het zelf vanuit de broncode had gebouwd.</p>
-    <p data-i18n="7bec8c87" class="sub">Dit zijn testversies, nog niet ondertekend, en alleen de nieuwste blijft bewaard: elke publicatie vervangt de vorige bestanden.</p>
+    <p data-i18n="7e320d78" class="sub">Dit zijn testbuilds zonder Windows- of Apple-ondertekening, en alleen de nieuwste wordt bewaard: elke publicatie vervangt de vorige bestanden. Vanaf versie 0.9.10 heeft elk bestand een bewijs van herkomst dat je kunt controleren: zie <a href="#verify">Controleer het bestand</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Aanbevolen voor jouw computer</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Eerste start</h2>
-    <p data-i18n="843acae6" class="kicker">De bestanden zijn niet ondertekend, dus je systeem waarschuwt je de eerste keer. Dat is te verwachten bij een testversie. Zet het programma in een eigen map: het maakt ernaast een map buriti-data aan, met je modellen en je versleutelde chats.</p>
+    <p data-i18n="4f548d03" class="kicker">De bestanden hebben geen Windows- of Apple-ondertekening, dus je systeem waarschuwt je de eerste keer. Dat is te verwachten bij een testbuild. Zet het programma in een eigen map: het maakt naast zichzelf een map met de naam buriti-data aan, met je modellen en je versleutelde chats.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Alles draait op je computer: het programma luistert alleen op 127.0.0.1 en stuurt nergens iets naartoe, behalve de downloads waar je zelf om vraagt.</p>
+    <p data-i18n="6f20364f">Alles draait op je computer: het programma luistert alleen op 127.0.0.1, tenzij je de toegang vanaf je privénetwerk inschakelt (standaard uit en bij elke start weer uit), en stuurt nergens iets naartoe. Het gebruikt het netwerk voor de downloads waar je om vraagt en, wanneer je op de bijbehorende knop in Instellingen drukt, om naar een nieuwe versie te zoeken.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Download <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Als de cijfers verschillen, voer het bestand dan niet uit.</p>
+    <h3 data-i18n="ed48a174">Bewijs van herkomst (vanaf versie 0.9.10)</h3>
+    <p data-i18n="d849bce5">De controlesom zegt dat de download intact is; hij zegt niet wie het bestand heeft gebouwd. Vanaf versie 0.9.10 heeft elk gepubliceerd bestand ook een GitHub-artefactattestatie (Sigstore, zonder opgeslagen sleutel), die zegt dat het bestand is gebouwd door de publicatieworkflow van de openbare repository. Iedereen die de opdrachtregel van GitHub heeft, kan dat controleren:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti doet dezelfde verificatie met eigen code voordat het zichzelf bij een update vervangt. Dit is geen Windows- of Apple-ondertekening: SmartScreen en Gatekeeper waarschuwen nog steeds bij de eerste start. Totdat 0.9.10 is gepubliceerd bestaat er nog geen attestatie van een Buriti-bestand, dus de opdracht mislukt voor de bestanden van oudere versies.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Wat niet is getest</h2>
     <ul>
-      <li data-i18n="ec4f782d">Dit zijn testversies bedoeld om de groep testers te vergroten. Ze zijn niet ondertekend of genotariseerd en er is geen automatische update: download opnieuw om de nieuwste build te krijgen.</li>
+      <li data-i18n="c1106f2f">Dit zijn testbuilds die bedoeld zijn om de groep testers te vergroten. Ze hebben geen Windows- of Apple-ondertekening en zijn niet genotariseerd. Niets werkt zichzelf bij: sinds 0.9.10 vraagt <strong>Controleren op een nieuwe versie</strong> in Instellingen of er een nieuwere build bestaat, alleen wanneer je erop drukt; het toont de versie, de dag en de grootte en downloadt, nadat je bevestigt, het bestand, controleert de grootte, de controlesom en het bewijs van herkomst ervan, vervangt het programma en start opnieuw. 0.9.10 is de eerste versie met deze knop, dus de eerste echte update wordt die naar de versie erna; er heeft nog geen update tussen twee gepubliceerde versies plaatsgevonden, en de herstart is niet geprobeerd op Linux of macOS. Download bij een oudere versie opnieuw om de nieuwste build te krijgen.</li>
       <li data-i18n="d6ac5c2a">De builds worden door GitHub-machines gemaakt en daar een paar seconden gestart. Andere mensen hebben de gedownloade bestanden al op hun eigen computers gebruikt en het werkte, maar nog niet elk systeem en elke functie is gedekt: het systeemvakpictogram en de optie om met het systeem te starten zijn de onderdelen die het meest waarschijnlijk reparaties nodig hebben.</li>
       <li data-i18n="215f42d9">Modellen zijn niet inbegrepen. Je kiest er een uit de catalogus in het programma, of wijst naar een bestand dat je al hebt.</li>
       <li data-i18n="587b5c2d">Als er iets misgaat, opent de knop Een probleem melden in het programma een kant-en-klaar issue, en de projectpagina op GitHub is de plek om vragen te stellen.</li>

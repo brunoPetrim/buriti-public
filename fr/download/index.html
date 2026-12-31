@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Télécharger Buriti pour Windows, Linux et macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Versions de test de Buriti prêtes à l'emploi pour Windows, Linux et macOS (x64 et ARM64) : un seul fichier qui démarre l'interface web locale, la ligne de commande et l'API locale. Pas encore signées.">
+<meta data-i18n-a="8af92b0d" name="description" content="Versions de test de Buriti prêtes à l'emploi pour Windows, Linux et macOS (x64 et ARM64) : un seul fichier qui démarre l'interface web locale, la ligne de commande et l'API locale. Pas encore de signature Windows ni Apple ; à partir de la version 0.9.10, chaque fichier porte une preuve d'origine.">
 <link rel="canonical" href="https://buriti.ai/fr/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Télécharger Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Un seul fichier. Il démarre tout.</p>
     <p data-i18n="edcc9976" class="lead">Choisissez le fichier de votre système, placez-le dans un dossier à part et lancez-le : votre navigateur ouvre l'interface web de Buriti, et le même fichier sert de ligne de commande et d'API locale pour votre éditeur de code. Cela fonctionne comme si vous l'aviez compilé depuis les sources.</p>
-    <p data-i18n="7bec8c87" class="sub">Ce sont des versions de test, pas encore signées, et seule la plus récente est conservée : chaque publication remplace les fichiers précédents.</p>
+    <p data-i18n="7e320d78" class="sub">Ce sont des versions de test sans signature Windows ni Apple, et seule la plus récente est conservée : chaque publication remplace les fichiers précédents. À partir de la version 0.9.10, chaque fichier porte une preuve d'origine que vous pouvez vérifier : voir <a href="#verify">Vérifier le fichier</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Recommandé pour votre ordinateur</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Premier démarrage</h2>
-    <p data-i18n="843acae6" class="kicker">Les fichiers ne sont pas signés, donc votre système vous avertit la première fois. C'est normal pour une version de test. Placez le programme dans un dossier à part : il crée à côté de lui un dossier nommé buriti-data, avec vos modèles et vos conversations chiffrées.</p>
+    <p data-i18n="4f548d03" class="kicker">Les fichiers n'ont pas de signature Windows ni Apple, donc votre système vous avertit la première fois. C'est normal pour une version de test. Placez le programme dans un dossier à part : il crée à côté de lui un dossier nommé buriti-data, avec vos modèles et vos conversations chiffrées.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Tout s'exécute sur votre ordinateur : le programme écoute seulement sur 127.0.0.1 et n'envoie rien nulle part, sauf les téléchargements que vous demandez.</p>
+    <p data-i18n="6f20364f">Tout s'exécute sur votre ordinateur : le programme écoute seulement sur 127.0.0.1, sauf si vous activez l'accès depuis votre réseau privé (désactivé par défaut et désactivé de nouveau à chaque démarrage), et n'envoie rien nulle part. Il utilise le réseau pour les téléchargements que vous demandez et, quand vous appuyez sur son bouton dans les Paramètres, pour rechercher une nouvelle version.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Téléchargez <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Si les nombres diffèrent, ne lancez pas le fichier.</p>
+    <h3 data-i18n="ed48a174">Preuve d'origine (à partir de la version 0.9.10)</h3>
+    <p data-i18n="d849bce5">La somme de contrôle dit que le téléchargement est intact ; elle ne dit pas qui a compilé le fichier. À partir de la version 0.9.10, chaque fichier publié porte aussi une attestation d'artefact GitHub (Sigstore, sans clé stockée), qui dit que le fichier a été compilé par le workflow de publication du dépôt public. Toute personne qui a la ligne de commande GitHub peut la vérifier :</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti fait la même vérification avec son propre code avant de se remplacer lui-même lors d'une mise à jour. Ce n'est pas une signature Windows ni Apple : SmartScreen et Gatekeeper avertissent toujours au premier démarrage. Tant que la 0.9.10 n'est pas publiée, il n'existe encore aucune attestation d'un fichier Buriti, donc la commande échoue pour les fichiers des versions plus anciennes.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Ce qui n'est pas testé</h2>
     <ul>
-      <li data-i18n="ec4f782d">Ce sont des versions de test destinées à élargir le groupe de testeurs. Elles ne sont ni signées ni notarisées, et il n'y a pas de mise à jour automatique : téléchargez à nouveau pour obtenir la version la plus récente.</li>
+      <li data-i18n="c1106f2f">Ce sont des versions de test destinées à élargir le groupe de testeurs. Elles n'ont pas de signature Windows ni Apple et ne sont pas notarisées. Rien ne se met à jour tout seul : depuis la 0.9.10, <strong>Rechercher une nouvelle version</strong> dans les Paramètres demande s'il existe une version plus récente, uniquement quand vous appuyez dessus ; il affiche la version, le jour et la taille et, après votre confirmation, télécharge le fichier, vérifie sa taille, sa somme de contrôle et sa preuve d'origine, remplace le programme et redémarre. La 0.9.10 est la première version dotée de ce bouton, donc la première vraie mise à jour sera celle vers la version suivante ; aucune mise à jour entre deux versions publiées n'a encore eu lieu, et le redémarrage n'a pas été essayé sous Linux ni sous macOS. Avec une version plus ancienne, téléchargez à nouveau pour obtenir la version la plus récente.</li>
       <li data-i18n="d6ac5c2a">Les versions sont compilées par des machines GitHub et démarrées là-bas pendant quelques secondes. D'autres personnes ont déjà utilisé les fichiers téléchargés sur leur propre ordinateur et cela a fonctionné, mais tous les systèmes et toutes les fonctions n'ont pas encore été couverts : l'icône de la zone de notification et l'option de démarrage avec le système sont les parties les plus susceptibles de demander des corrections.</li>
       <li data-i18n="215f42d9">Les modèles ne sont pas inclus. Vous en choisissez un dans le catalogue du programme, ou vous indiquez un fichier que vous avez déjà.</li>
       <li data-i18n="587b5c2d">Si quelque chose casse, le bouton Signaler un problème dans le programme ouvre une issue préparée, et la page du projet sur GitHub est l'endroit où poser vos questions.</li>

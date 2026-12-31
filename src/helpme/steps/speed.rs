@@ -163,7 +163,7 @@ pub fn configs(f: &Facts) -> (Vec<Config>, Vec<String>) {
         v.push(Config::new("Apple Accelerate, 128 tokens per pass").env(hooks::ACCELERATE, "1").env(hooks::PREFILL_BATCH, "128").floats().how("start Buriti with BURITI_ACCELERATE=1 BURITI_PREFILL_BATCH=128"));
         v.push(Config::new("NEON attention off").env(hooks::NO_NEON_ATTN, "1").floats().how("start Buriti with BURITI_NO_NEON_ATTN=1"));
         v.push(Config::new("weights not rearranged").env(hooks::NO_REPACK, "1").floats().how("start Buriti with BURITI_NO_REPACK=1"));
-        v.push(Config::new("weights rearranged in the older way (cores without i8mm)").env(hooks::ARM_REPACK_ALL, "1").floats().how("start Buriti with BURITI_ARM_REPACK_ALL=1"));
+        v.push(Config::new("weights not rearranged on cores without i8mm (the default of 0.9.9)").env(hooks::ARM_REPACK_ALL, "0").floats().how("start Buriti with BURITI_ARM_REPACK_ALL=0"));
     }
     if f.gpu {
         v.push(Config::new("whole model on the GPU").at(Place::Gpu).how("Settings, Processor: GPU"));

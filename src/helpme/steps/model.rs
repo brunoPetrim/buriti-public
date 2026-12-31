@@ -41,6 +41,9 @@ pub struct Outcome {
     pub prefill_tps: Option<f64>,
     pub gen_tps: Option<f64>,
     pub verdict: String,
+    /// the own engine said this model has no tool calling (what the "tool round trip" shows as "not applicable"): a completion model, or a chat
+    /// template without tools. The agent step never takes such a model.
+    pub no_tools: bool,
 }
 
 /// Sampler settings that make both engines plain greedy (the own engine's chat path adds a repeat penalty by default).
@@ -115,6 +118,7 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
     // ---- load
     let s = run_settings(saved, "native", "cpu", &m.setting_model, &m.setting_path);
     let rss_before = ctx.rss_mb().await;
+    let fp_before = super::memory::footprint_now_mb();
     let load_s = match ctx.start_model(s.clone(), ENGINE_TIMEOUT).await {
         Ok(x) => x,
         Err(e) if is_stop(&e) => {
@@ -248,6 +252,7 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
     }
 
     // ---- one tool round trip (only for a model whose own engine reports tool support; the others show "not applicable")
+    out.no_tools = !matches!(crate::server::active(&ctx.st).await.tool_support(), crate::tools::ToolSupport::Yes(_) | crate::tools::ToolSupport::Generic(_));
     if crate::helpme::tool_step::run(ctx, &me, g).await {
         out.stopped = true;
         ctx.stop_engine().await;
@@ -314,18 +319,19 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
     let rss_unload = ctx.rss_mb().await;
     let waited_stop = j.sleep(crate::helpme::unload_wait(ctx.st.port)).await;
     let rss_30 = ctx.rss_mb().await;
+    let fp_30 = super::memory::footprint_now_mb();
     j.line("models", &format!("{}: resident memory of the program: {rss_before} MB before load, {rss_load} MB after load, {rss_unload} MB right after unload, {rss_30} MB 30 s later", m.name));
+    if let (Some(a), Some(b)) = (fp_before, fp_30) {
+        j.line("models", &format!("{}: footprint of the program (phys_footprint): {a} MB before load, {b} MB 30 s after the unload", m.name));
+    }
     if waited_stop {
         out.stopped = true;
         return out;
     }
     let allowed = (size_mb / 10).max(200);
     let left = rss_30.saturating_sub(rss_before);
-    if left <= allowed {
-        j.item("models", Status::Pass, "memory after unload", &format!("{left} MB above the starting level (allowed: {allowed} MB)"), g);
-    } else {
-        j.item("models", Status::Finding, "memory after unload", &format!("{left} MB above the starting level 30 s after unloading (allowed: {allowed} MB): memory may not be returned to the system"), g);
-    }
+    let (st, d) = super::memory::after_unload(left, allowed, fp_30.zip(fp_before).map(|(now, start)| now.saturating_sub(start)), cfg!(target_os = "macos"));
+    j.item("models", st, "memory after unload", &d, g);
     out
 }
 

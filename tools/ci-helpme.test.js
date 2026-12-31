@@ -188,6 +188,78 @@ test("a refused start (unknown model) is visible to the driver as an HTTP 400 wi
   } finally { f.srv.close(); }
 });
 
+// The macOS job of 0.9.9: the program answered "Unknown model: nemotron-3-nano-4b." to the start, nothing ran and the job stayed green.
+test("a refused start or a battery that ran nothing fails the job with the message", () => {
+  const start = "POST /api/helpme/start (download of the chosen small models by the program, SHA-256 checked there)";
+  const refused = { schema: H.SCHEMA, steps: [{ name: "GET /api/helpme/plan answers", ok: true, detail: "HTTP 200" }, { name: start, ok: false, detail: "HTTP 400: Unknown model: nemotron-3-nano-4b." }], job: null, summary: null };
+  assert.strictEqual(H.fatalOf(refused), "the battery refused to start: HTTP 400: Unknown model: nemotron-3-nano-4b.");
+  const g = H.gateOf(JSON.stringify(refused));
+  assert.strictEqual(g.ok, false); assert.match(g.message, /refused to start: HTTP 400: Unknown model: nemotron-3-nano-4b\./);
+  // the message the driver wrote itself wins
+  assert.deepStrictEqual(H.gateOf(JSON.stringify({ ...refused, fatal: "the battery refused to start: x" })), { ok: false, message: "the battery refused to start: x" });
+  // a battery that started and ended without a single step
+  const ok = (over) => ({ schema: H.SCHEMA, steps: [{ name: start, ok: true, detail: "job started" }], job: { state: "done", timed_out: false, polls: 3, last: { state: "done", done: 5, total: 5 } }, summary: H.summarizeReport(SAMPLE), ...over });
+  assert.strictEqual(H.fatalOf(ok({})), null);
+  assert.strictEqual(H.gateOf(JSON.stringify(ok({}))).ok, true);
+  assert.match(H.fatalOf(ok({ job: { state: "done", timed_out: false, last: { state: "done", done: 0, total: 0 } } })), /ended \(done\) with zero steps/);
+  assert.match(H.fatalOf(ok({ job: { state: "failed", timed_out: false, last: null } })), /ended \(failed\) with zero steps/);
+  assert.match(H.fatalOf(ok({ summary: H.summarizeReport({ ...SAMPLE, counts: { pass: 0, fail: 0, finding: 0, skipped: 0 } }) })), /report has zero items/);
+  // what stays a finding of the report, as before: failed items, a step of the battery that failed, a timeout, a program that never started
+  assert.strictEqual(H.fatalOf(ok({ summary: H.summarizeReport({ ...SAMPLE, counts: { pass: 0, fail: 4, finding: 0, skipped: 0 } }) })), null);
+  assert.strictEqual(H.fatalOf(ok({ job: { state: "stopped", timed_out: true, last: { state: "stopped", done: 2, total: 9 } } })), null);
+  assert.strictEqual(H.fatalOf({ schema: H.SCHEMA, steps: [{ name: "driver", ok: false, detail: "the program did not start" }], job: null, summary: null }), null);
+  assert.strictEqual(H.fatalOf(null), null); assert.strictEqual(H.fatalOf({}), null);
+  // no result file: the build failed and has a gate of its own; a file that does not parse is a failure
+  assert.strictEqual(H.gateOf(null).ok, true);
+  assert.strictEqual(H.gateOf("{not json").ok, false);
+});
+
+test("the gate command of the driver exits 1 with an error notice for a refused start and 0 for a battery that ran", () => {
+  const { spawnSync } = require("child_process");
+  const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "helpme-gate-"));
+  try {
+    const gate = () => spawnSync(process.execPath, [path.join(__dirname, "ci-helpme.js"), "gate", "--out", dir], { encoding: "utf8" });
+    assert.strictEqual(gate().status, 0, "no file: not this gate's business");
+    const start = { name: "POST /api/helpme/start (download of the chosen small models by the program, SHA-256 checked there)", ok: false, detail: "HTTP 400: Unknown model: nemotron-3-nano-4b." };
+    fs.writeFileSync(path.join(dir, "helpme.json"), JSON.stringify({ schema: H.SCHEMA, steps: [start], job: null, summary: null }));
+    const bad = gate();
+    assert.strictEqual(bad.status, 1);
+    assert.match(bad.stdout, /^::error title=Help us battery::the battery refused to start: HTTP 400: Unknown model: nemotron-3-nano-4b\.$/m);
+    fs.writeFileSync(path.join(dir, "helpme.json"), JSON.stringify({ schema: H.SCHEMA, steps: [{ ...start, ok: true }], job: { state: "done", timed_out: false, last: { done: 7, total: 7 } }, summary: H.summarizeReport(SAMPLE) }));
+    assert.strictEqual(gate().status, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the workflow fails the job through that gate, after the report and next to the gate of the build", () => {
+  const y = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "validate-helpme.yml"), "utf8").replace(/\r\n/g, "\n");
+  const at = y.indexOf("node tools/ci-helpme.js gate --out ci-out || rc=1");
+  assert.ok(at > y.indexOf("node tools/ci-report.js report"), "after the report step");
+  assert.ok(y.slice(at).includes('node tools/ci-report.js gate || rc=1\n          exit "$rc"'));
+  // the gate step is not allowed to be forgiven
+  assert.doesNotMatch(y.slice(y.lastIndexOf("- name:", at), at), /continue-on-error/);
+});
+
+test("a refused start shows in the section of the report, where the notices mark it", () => {
+  const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "helpme-test-"));
+  try {
+    fs.writeFileSync(path.join(dir, "helpme.json"), JSON.stringify({ schema: H.SCHEMA, platform: "darwin", arch: "arm64", node: "v22", steps: [], fatal: "the battery refused to start: HTTP 400: Unknown model: nemotron-3-nano-4b." }));
+    const L = []; H.renderMd(L, H.readHelpme(dir, { helpme_run: { exit_code: 1, seconds: 3 } }));
+    assert.match(L.join("\n"), /^- \*\*THE JOB FAILED: the battery refused to start: HTTP 400: Unknown model: nemotron-3-nano-4b\.\*\*$/m);
+    const n = require("./ci-report.js").noticeLines(L.join("\n"));
+    const top = n[0].split("%0A---%0A")[0];
+    assert.ok(top.includes("NEEDS ATTENTION (") && top.includes("THE JOB FAILED: the battery refused to start"), n[0]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the hardware health section of the battery is kept by the summary and rendered", () => {
+  const rep = { ...SAMPLE, sections: [...SAMPLE.sections, { id: "health", title: "1b. Hardware health", status: "FINDING", lines: ["Temperature: 71 C at the start"], items: [{ status: "FINDING", name: "disk", detail: "2 reallocated sectors", model: null }] }] };
+  const s = H.summarizeReport(rep);
+  assert.deepStrictEqual(s.other_sections.map((x) => x.id), ["health", "gpu"]);
+  const L = []; H.renderMd(L, { status: "measured", phase: { status: "ok" }, steps: [], not_covered: [], ...s });
+  const md = L.join("\n");
+  assert.match(md, /^### 1b\. Hardware health \[FINDING\]\n- Temperature: 71 C at the start\n- FINDING disk: 2 reallocated sectors$/m);
+});
+
 // ------------------------------------------------------------------ the section of the CI report
 test("readHelpme and renderMd show the machine block, every Models item and the per-model line", () => {
   const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "helpme-test-"));

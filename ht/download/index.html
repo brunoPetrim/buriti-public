@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Telechaje Buriti pou Windows, Linux ak macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Vèsyon tès Buriti ki deja prè pou Windows, Linux ak macOS (x64 ak ARM64): yon sèl fichye ki lanse entèfas wèb lokal la, liy kòmand lan ak API lokal la. Poko siyen.">
+<meta data-i18n-a="8af92b0d" name="description" content="Vèsyon tès Buriti ki deja prè pou Windows, Linux ak macOS (x64 ak ARM64): yon sèl fichye ki lanse entèfas wèb lokal la, liy kòmand lan ak API lokal la. Poko gen siyati Windows ni Apple; apati vèsyon 0.9.10 chak fichye pote yon prèv orijin.">
 <link rel="canonical" href="https://buriti.ai/ht/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Telechaje Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Yon sèl fichye. Li lanse tout bagay.</p>
     <p data-i18n="edcc9976" class="lead">Chwazi fichye ki pou sistèm ou an, mete l nan pwòp dosye li epi lanse l: navigatè w la louvri entèfas wèb Buriti, epi menm fichye a se liy kòmand lan ak API lokal la pou editè kòd ou. Li mache kòmsi w te konstwi l depi sous la.</p>
-    <p data-i18n="7bec8c87" class="sub">Sa yo se vèsyon tès, poko siyen, epi se sèlman pi nouvo a ki rete: chak piblikasyon ranplase fichye anvan yo.</p>
+    <p data-i18n="7e320d78" class="sub">Sa yo se vèsyon tès san siyati Windows ni Apple, epi se sèlman pi nouvo a ki rete: chak piblikasyon ranplase fichye anvan yo. Apati vèsyon 0.9.10 chak fichye pote yon prèv orijin ou ka verifye: gade <a href="#verify">Verifye fichye a</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Rekòmande pou òdinatè w la</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Premye demaraj</h2>
-    <p data-i18n="843acae6" class="kicker">Fichye yo pa siyen, kidonk sistèm ou avèti w premye fwa a. Sa nòmal pou yon vèsyon tès. Mete pwogram nan nan pwòp dosye li: li kreye yon dosye ki rele buriti-data bò kote l, ak modèl ou yo ak chat chifre ou yo.</p>
+    <p data-i18n="4f548d03" class="kicker">Fichye yo pa gen siyati Windows ni Apple, kidonk sistèm ou avèti w premye fwa a. Sa nòmal pou yon vèsyon tès. Mete pwogram nan nan pwòp dosye li: li kreye yon dosye ki rele buriti-data bò kote l, ak modèl ou yo ak chat chifre ou yo.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Tout bagay mache sou òdinatè w: pwogram nan koute sèlman sou 127.0.0.1 epi li pa voye anyen okenn kote, eksepte telechajman w mande yo.</p>
+    <p data-i18n="6f20364f">Tout bagay mache sou òdinatè w: pwogram nan koute sèlman sou 127.0.0.1, sof si ou limen aksè apati rezo prive ou (etenn pa default e etenn ankò a chak kòmansman), epi li pa voye anyen okenn kote. Li itilize rezo a pou telechajman w mande yo e, lè ou peze bouton li nan Paramèt, pou chèche yon nouvo vèsyon.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Telechaje <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Si nimewo yo diferan, pa lanse fichye a.</p>
+    <h3 data-i18n="ed48a174">Prèv orijin (apati vèsyon 0.9.10)</h3>
+    <p data-i18n="d849bce5">Checksum nan di telechajman an entak; li pa di ki moun ki konstwi fichye a. Apati vèsyon 0.9.10 chak fichye pibliye pote tou yon atestasyon atefak GitHub (Sigstore, san okenn kle ki estoke), ki di se workflow piblikasyon depo piblik la ki te konstwi fichye a. Nenpòt moun ki gen liy kòmand GitHub la ka verifye l:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti fè menm verifikasyon an ak pwòp kòd li anvan li ranplase tèt li nan yon mizajou. Sa a se pa yon siyati Windows ni Apple: SmartScreen ak Gatekeeper toujou avèti nan premye kòmansman an. Toutotan 0.9.10 poko pibliye, poko gen okenn atestasyon pou yon fichye Buriti, kidonk kòmand lan echwe pou fichye vèsyon ki pi ansyen yo.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Sa yo pa teste</h2>
     <ul>
-      <li data-i18n="ec4f782d">Sa yo se vèsyon tès ki fèt pou elaji gwoup tester yo. Yo pa siyen ni notarize, epi pa gen mizajou otomatik: telechaje ankò pou jwenn dènye vèsyon an.</li>
+      <li data-i18n="c1106f2f">Sa yo se vèsyon tès ki fèt pou elaji gwoup tester yo. Yo pa gen siyati Windows ni Apple e yo pa notarize. Anyen pa mete tèt li ajou pou kont li: depi 0.9.10, <strong>Tcheke si gen yon nouvo vèsyon</strong> nan Paramèt mande si gen yon vèsyon ki pi nouvo, sèlman lè ou peze l; li montre vèsyon an, jou a ak gwosè a e, apre ou konfime, li telechaje fichye a, verifye gwosè li, checksum li ak prèv orijin li, ranplase pwogram nan epi rekòmanse. 0.9.10 se premye vèsyon ki gen bouton sa a, kidonk premye vrè mizajou a ap sa ki mennen nan vèsyon ki vin apre l la; poko janm gen yon mizajou ant de vèsyon pibliye, epi rekòmansman an pa t eseye sou Linux ni sou macOS. Ak yon vèsyon ki pi ansyen, telechaje ankò pou jwenn dènye vèsyon an.</li>
       <li data-i18n="d6ac5c2a">Se machin GitHub ki konstwi vèsyon yo epi yo lanse yo la pou kèk segonn. Lòt moun deja itilize fichye telechaje yo sou pwòp òdinatè yo e sa mache, men yo poko kouvri tout sistèm ak tout fonksyon: ikòn tray la ak opsyon pou lanse ak sistèm nan se pati ki gen plis chans bezwen reparasyon.</li>
       <li data-i18n="215f42d9">Modèl yo pa enkli. W ap chwazi youn nan katalòg ki andedan pwogram nan, oswa w montre yon fichye w genyen deja.</li>
       <li data-i18n="587b5c2d">Si yon bagay kraze, bouton Report a problem andedan pwogram nan louvri yon pwoblèm ki deja prepare, epi paj pwojè a sou GitHub se kote pou poze kesyon.</li>

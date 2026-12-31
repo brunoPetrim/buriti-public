@@ -156,9 +156,14 @@ jobs:
           BURITI_CI_JOB_NAME: ${{ matrix.name }}
         run: node tools/ci-report.js report
       # Artifact upload stays DISABLED, as in ci.yml: no upload action is used and a commit hash cannot be verified offline.
-      - name: Fail the job only if the build or the driver's own tests failed (a failed step of the battery is a finding and is in the report)
+      - name: Fail the job if the build or the driver's own tests failed, or if the battery was refused or ran nothing (any other failed step of the battery is a finding and is in the report)
         if: always()
         shell: bash
         env:
           BURITI_CI_REQUIRED: build_release,node_helpme_tests
-        run: node tools/ci-report.js gate
+        run: |
+          # a refused start (for example "Unknown model: <id>" on this system) or a battery that ended with zero steps tested nothing: the job fails with that message
+          rc=0
+          node tools/ci-helpme.js gate --out ci-out || rc=1
+          node tools/ci-report.js gate || rc=1
+          exit "$rc"

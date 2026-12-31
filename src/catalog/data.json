@@ -63,6 +63,17 @@
       "note": "2026-12-13 (HF survey, ROADMAP \"Hugging Face survey of 2026-12-13\", batch A): size and SHA-256 read from the X-Linked-Size and X-Linked-ETag headers of the files; the rest from the model cards. Compared with llama.cpp on 2026-12-14 (D247, D248): Qwen 3.5 4B and 9B, Jan and MiniCPM 5 1B are native: true; MiniCPM 5 2B follows its F16 control."
     },
     {
+      "id": "occ-4b", "name": "OCC 4B (Q4_K_M)",
+      "desc": "A fine-tune of Qwen 3.5 4B for agent work (calling tools, tasks in several steps), by OCC. In Buriti's own small tasks with files it finished 21 of 21 runs (7 tasks, 3 runs each, one laptop), and so did the plain Qwen 3.5 4B it comes from, a little faster: these tasks do not tell the two apart. The benchmark results its makers publish were not checked by us. It reasons inside <think> tags before answering. Text only here: its picture reader is not offered.",
+      "file": "OCC-4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/occ-ai/OCC-4B-GGUF/resolve/main/OCC-4B-Q4_K_M.gguf",
+      "size": 2783446112, "sha256": "75302914f86f3c480018bb1922cca83d5ac0630e10b4c99377110d4a48c5d023", "min_ram_gb": 5,
+      "native": true, "provider": "OCC (occ-ai)", "released": "2026-11", "params": "4B", "ctx_k": 256,
+      "license": "Apache 2.0", "non_commercial": false, "langs": "201",
+      "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
+      "note": "2026-12-30 (round a73, owner's word): size and SHA-256 from the Hugging Face API (LFS oid) and checked on the downloaded file; a fine-tune of Qwen/Qwen3.5-4B (architecture qwen35 in the file, context 262144), Apache 2.0, not gated. Compared with llama-server b13683 on one laptop: tokens identical in 11 of 11 texts, chat prompt and its ids identical in 3 conversations, one offered tool called correctly in both engines in English and Portuguese; the program's 7 small tasks with files, 3 runs each: 21 of 21 right in 2023 s; the plain Qwen 3.5 4B Q4_K_M, same tasks, same laptop: 21 of 21 in 1656 s. The languages are those of the base model, not checked. Its projector (mmproj, F16 only) is not in the catalogue: never run here."
+    },
+    {
       "id": "qwen3.5-9b", "name": "Qwen 3.5 9B (Q4_K_M)",
       "desc": "Alibaba's Qwen 3.5 9B (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags before answering. Text only here.",
       "file": "Qwen3.5-9B-Q4_K_M.gguf",

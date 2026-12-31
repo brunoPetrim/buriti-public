@@ -624,6 +624,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/quantize", OWNER),
     ("/api/convert", OWNER),
     ("/api/apikey", OWNER),
+    ("/api/update", OWNER),
     ("/api/fs", OWNER),
     ("/api/search", OWNER),
     ("/api/photos", OWNER),

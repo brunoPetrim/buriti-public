@@ -1,6 +1,6 @@
 [package]
 name = "buriti"
-version = "0.9.9"
+version = "0.9.10"
 edition = "2021"
 description = "Interface web local e leve para rodar modelos de IA open source"
 license = "Apache-2.0"
@@ -18,6 +18,8 @@ getrandom = "0.3"
 # criptografia do histórico (AEAD ChaCha20-Poly1305, RustCrypto) e verificação de downloads
 chacha20poly1305 = "0.10"
 sha2 = "0.10"
+# already in the build through rustls (the TLS of every download); named here only so that attest.rs can call its ECDSA check directly
+ring = "0.17"
 # extração do motor baixado (dados, nunca executados na extração)
 # 9.x line: the 2.x line has the RUSTSEC-2026-03xx..05xx advisories on extraction (D487). Only reading is needed: `deflate-flate2`
 # (pure Rust flate2 backend), not `deflate` (which adds the zopfli compressor and zlib-rs).

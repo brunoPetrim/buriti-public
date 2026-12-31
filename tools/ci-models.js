@@ -67,6 +67,7 @@ const FAMILIES = [
   { id: "minicpm5-1b", family: "MiniCPM5 1B", def: false },
   { id: "minicpm5-2b", family: "MiniCPM5 2B", def: false },
   { id: "qwen3.5-4b", family: "Qwen 3.5 4B (Gated DeltaNet hybrid)", def: false },
+  { id: "occ-4b", family: "OCC 4B (a fine-tune of Qwen 3.5 4B for agent work)", def: false },
   { id: "jan-v3.5-4b", family: "Jan v3.5 4B (Qwen 3 fine-tune)", def: false },
   { id: "qwen3-4b-2507", family: "Qwen3 4B Instruct 2507", def: false },
   { id: "ministral-3-3b", family: "Ministral 3 3B (mistral3)", def: false },
@@ -75,6 +76,9 @@ const FAMILIES = [
   { id: "gemma4-e2b-qat", family: "Gemma 4 E2B QAT Q4_0 by Google (text only here)", def: false },
   { id: "qwen3vl-4b", family: "Qwen3-VL 4B (text only here)", def: false },
   { id: "ornith-1.5-9b", family: "Ornith 1.5 9B (Qwen 3.5 fine-tune; 5.8 GB)", def: false },
+  // 8.5 GB: the largest file here. Never on the 7 GB macOS machine, and only with the input mistral_7b (the switch for the big Linux-only files);
+  // whether it fits the 14 GB disk beside the build is NOT known (Phi-4, 9 GB, was judged not to): the first run says. Its first whole-file run anywhere.
+  { id: "minicpm5-15b-a2.5b", family: "MiniCPM5 15B-A2.5B (minicpm5_moe, routed experts; 8.5 GB, Linux only, input mistral_7b)", def: false, linux_only: true },
 ];
 // Quantization formats of Llama 3.2 1B Instruct (tools/fixtures/models/formats.json: Hub repository, pinned revision, SHA-256).
 const DEFAULT_FORMATS = ["Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q4_K_M", "Q5_K_M", "Q6_K", "Q2_K", "Q3_K_M", "IQ4_XS", "IQ3_XXS", "IQ2_XS", "IQ1_S"];

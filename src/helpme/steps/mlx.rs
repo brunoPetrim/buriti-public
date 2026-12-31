@@ -135,6 +135,7 @@ async fn run_folder(ctx: &Ctx, f: &MlxRef, saved: &Settings, api_wanted: &mut bo
     // ---- load
     let s = run_settings(saved, "native", "cpu", &f.id, "");
     let rss_before = ctx.rss_mb().await;
+    let fp_before = super::memory::footprint_now_mb();
     let load_s = match ctx.start_model(s.clone(), ENGINE_TIMEOUT).await {
         Ok(x) => x,
         Err(e) if is_stop(&e) => return true,
@@ -241,17 +242,19 @@ async fn run_folder(ctx: &Ctx, f: &MlxRef, saved: &Settings, api_wanted: &mut bo
     let rss_unload = ctx.rss_mb().await;
     let stopped = j.sleep(crate::helpme::unload_wait(ctx.st.port)).await;
     let rss_30 = ctx.rss_mb().await;
+    let fp_30 = super::memory::footprint_now_mb();
     j.line("mlx", &format!("{}: resident memory of the program: {rss_before} MB before load, {rss_load} MB after load, {rss_unload} MB right after unload, {rss_30} MB 30 s later", f.id));
+    if let (Some(a), Some(b)) = (fp_before, fp_30) {
+        j.line("mlx", &format!("{}: footprint of the program (phys_footprint): {a} MB before load, {b} MB 30 s after the unload", f.id));
+    }
     if stopped {
         return true;
     }
     let allowed = (size_mb / 10).max(200);
     let left = rss_30.saturating_sub(rss_before);
-    if left <= allowed {
-        j.item("mlx", Status::Pass, "memory after unload", &format!("{left} MB above the starting level (allowed: {allowed} MB)"), g);
-    } else {
-        j.item("mlx", Status::Finding, "memory after unload", &format!("{left} MB above the starting level 30 s after unloading (allowed: {allowed} MB): memory may not be returned to the system"), g);
-    }
+    // the same rule as the GGUF step: on macOS the footprint judges, the resident size still counts pages the system can take back
+    let (st, d) = super::memory::after_unload(left, allowed, fp_30.zip(fp_before).map(|(now, start)| now.saturating_sub(start)), cfg!(target_os = "macos"));
+    j.item("mlx", st, "memory after unload", &d, g);
     j.model_state(&f.id, "done", "");
     false
 }

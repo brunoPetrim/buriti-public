@@ -61,6 +61,101 @@ fn other_chat_format(file: &str) -> Option<&'static str> {
     (f.starts_with("mobilellama") && !super::memory::plant(12)).then_some("the file has no chat template: llama.cpp falls back to ChatML and the own engine writes the Vicuna format of the model card, on purpose, so the two chat prompts are different texts")
 }
 
+/// Files of the catalog that are base (completion) models without a chat template, by the start of the file name: only for when the header of the
+/// file cannot be read. The 15B instruct file has a template and is compared.
+const BASE_FILES: [&str; 2] = ["starcoder2-3b", "starcoder2-7b"];
+const NO_TEMPLATE: &str = "the file has no chat template: llama.cpp falls back to ChatML and the own engine writes the format it knows for this model, or the plain text, so the two chat prompts are different texts";
+
+/// Does the file carry a chat template (`tokenizer.chat_template`, not empty)? `None` = the header could not be read.
+fn has_chat_template(path: &std::path::Path) -> Option<bool> {
+    let g = crate::native::gguf::Gguf::open_header(path).ok()?;
+    Some(g.meta.get("tokenizer.chat_template").and_then(|v| v.as_str()).is_some_and(|t| !t.trim().is_empty()))
+}
+
+/// Why the chat comparison of a file says nothing, if so. The rule is the FACT, not the name: a file without a chat template is not compared in
+/// chat (a real Apple M5 compared StarCoder2 3B, 35 prompt tokens in llama.cpp against 13, report of 2026-12-30). `template` is what the header of
+/// the file says; without it the short list of names answers.
+fn chat_skip(file: &str, template: Option<bool>) -> Option<&'static str> {
+    if let Some(why) = other_chat_format(file) {
+        return Some(why);
+    }
+    if super::memory::plant(14) {
+        return None;
+    }
+    let f = file.to_ascii_lowercase();
+    match template {
+        Some(has) => (!has).then_some(NO_TEMPLATE),
+        None => BASE_FILES.iter().any(|b| f.starts_with(b)).then_some(NO_TEMPLATE),
+    }
+}
+
+/// Which processor BOTH engines use in one comparison.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Side {
+    Cpu,
+    Gpu,
+}
+
+/// `-ngl` of llama-server for "every layer".
+const ALL_LAYERS: u32 = 99;
+/// GPU against GPU: at most this many models (the GPU step tests at most three families).
+const GPU_MODELS: usize = 3;
+
+impl Side {
+    /// Put before the name of every row of the GPU side, so that no row can be read as the processor's.
+    fn tag(self) -> &'static str {
+        match self {
+            Side::Cpu => "",
+            Side::Gpu => "GPU against GPU: ",
+        }
+    }
+}
+
+/// The settings llama-server starts with: on the processor, or (GPU against GPU) with every layer on the GPU. That is the program's own
+/// `gpu_layers` setting (`-ngl`), the one the settings page has: nothing new in the engine.
+fn side_settings(saved: &Settings, m: &ModelRef, threads: u32, side: Side) -> Settings {
+    let mut s = run_settings(saved, "llama", "cpu", &m.setting_model, &m.setting_path);
+    s.ctx_size = 2048;
+    s.threads = threads;
+    s.gpu_layers = if side == Side::Gpu { ALL_LAYERS } else { 0 };
+    s
+}
+
+/// Where the GPU against GPU rows run in this version: macOS only (its llama.cpp package has Metal). `Err` = the reason of the SKIPPED line.
+fn gpu_side_allowed(macos: bool) -> Result<(), &'static str> {
+    if macos || super::memory::plant(17) {
+        Ok(())
+    } else {
+        Err("only on macOS in this version: the llama.cpp package installed on this system may have no GPU back end, and llama.cpp on the processor against the own engine on the GPU would say nothing")
+    }
+}
+
+/// The speed row of one model. `own` = the own engine's medians (prefill, generation), measured earlier on the same side.
+fn speed_text(side: Side, llama: (f64, f64), own: (Option<f64>, Option<f64>), threads: u32) -> String {
+    let ratio = |a: Option<f64>, b: f64| match a {
+        Some(x) if b > 0.0 => format!("{:.0}%", x / b * 100.0),
+        _ => "?".to_string(),
+    };
+    let num = |x: Option<f64>| x.map_or("?".to_string(), |x| format!("{x:.1}"));
+    let (p, q) = llama;
+    match side {
+        Side::Cpu => format!(
+            "llama.cpp prefill {p:.1} tok/s, generation {q:.1} tok/s; own engine earlier: prefill {}, generation {}; own as a share of llama.cpp: prefill {}, generation {} (medians of 3 rounds, {threads} threads each, one engine after the other: NOT a benchmark)",
+            num(own.0),
+            num(own.1),
+            ratio(own.0, p),
+            ratio(own.1, q)
+        ),
+        Side::Gpu => format!(
+            "GPU against GPU: llama.cpp with every layer on the GPU (-ngl {ALL_LAYERS}) prefill {p:.1} tok/s, generation {q:.1} tok/s; own engine with the whole model on the GPU, earlier (GPU step): prefill {}, generation {}; own as a share of llama.cpp: prefill {}, generation {} (medians of 3 rounds, noisy, one engine after the other: NOT a benchmark)",
+            num(own.0),
+            num(own.1),
+            ratio(own.0, p),
+            ratio(own.1, q)
+        ),
+    }
+}
+
 pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
     let j = &ctx.job;
     j.step("llama", "Comparison with llama.cpp");
@@ -88,36 +183,73 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
         j.item("llama", Status::Skipped, "comparison with llama.cpp", "no GGUF model was tested in this battery, and the comparison runs only on GGUF models (an MLX folder is not compared with llama.cpp): tick a GGUF model as well", None);
         return;
     }
-    let fixed = golden::fixed();
     let mut first = !again;
     for (m, own) in done.iter().filter(|(_, o)| o.loaded && !o.neutral.is_empty()) {
-        if j.stopped() {
+        if j.stopped() || one(ctx, m, own, saved, threads, Side::Cpu, &mut first).await {
             return;
         }
+    }
+    // once in a battery, after the models of the first call (the later calls are the bigger models, which the GPU step did not test)
+    if !again {
+        gpu_rows(ctx, done, saved, threads).await;
+    }
+}
+
+/// GPU against GPU (a73, ROADMAP 170 h): for the models the GPU step ran WHOLE on the GPU, llama-server again with every layer on the GPU against
+/// the answers and the speed the GPU step took from the own engine. Only with "GPU tests" ticked, and only on macOS in this version.
+async fn gpu_rows(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings, threads: u32) {
+    let j = &ctx.job;
+    const NAME: &str = "GPU against GPU";
+    if !j.opts.gpu || j.stopped() {
+        return; // not asked for: nothing is said
+    }
+    if let Err(why) = gpu_side_allowed(cfg!(target_os = "macos")) {
+        j.item("llama", Status::Skipped, NAME, why, None);
+        return;
+    }
+    let runs = super::gpu::whole_runs();
+    let pairs: Vec<(&ModelRef, &Outcome)> = runs.iter().filter(|(_, o)| !o.neutral.is_empty()).filter_map(|(name, o)| done.iter().find(|(m, _)| &m.name == name).map(|(m, _)| (m, o))).take(GPU_MODELS).collect();
+    if pairs.is_empty() {
+        j.item("llama", Status::Skipped, NAME, "the GPU step ran no model whole on the GPU in this battery (or its plain greedy answers are missing), so there is nothing of the own engine to compare", None);
+        return;
+    }
+    j.line("llama", &format!("GPU against GPU: for {} llama-server is started once more, now with every layer on the GPU (-ngl {ALL_LAYERS}), and compared with the answers and the speed the GPU step took from the own engine with the whole model on the GPU: same prompts, same plain greedy settings, one engine in memory at a time, one after the other: noisy, NOT a benchmark. The battery does not check where llama.cpp really put the layers.", pairs.iter().map(|(m, _)| m.name.as_str()).collect::<Vec<_>>().join(", ")));
+    let mut first = false;
+    for (m, own) in pairs {
+        if j.stopped() || one(ctx, m, own, saved, threads, Side::Gpu, &mut first).await {
+            return;
+        }
+    }
+}
+
+/// One model in llama-server against the answers the own engine gave on the same side. `true` = the job was stopped.
+async fn one(ctx: &Ctx, m: &ModelRef, own: &Outcome, saved: &Settings, threads: u32, side: Side, first: &mut bool) -> bool {
+    let j = &ctx.job;
+    let fixed = golden::fixed();
+    let tag = side.tag();
+    {
         let g = Some(m.name.as_str());
-        j.step("llama", &format!("llama.cpp with {}", m.name));
-        let mut s = run_settings(saved, "llama", "cpu", &m.setting_model, &m.setting_path);
+        j.step("llama", &format!("llama.cpp with {}{}", m.name, if side == Side::Gpu { " on the GPU" } else { "" }));
+        let mut s = side_settings(saved, m, threads, side);
         s.engine_port = crate::config::free_local_port(18090);
-        s.ctx_size = 2048;
-        s.threads = threads;
         match ctx.start_model(s, ENGINE_TIMEOUT).await {
-            Ok(secs) => j.item("llama", Status::Pass, "llama.cpp loads the model", &format!("ready in {secs:.1} s"), g),
-            Err(e) if is_stop(&e) => return,
+            Ok(secs) => j.item("llama", Status::Pass, &format!("{tag}llama.cpp loads the model"), &format!("ready in {secs:.1} s"), g),
+            Err(e) if is_stop(&e) => return true,
             Err(e) => {
-                j.item("llama", Status::Finding, "llama.cpp loads the model", &format!("llama.cpp could not run this model: {}", clip(&e, 240)), g);
+                j.item("llama", Status::Finding, &format!("{tag}llama.cpp loads the model"), &format!("llama.cpp could not run this model: {}", clip(&e, 240)), g);
                 ctx.stop_engine().await;
-                continue;
+                return false;
             }
         }
         // NET-02: llama-server runs on a random port with its own `--api-key`: both come from the engine object, not from the settings
         let Some((port, secret)) = crate::server::active(&ctx.st).await.child_endpoint() else {
-            j.item("llama", Status::Skipped, "llama.cpp answers its own routes", "the engine did not say where llama-server listens", g);
+            j.item("llama", Status::Skipped, &format!("{tag}llama.cpp answers its own routes"), "the engine did not say where llama-server listens", g);
             ctx.stop_engine().await;
-            continue;
+            return false;
         };
         let t = Target { base: format!("http://127.0.0.1:{port}"), key: Some(secret) };
-        if first {
-            first = false;
+        if *first {
+            *first = false;
             if let Ok(r) = ctx.get(&t, "/props", SHORT_TIMEOUT).await {
                 if let Some(b) = r.json.as_ref().and_then(|v| v["build_info"].as_str()) {
                     j.line("llama", &format!("llama.cpp build: {}", clip(b, 80)));
@@ -127,9 +259,9 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
         let neutral = super::model::neutral_sampler();
         let mut extra = neutral.clone();
         extra[NO_CACHE] = json!(false);
-        let known = other_chat_format(&m.name);
+        let known = chat_skip(&m.name, has_chat_template(&m.path));
         if let Some(why) = known {
-            j.item("llama", Status::Skipped, "chat prompt and greedy continuation", &format!("not comparable: {why}"), g);
+            j.item("llama", Status::Skipped, &format!("{tag}chat prompt and greedy continuation"), &format!("not comparable: {why}"), g);
         }
         for p in fixed.prompts.iter().filter(|_| known.is_none()) {
             let Some((_, own_toks, own_prompt)) = own.neutral.iter().find(|(id, _, _)| id == &p.id) else { continue };
@@ -143,61 +275,61 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
                         Ok(tk) if tk.status == 200 => {
                             let n = tk.json.as_ref().and_then(|v| v["tokens"].as_array()).map(|a| a.len() as u64);
                             match (n, own_prompt) {
-                                (Some(a), Some(b)) if a == *b => j.item("llama", Status::Pass, &format!("chat prompt tokens, '{}'", p.id), &format!("{a} tokens in both engines (a count; the ids themselves are compared by the CI tool, not here)"), g),
+                                (Some(a), Some(b)) if a == *b => j.item("llama", Status::Pass, &format!("{tag}chat prompt tokens, '{}'", p.id), &format!("{a} tokens in both engines (a count; the ids themselves are compared by the CI tool, not here)"), g),
                                 (Some(a), Some(b)) => {
                                     same_prompt = false;
-                                    j.item("llama", Status::Finding, &format!("chat prompt tokens, '{}'", p.id), &format!("llama.cpp counts {a} tokens, the own engine {b}: the two engines write the chat prompt of this model in different ways"), g)
+                                    j.item("llama", Status::Finding, &format!("{tag}chat prompt tokens, '{}'", p.id), &format!("llama.cpp counts {a} tokens, the own engine {b}: the two engines write the chat prompt of this model in different ways"), g)
                                 }
-                                _ => j.item("llama", Status::Skipped, &format!("chat prompt tokens, '{}'", p.id), "a count was not available", g),
+                                _ => j.item("llama", Status::Skipped, &format!("{tag}chat prompt tokens, '{}'", p.id), "a count was not available", g),
                             }
                         }
-                        Ok(tk) => j.item("llama", Status::Skipped, &format!("chat prompt tokens, '{}'", p.id), &format!("/tokenize answered {}", tk.status), g),
-                        Err(e) if is_stop(&e) => return,
-                        Err(e) => j.item("llama", Status::Skipped, &format!("chat prompt tokens, '{}'", p.id), &clip(&e, 160), g),
+                        Ok(tk) => j.item("llama", Status::Skipped, &format!("{tag}chat prompt tokens, '{}'", p.id), &format!("/tokenize answered {}", tk.status), g),
+                        Err(e) if is_stop(&e) => return true,
+                        Err(e) => j.item("llama", Status::Skipped, &format!("{tag}chat prompt tokens, '{}'", p.id), &clip(&e, 160), g),
                     }
                 }
-                Ok(r) => j.item("llama", Status::Skipped, &format!("chat prompt tokens, '{}'", p.id), &format!("/apply-template answered {}", r.status), g),
-                Err(e) if is_stop(&e) => return,
-                Err(e) => j.item("llama", Status::Skipped, &format!("chat prompt tokens, '{}'", p.id), &clip(&e, 160), g),
+                Ok(r) => j.item("llama", Status::Skipped, &format!("{tag}chat prompt tokens, '{}'", p.id), &format!("/apply-template answered {}", r.status), g),
+                Err(e) if is_stop(&e) => return true,
+                Err(e) => j.item("llama", Status::Skipped, &format!("{tag}chat prompt tokens, '{}'", p.id), &clip(&e, 160), g),
             }
             // the continuation
             if !same_prompt {
-                j.item("llama", Status::Skipped, &format!("greedy continuation, '{}'", p.id), "not compared: the two prompts are different, so the answers say nothing", g);
+                j.item("llama", Status::Skipped, &format!("{tag}greedy continuation, '{}'", p.id), "not compared: the two prompts are different, so the answers say nothing", g);
                 continue;
             }
             match ctx.chat(&t, &p.text, fixed.n_tokens, fixed.top_logprobs, Some(extra.clone())).await {
                 Ok(c) => {
                     let cmp = golden::compare_tokens(&p.id, own_toks, &c.tokens);
                     match cmp.first_divergence {
-                        None => j.item("llama", Status::Pass, &format!("greedy continuation, '{}'", p.id), &format!("the same {} tokens (largest log-probability difference before the end {:.4})", cmp.run_tokens, cmp.max_abs_dlogprob_before), g),
+                        None => j.item("llama", Status::Pass, &format!("{tag}greedy continuation, '{}'", p.id), &format!("the same {} tokens (largest log-probability difference before the end {:.4})", cmp.run_tokens, cmp.max_abs_dlogprob_before), g),
                         // the common part is identical and only the length differs: say so, with both lengths, instead of "differs at token N of N"
                         // llama.cpp also reports the end-of-turn token as one more token (seen on 2026-12-23: 7 against 8 on answers that end by themselves, the
                         // first 7 identical): one extra token at the end of an otherwise identical answer is the same answer
                         Some(n) if n == cmp.golden_tokens && cmp.run_tokens == cmp.golden_tokens + 1 => j.item(
                             "llama",
                             Status::Pass,
-                            &format!("greedy continuation, '{}'", p.id),
+                            &format!("{tag}greedy continuation, '{}'", p.id),
                             &format!("the same {n} tokens (llama.cpp also counts the end-of-turn token, one more; largest log-probability difference before the end {:.4})", cmp.max_abs_dlogprob_before),
                             g,
                         ),
                         Some(n) if n == cmp.golden_tokens.min(cmp.run_tokens) && cmp.golden_tokens != cmp.run_tokens => j.item(
                             "llama",
                             Status::Finding,
-                            &format!("greedy continuation, '{}'", p.id),
+                            &format!("{tag}greedy continuation, '{}'", p.id),
                             &format!("the first {n} tokens are the same, then one engine stops: the own engine gave {} tokens, llama.cpp {} (the end-of-turn token may be counted by one of them)", cmp.golden_tokens, cmp.run_tokens),
                             g,
                         ),
                         Some(n) => j.item(
                             "llama",
                             Status::Finding,
-                            &format!("greedy continuation, '{}'", p.id),
+                            &format!("{tag}greedy continuation, '{}'", p.id),
                             &format!("differs at token {n} of {}{}; first token {}; log-probability gap between the two choices {}, largest difference before it {:.4}", cmp.golden_tokens.min(cmp.run_tokens), if cmp.near_tie { " (a near-tie: float summation order can flip it)" } else { "" }, if n == 0 { "DIFFERENT" } else { "the same" }, cmp.gap.map_or("unknown (not among the first choices)".to_string(), |g| format!("{g:.4}")), cmp.max_abs_dlogprob_before),
                             g,
                         ),
                     }
                 }
-                Err(e) if is_stop(&e) => return,
-                Err(e) => j.item("llama", Status::Skipped, &format!("greedy continuation, '{}'", p.id), &clip(&e, 200), g),
+                Err(e) if is_stop(&e) => return true,
+                Err(e) => j.item("llama", Status::Skipped, &format!("{tag}greedy continuation, '{}'", p.id), &clip(&e, 200), g),
             }
         }
         // speed, 3 rounds
@@ -209,33 +341,18 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
                     pre.extend(sp.prefill_tps());
                     gen.extend(sp.gen_tps());
                 }
-                Err(e) if is_stop(&e) => return,
-                Err(e) => j.line("llama", &format!("{}: llama.cpp speed round {} failed: {}", m.name, round + 1, clip(&e, 160))),
+                Err(e) if is_stop(&e) => return true,
+                Err(e) => j.line("llama", &format!("{}: {tag}llama.cpp speed round {} failed: {}", m.name, round + 1, clip(&e, 160))),
             }
         }
-        let ratio = |a: Option<f64>, b: Option<f64>| match (a, b) {
-            (Some(x), Some(y)) if y > 0.0 => format!("{:.0}%", x / y * 100.0),
-            _ => "?".to_string(),
-        };
         let (lp, lg) = (median(pre), median(gen));
         match (lp, lg) {
-            (Some(p), Some(q)) => j.item(
-                "llama",
-                Status::Pass,
-                "speed (noisy)",
-                &format!(
-                    "llama.cpp prefill {p:.1} tok/s, generation {q:.1} tok/s; own engine earlier: prefill {}, generation {}; own as a share of llama.cpp: prefill {}, generation {} (medians of 3 rounds, {threads} threads each, one engine after the other: NOT a benchmark)",
-                    own.prefill_tps.map_or("?".to_string(), |x| format!("{x:.1}")),
-                    own.gen_tps.map_or("?".to_string(), |x| format!("{x:.1}")),
-                    ratio(own.prefill_tps, Some(p)),
-                    ratio(own.gen_tps, Some(q))
-                ),
-                g,
-            ),
-            _ => j.item("llama", Status::Finding, "speed (noisy)", "could not measure the llama.cpp speed", g),
+            (Some(p), Some(q)) => j.item("llama", Status::Pass, &format!("{tag}speed (noisy)"), &speed_text(side, (p, q), (own.prefill_tps, own.gen_tps), threads), g),
+            _ => j.item("llama", Status::Finding, &format!("{tag}speed (noisy)"), "could not measure the llama.cpp speed", g),
         }
         ctx.stop_engine().await;
     }
+    false
 }
 
 #[cfg(test)]
@@ -252,5 +369,46 @@ mod a72_tests {
         // the two catalog files of that family are the ones named
         let n = crate::catalog::CATALOG.iter().filter(|c| other_chat_format(c.file).is_some()).count();
         assert_eq!(n, 2, "MobileLLaMA 1.4B and 2.7B");
+    }
+
+    /// Fails with `BURITI_PLANT_A68_CHECKS=14`. StarCoder2 3B was compared in chat on a real Apple M5 (35 prompt tokens against 13, report of 2026-12-30).
+    #[test]
+    fn a73_the_header_of_the_file_decides_whether_chat_is_compared() {
+        assert_eq!(chat_skip("starcoder2-3b-Q4_K_M.gguf", Some(false)), Some(NO_TEMPLATE));
+        assert_eq!(chat_skip("any-other-base-model.gguf", Some(false)), Some(NO_TEMPLATE), "the fact, not the name");
+        assert_eq!(chat_skip("Llama-3.2-1B-Instruct-Q4_K_M.gguf", Some(true)), None);
+        // a header that says there is a template wins over the list of names
+        assert_eq!(chat_skip("starcoder2-3b-Q4_K_M.gguf", Some(true)), None);
+        // header not readable: the two base files of the catalog by name, and not the 15B instruct
+        assert_eq!(chat_skip("starcoder2-7b-Q4_K_M.gguf", None), Some(NO_TEMPLATE));
+        assert_eq!(chat_skip("starcoder2-15b-instruct-v0.1-Q4_K_M.gguf", None), None);
+        assert_eq!(chat_skip("qwen2.5-0.5b-instruct-q4_k_m.gguf", None), None);
+        let named: Vec<&str> = crate::catalog::CATALOG.iter().map(|c| c.file).filter(|f| chat_skip(f, None) == Some(NO_TEMPLATE)).collect();
+        assert_eq!(named, ["starcoder2-3b-Q4_K_M.gguf", "starcoder2-7b-Q4_K_M.gguf"]);
+        // MobileLLaMA keeps its own reason
+        assert!(chat_skip("MobileLLaMA-1.4B-Chat.Q4_K_M.gguf", Some(false)).is_some_and(|w| w.contains("Vicuna")));
+        // a file that is not there has no header to read
+        assert_eq!(has_chat_template(std::path::Path::new("no-such-file-a73.gguf")), None);
+    }
+
+    /// Fails with `BURITI_PLANT_A68_CHECKS=17`.
+    #[test]
+    fn a73_gpu_against_gpu_is_macos_only_and_asks_llama_cpp_for_every_layer() {
+        assert!(gpu_side_allowed(true).is_ok());
+        assert!(gpu_side_allowed(false).is_err_and(|w| w.contains("only on macOS")));
+        let m = ModelRef { id: "m".into(), name: "m.gguf".into(), path: Default::default(), size: 1, setting_model: "m.gguf".into(), setting_path: String::new(), sha: None };
+        let saved = Settings { gpu_layers: 7, threads: 0, ..Settings::default() };
+        let cpu = side_settings(&saved, &m, 4, Side::Cpu);
+        assert_eq!((cpu.engine_kind.as_str(), cpu.gpu_layers, cpu.threads, cpu.ctx_size), ("llama", 0, 4, 2048), "the comparison on the processor is unchanged");
+        let gpu = side_settings(&saved, &m, 4, Side::Gpu);
+        assert_eq!((gpu.engine_kind.as_str(), gpu.gpu_layers, gpu.threads, gpu.ctx_size), ("llama", ALL_LAYERS, 4, 2048));
+        assert_eq!(ALL_LAYERS, 99);
+        // every row of the GPU side says so, and the speed row keeps the warning
+        assert_eq!(Side::Cpu.tag(), "");
+        assert!(Side::Gpu.tag().starts_with("GPU against GPU"));
+        let s = speed_text(Side::Gpu, (100.0, 50.0), (Some(150.0), Some(25.0)), 4);
+        assert!(s.contains("GPU against GPU") && s.contains("-ngl 99") && s.contains("prefill 150%, generation 50%") && s.contains("noisy") && s.contains("NOT a benchmark"), "{s}");
+        let s = speed_text(Side::Cpu, (100.0, 50.0), (Some(50.0), None), 4);
+        assert!(!s.contains("GPU") && s.contains("prefill 50%, generation ?") && s.contains("4 threads each") && s.contains("NOT a benchmark"), "{s}");
     }
 }

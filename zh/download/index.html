@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">下载适用于 Windows、Linux 和 macOS 的 Buriti</title>
-<meta data-i18n-a="db367341" name="description" content="适用于 Windows、Linux 和 macOS（x64 和 ARM64）的 Buriti 现成测试版：一个文件即可启动本地网页界面、命令行和本地 API。尚未签名。">
+<meta data-i18n-a="8af92b0d" name="description" content="适用于 Windows、Linux 和 macOS（x64 和 ARM64）的 Buriti 现成测试版：一个文件即可启动本地网页界面、命令行和本地 API。尚无 Windows 或 Apple 签名；自 0.9.10 版起，每个文件都带有来源证明。">
 <link rel="canonical" href="https://buriti.ai/zh/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">下载 Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">一个文件，启动一切。</p>
     <p data-i18n="edcc9976" class="lead">选择适合你系统的文件，放进它自己的文件夹并启动：浏览器会打开 Buriti 网页界面，同一个文件也是命令行，以及供你的代码编辑器使用的本地 API。它的使用方式和你从源码构建的完全一样。</p>
-    <p data-i18n="7bec8c87" class="sub">这些是测试版，尚未签名，而且只保留最新的一个：每次发布都会替换之前的文件。</p>
+    <p data-i18n="7e320d78" class="sub">这些是没有 Windows 或 Apple 签名的测试构建，而且只保留最新的一个：每次发布都会替换之前的文件。自 0.9.10 版起，每个文件都带有你可以检查的来源证明：见<a href="#verify">校验文件</a>。</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">适合你电脑的版本</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">首次启动</h2>
-    <p data-i18n="843acae6" class="kicker">这些文件没有签名，所以系统第一次运行时会发出警告。这对测试版是正常的。请把程序放进它自己的文件夹：它会在旁边创建一个名为 buriti-data 的文件夹，里面是你的模型和加密的聊天记录。</p>
+    <p data-i18n="4f548d03" class="kicker">这些文件没有 Windows 或 Apple 签名，所以第一次运行时系统会警告你。对测试构建来说这是正常的。请把程序放在它自己的文件夹里：它会在自身旁边创建一个名为 buriti-data 的文件夹，里面是你的模型和加密的聊天记录。</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">一切都在你的电脑上运行：程序只监听 127.0.0.1，除了你主动要求的下载之外，不会向任何地方发送任何内容。</p>
+    <p data-i18n="6f20364f">一切都在你的电脑上运行：程序只监听 127.0.0.1，除非你开启来自你的私有网络的访问（默认关闭，每次启动时再次关闭），并且不会向任何地方发送任何内容。它只在你要求下载时使用网络，以及在你按下设置中的相应按钮时用网络查找新版本。</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">下载 <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>。如果数字不一致，请不要运行该文件。</p>
+    <h3 data-i18n="ed48a174">来源证明（自 0.9.10 版起）</h3>
+    <p data-i18n="d849bce5">校验和说明下载的文件是完整的；它并不说明文件是谁构建的。自 0.9.10 版起，每个已发布的文件还带有一份 GitHub 工件证明（Sigstore，不存储密钥），说明该文件是由公开仓库的发布工作流构建的。任何装有 GitHub 命令行的人都可以检查它：</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti 在更新中替换自身之前，会用自己的代码做同样的验证。这不是 Windows 或 Apple 签名：SmartScreen 和 Gatekeeper 在首次启动时仍会发出警告。在 0.9.10 发布之前，还不存在任何 Buriti 文件的证明，所以对旧版本的文件执行该命令会失败。</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">尚未测试的内容</h2>
     <ul>
-      <li data-i18n="ec4f782d">这些测试版是为了扩大测试者的范围。它们没有签名，也没有经过公证，并且没有自动更新：要获取最新版本，请重新下载。</li>
+      <li data-i18n="c1106f2f">这些是为扩大测试者群体而提供的测试构建。它们没有 Windows 或 Apple 签名，也未经公证。没有任何东西会自行更新：自 0.9.10 起，设置中的<strong>检查新版本</strong>会询问是否有更新的构建，且仅在你按下它时才询问；它会显示版本、日期和大小，在你确认之后下载文件，检查其大小、校验和与来源证明，替换程序并重新启动。0.9.10 是第一个带有这个按钮的版本，因此第一次真正的更新将是升级到它之后的那个版本；两个已发布版本之间的更新还没有发生过，重新启动也没有在 Linux 或 macOS 上试过。如果是更早的版本，请重新下载以获得最新构建。</li>
       <li data-i18n="d6ac5c2a">这些构建由 GitHub 的机器完成，并在那里启动几秒钟。已经有其他人在自己的电脑上使用过下载的文件，并且运行正常，但并非每个系统和功能都已覆盖：托盘图标和随系统启动的选项是最可能需要修复的部分。</li>
       <li data-i18n="215f42d9">不包含模型。你可以在程序内的目录中选择一个，或指向你已有的文件。</li>
       <li data-i18n="587b5c2d">如果出了问题，程序内的“报告问题”按钮会打开一个已准备好的 issue，向项目提问请到 GitHub 上的项目页面。</li>

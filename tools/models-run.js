@@ -59,6 +59,8 @@ const VARIANT_ENV = {
   prefill_batch1: { BURITI_PREFILL_BATCH: "1" },
   // ARM64 cores without i8mm: the repack of Q4_K/Q6_K/Q5_0/Q8_0 that was the default before 2026-12-24 (the macOS runner is such a core)
   repack_all: { BURITI_ARM_REPACK_ALL: "1" },
+  // the plain kernels on such a core (the default of 0.9.9; since 0.9.10 the repack is the default again)
+  repack_off: { BURITI_ARM_REPACK_ALL: "0" },
   attn_stage_cvt: { BURITI_NEON_ATTN: "1", BURITI_NEON_ATTN_SCALAR_STAGE: "cvt" },
   attn_stage_scores: { BURITI_NEON_ATTN: "1", BURITI_NEON_ATTN_SCALAR_STAGE: "scores" },
   attn_stage_pv: { BURITI_NEON_ATTN: "1", BURITI_NEON_ATTN_SCALAR_STAGE: "pv" },

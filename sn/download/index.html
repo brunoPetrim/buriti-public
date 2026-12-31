@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Dhaunirodha Buriti yeWindows, Linux neimacOS</title>
-<meta data-i18n-a="db367341" name="description" content="Mavhezheni ekuyedza eBuriti akagadzirwa kare eWindows, Linux neimacOS (x64 neARM64): faira rimwe rinotanga web interface yepakombuta, command line neAPI yepakombuta. Haasati asainwa.">
+<meta data-i18n-a="8af92b0d" name="description" content="Mavhezheni ekuyedza eBuriti akagadzirwa kare eWindows, Linux nemacOS (x64 neARM64): faira rimwe rinotanga web interface yepakomputa, command line neAPI yepakomputa. Haasati ava nesiginecha yeWindows kana yeApple; kubva pavhezheni 0.9.10 faira rega rega rine humbowo hwekwakabva.">
 <link rel="canonical" href="https://buriti.ai/sn/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Dhaunirodha Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Faira rimwe. Rinotanga zvese.</p>
     <p data-i18n="edcc9976" class="lead">Sarudza faira resystem yako, riise mufoda rayo oga uye ritange: browser yako inovhura web interface yeBuriti, uye faira rimwechete ndiro command line neAPI yepakombuta yeeditor yako yekodhi. Rinoshanda sekunge warivaka kubva pa-source.</p>
-    <p data-i18n="7bec8c87" class="sub">Aya mavhezheni ekuyedza, haasati asainwa, uye rinochengetwa rimwe chete rizere nyowani: kuburitswa kwega kwega kunotsiva mafaira ekare.</p>
+    <p data-i18n="7e320d78" class="sub">Aya mavhezheni ekuyedza asina siginecha yeWindows kana yeApple, uye itsva chete ndiyo inochengetwa: kuburitswa kwega kwega kunotsiva mafaira akapfuura. Kubva pavhezheni 0.9.10 faira rega rega rine humbowo hwekwakabva hwaunogona kuongorora: ona <a href="#verify">Tarisa faira</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Zvinokurudzirwa pakombuta yako</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Kutanga kokutanga</h2>
-    <p data-i18n="843acae6" class="kicker">Mafaira haana kusainwa, saka system yako inokuyambira kekutanga. Izvi zvinotarisirwa pavhezheni yekuyedza. Isa chirongwa mufoda charo oga: chinoita foda inonzi buriti-data padyo nacho, ine mamodel ako nehurukuro dzako dzakavanzwa.</p>
+    <p data-i18n="4f548d03" class="kicker">Mafaira haana siginecha yeWindows kana yeApple, saka system yako inokunyevera kekutanga. Izvozvo zvinotarisirwa pavhezheni yekuyedza. Isa chirongwa mufoldha yacho yoga: chinogadzira foldha inonzi buriti-data padivi pacho, ine modhi dzako nenhaurwa dzako dzakavharidzirwa (encrypted).</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Zvese zvinomhanya pakombuta yako: chirongwa chinonzwa chete pa127.0.0.1 uye hachitumi chinhu kupi nokupi, kunze kwemadhaunirodhaaunokumbira.</p>
+    <p data-i18n="6f20364f">Zvose zvinomhanya pakomputa yako: chirongwa chinoteerera pa127.0.0.1 chete, kunze kwekunge wabatidza kupinda kubva panetiweki yako yakavanzika (kwakadzimwa pakutanga uye kunodzimwazve pakutanga kwega kwega), uye hachitumiri chinhu kupi zvako. Chinoshandisa netiweki pakudhawunirodha kwaunokumbira uye, kana wasvina bhatani racho muZvigadziriso, kutsvaga vhezheni itsva.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Dhaunirodha <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Kana nhamba dzakasiyana, usamhanyise faira.</p>
+    <h3 data-i18n="ed48a174">Humbowo hwekwakabva (kubva pavhezheni 0.9.10)</h3>
+    <p data-i18n="d849bce5">Checksum inotaura kuti chakadhawunirodhwa chakakwana; haitauri kuti ndiani akavaka faira. Kubva pavhezheni 0.9.10 faira rega rega rakaburitswa rinewo chitupa cheGitHub (artifact attestation; Sigstore, pasina kiyi yakachengetwa), chinotaura kuti faira rakavakwa neworkflow yekuburitsa yerepository yeveruzhinji. Chero munhu ane command line yeGitHub anogona kuchiongorora:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti inoita kusimbisa kumwe chete ikoko nekodhi yayo pachayo isati yazvitsiva pakuvandudza. Iyi haisi siginecha yeWindows kana yeApple: SmartScreen neGatekeeper zvichiri kunyevera pakutanga kwekutanga. Kusvikira 0.9.10 yaburitswa, hapasati pava nechitupa chefaira reBuriti, saka murairo uyu unokundikana pamafaira emavhezheni ekare.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Zvisina kuyedzwa</h2>
     <ul>
-      <li data-i18n="ec4f782d">Aya mavhezheni ekuyedza anoitirwa kuwedzera boka revaedzi. Haana kusainwa kana kuvhenekerwa, uye hapana kugadziridzwa otomatiki: dhaunirodha zvekare kuti uwane vhezheni nyowani.</li>
+      <li data-i18n="c1106f2f">Aya mavhezheni ekuyedza akaitirwa kukudza boka revaedzi. Haana siginecha yeWindows kana yeApple uye haana kuitwa notarize. Hapana chinozvivandudza choga: kubva pa0.9.10, <strong>Tarisa kana paine vhezheni itsva</strong> muZvigadziriso inobvunza kana paine vhezheni itsva, chete kana waisvina; inoratidza vhezheni, zuva nehukuru uye, kana wasimbisa, inodhawunirodha faira, inoongorora hukuru hwaro, checksum yaro nehumbowo hwaro hwekwakabva, inotsiva chirongwa uye inotanga zvakare. 0.9.10 ndiyo vhezheni yekutanga ine bhatani iri, saka kuvandudza chaiko kwekutanga kuchava kuya kwekuenda kuvhezheni inotevera mushure mayo; hapana kuvandudza pakati pemavhezheni maviri akaburitswa kwati kwaitika, uye kutanga zvakare hakuna kuedzwa paLinux kana pamacOS. Kana uine vhezheni yekare, dhawunirodha zvakare kuti uwane vhezheni itsva.</li>
       <li data-i18n="d6ac5c2a">Mavhezheni anovakwa nemushini yeGitHub uye anotangwa ipapo kwemasekondi mashoma. Vamwe vanhu vakatoshandisa mafaira akadhaunirodhwa pamakomputa avo uye akashanda, asi hazvisati zvaongororwa masystem ose nemabasa ose: icon yetray nesarudzo yekutanga nesystem ndizvo zvikamu zvichada kugadziriswa.</li>
       <li data-i18n="215f42d9">Mamodel haaiswi pamwe chete. Unosarudza rimwe kubva mucatalog iri mukati mechirongwa, kana kuratidza faira rauinaro kare.</li>
       <li data-i18n="587b5c2d">Kana chimwe chinhu chikatadza, bhatani reReport a problem mukati mechirongwa rinovhura issue yakagadzirwa kare, uye peji reprojekiti paGitHub ndipo pekubvunza.</li>

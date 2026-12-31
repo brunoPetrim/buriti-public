@@ -146,6 +146,7 @@ impl Tokenizer {
             tekken: false,
             num3: false,
             think_marks: None,
+            fim_meta: None,
             gemma2: false,
             tool_support: crate::tools::ToolSupport::not_implemented("tokenizer.json folder, generic chat template"),
             typed_translation: false,

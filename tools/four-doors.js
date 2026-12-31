@@ -4,7 +4,7 @@
 //
 // Checked: the text is the same through the four (greedy); the first word and the speed are not more than 10% (plus the noise of the rounds) behind the
 // page, for a new prompt, for the same prompt again and for the next turn of a conversation. The command line starts a process at every question: that cost
-// is measured with `buriti ps` and taken off before the comparison. Times are of this computer, now: nothing here is a benchmark. Exit code 1 = a check failed.
+// is measured with `buriti ps` and taken off before the comparison, and the milliseconds allowed to the command line grow with it (doors-lib.js, allowedMs). Times are of this computer, now: nothing here is a benchmark. Exit code 1 = a check failed.
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -62,13 +62,11 @@ async function main(o) {
     for (const d of D.DOORS) console.log(`${d.padEnd(10)} ${f(D.median(T[d].first)).padStart(13)} ${f(D.median(T[d].again)).padStart(15)} ${f(D.median(T[d].turn)).padStart(13)} ${f(D.median(T[d].rate), 1).padStart(9)}`);
     console.log("");
     for (const d of D.DOORS.slice(1)) {
-      const extra = d === "cli" ? R.cli_start_ms : 0;
       for (const [c, name] of [["first", "new prompt"], ["again", "same prompt again"], ["turn", "next turn"]]) {
         if (d === "cli" && c === "turn") continue;
-        const v = D.behind(T.page[c], T[d][c], { lower: true, extra });
-        // under 60 ms of difference nobody notices, and the clock of a busy computer moves that much
-        const ms = D.median(T[d][c]) - extra - D.median(T.page[c]);
-        check(`${d}, first word, ${name}`, !v.bad || ms < 60, `${f(v.ratio, 2)}x the page (allowed ${f(v.allowed, 2)}x, ${f(ms)} ms)`);
+        // under 60 ms of difference nobody notices; the command line gets max(60, 3 x the start of a command + 40) ms (D.allowedMs)
+        const w = D.firstWord(d, T.page[c], T[d][c], R.cli_start_ms);
+        check(`${d}, first word, ${name}`, w.ok, w.detail);
       }
       const s = D.behind(T.page.rate, T[d].rate, { lower: false });
       check(`${d}, speed of the answer`, !s.bad, `${f(s.ratio, 2)}x slower (allowed ${f(s.allowed, 2)}x)`);

@@ -65,6 +65,8 @@ pub fn ggml_id(d: Dtype) -> u32 {
         Dtype::Q2_0 => 42,
         Dtype::PTQ1_0 => 143,
         Dtype::PQ2_0 => 142,
+        Dtype::TQ1_0 => 34,
+        Dtype::TQ2_0 => 35,
     }
 }
 

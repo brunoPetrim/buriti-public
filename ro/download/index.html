@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Descarcă Buriti pentru Windows, Linux și macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Versiuni de test gata făcute ale Buriti pentru Windows, Linux și macOS (x64 și ARM64): un singur fișier care pornește interfața web locală, linia de comandă și API-ul local. Încă nesemnate.">
+<meta data-i18n-a="8af92b0d" name="description" content="Versiuni de test gata făcute ale Buriti pentru Windows, Linux și macOS (x64 și ARM64): un singur fișier care pornește interfața web locală, linia de comandă și API-ul local. Încă fără semnătură Windows sau Apple; de la versiunea 0.9.10 fiecare fișier poartă o dovadă a originii.">
 <link rel="canonical" href="https://buriti.ai/ro/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Descarcă Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Un singur fișier. Pornește totul.</p>
     <p data-i18n="edcc9976" class="lead">Alege fișierul pentru sistemul tău, pune-l într-un folder separat și pornește-l: browserul se deschide pe interfața web Buriti, iar același fișier este linia de comandă și API-ul local pentru editorul tău de cod. Funcționează ca și cum l-ai fi compilat din sursă.</p>
-    <p data-i18n="7bec8c87" class="sub">Acestea sunt versiuni de test, încă nesemnate, și se păstrează doar cea mai nouă: fiecare publicare înlocuiește fișierele anterioare.</p>
+    <p data-i18n="7e320d78" class="sub">Acestea sunt versiuni de test fără semnătură Windows sau Apple și se păstrează doar cea mai nouă: fiecare publicare înlocuiește fișierele anterioare. De la versiunea 0.9.10 fiecare fișier poartă o dovadă a originii pe care o poți verifica: vezi <a href="#verify">Verifică fișierul</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Recomandat pentru calculatorul tău</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Prima pornire</h2>
-    <p data-i18n="843acae6" class="kicker">Fișierele nu sunt semnate, așa că sistemul te avertizează la prima pornire. Este normal pentru o versiune de test. Pune programul într-un folder separat: el creează lângă el un folder numit buriti-data, cu modelele tale și conversațiile criptate.</p>
+    <p data-i18n="4f548d03" class="kicker">Fișierele nu au semnătură Windows sau Apple, așa că sistemul te avertizează prima dată. Acest lucru este de așteptat pentru o versiune de test. Pune programul într-un folder al lui: el creează lângă sine un folder numit buriti-data, cu modelele tale și conversațiile tale criptate.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Totul rulează pe calculatorul tău: programul ascultă doar pe 127.0.0.1 și nu trimite nimic nicăieri, în afară de descărcările pe care le ceri.</p>
+    <p data-i18n="6f20364f">Totul rulează pe calculatorul tău: programul ascultă doar pe 127.0.0.1, dacă nu activezi accesul din rețeaua ta privată (dezactivat implicit și dezactivat din nou la fiecare pornire), și nu trimite nimic nicăieri. Folosește rețeaua pentru descărcările pe care le ceri și, când apeși butonul lui din Setări, pentru a căuta o versiune nouă.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Descarcă <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Dacă numerele diferă, nu rula fișierul.</p>
+    <h3 data-i18n="ed48a174">Dovada originii (de la versiunea 0.9.10)</h3>
+    <p data-i18n="d849bce5">Suma de control spune că descărcarea este intactă; nu spune cine a construit fișierul. De la versiunea 0.9.10 fiecare fișier publicat poartă și o atestare de artefact GitHub (Sigstore, fără cheie stocată), care spune că fișierul a fost construit de workflow-ul de publicare al depozitului public. Oricine are linia de comandă GitHub o poate verifica:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti face aceeași verificare cu propriul cod înainte de a se înlocui pe sine într-o actualizare. Aceasta nu este o semnătură Windows sau Apple: SmartScreen și Gatekeeper avertizează în continuare la prima pornire. Până la publicarea versiunii 0.9.10 nu există încă nicio atestare a unui fișier Buriti, așa că această comandă eșuează pentru fișierele versiunilor mai vechi.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Ce nu este testat</h2>
     <ul>
-      <li data-i18n="ec4f782d">Acestea sunt versiuni de test, menite să extindă grupul de testeri. Nu sunt semnate sau notarizate și nu există actualizare automată: descarcă din nou pentru a primi cea mai nouă versiune.</li>
+      <li data-i18n="c1106f2f">Acestea sunt versiuni de test menite să lărgească grupul de testeri. Nu au semnătură Windows sau Apple și nu sunt notarizate. Nimic nu se actualizează singur: de la 0.9.10, <strong>Caută o versiune nouă</strong> din Setări întreabă dacă există o versiune mai nouă, doar când apeși butonul; arată versiunea, ziua și dimensiunea și, după ce confirmi, descarcă fișierul, îi verifică dimensiunea, suma de control și dovada originii, înlocuiește programul și pornește din nou. 0.9.10 este prima versiune cu acest buton, așa că prima actualizare reală va fi cea către versiunea de după ea; nicio actualizare între două versiuni publicate nu a avut loc încă, iar repornirea nu a fost încercată pe Linux sau macOS. Cu o versiune mai veche, descarcă din nou pentru a obține cea mai nouă versiune.</li>
       <li data-i18n="d6ac5c2a">Versiunile sunt făcute de mașini GitHub și pornite acolo câteva secunde. Alte persoane au folosit deja fișierele descărcate pe propriile calculatoare și a funcționat, dar nu au fost acoperite încă toate sistemele și toate funcțiile: pictograma din zona de notificare și opțiunea de pornire cu sistemul sunt părțile cel mai probabil să aibă nevoie de corecturi.</li>
       <li data-i18n="215f42d9">Modelele nu sunt incluse. Alegi unul din catalogul din program sau indici un fișier pe care îl ai deja.</li>
       <li data-i18n="587b5c2d">Dacă ceva nu merge, butonul Raportează o problemă din program deschide o problemă pregătită, iar pagina proiectului de pe GitHub este locul unde poți întreba.</li>

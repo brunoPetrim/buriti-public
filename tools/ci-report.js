@@ -571,6 +571,14 @@ function dispatchInputs(e) {
   } catch (_) { return null; }
 }
 
+/** The `NEON CHECK FAILED` lines of a test log, each once. A test whose name holds `the_guard_of_the_tests_reports` provokes the check on purpose
+ *  (native::vmath::neon_attn): its line is in every log and is no finding, so exactly the lines that name such a test are left out. */
+const PROVOKED_NEON_CHECK = /NEON CHECK FAILED in '[^'\r\n]*the_guard_of_the_tests_reports[^'\r\n]*'/;
+function neonChecksFailed(testLog) {
+  const all = (testLog || "").match(/NEON CHECK FAILED in [^\r\n]{0,260}/g) || [];
+  return [...new Set(all)].filter((l) => !PROVOKED_NEON_CHECK.test(l)).slice(0, 12);
+}
+
 function buildReport(dir, env = process.env, machineDeps = machineNow()) {
   const phases = readPhases(dir);
   const phaseStatus = {};
@@ -611,7 +619,7 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
       ? [...main.tests].filter(([n, s]) => s === "ok" && MODEL_TEST_RE.test(n)).map(([n]) => n).slice(0, 100)
       : [],
     // a failed check of the NEON attention (macOS) changes no test in the test build, so it is only seen here
-    neon_checks_failed: [...new Set((testLog || "").match(/NEON CHECK FAILED in [^\r\n]{0,260}/g) || [])].slice(0, 12),
+    neon_checks_failed: neonChecksFailed(testLog),
     model_file_note: "Inferred from the test NAME only: a passing test of this kind has skipped itself in CI, because no model file exists there. The log of a passing test does not say so.",
   };
 
@@ -983,21 +991,69 @@ function digest(md) {
     if (/^- .*: verified \(|^- disk |^ *- pass: |^- note: |^Probably skipped for lack|: not run; no result file|^\*\*SHARED NOISY|^- [^:]+ \[(text\d+|chat|pos 0 only)\b[^\]]*\]: positions /.test(line)) continue;
     const l = line.replace(/^\| /, "").replace(/ \|$/, "").replace(/ \| /g, ", ").slice(0, 700);
     keep.push(l);
-    if (/\bFAIL(ED)?\b|\| failed \||panicked|diverges_early|did not finish|DID NOT CHECK|mismatch/i.test(line) && !/^\| (group|binary|phase) \| status \|/.test(line) && !/\b0 failed\b/.test(line)) alert.push(l);
+    if (/\bFAIL(ED)?\b|\| failed \||panicked|diverges_early|did not finish|DID NOT CHECK|mismatch/i.test(line) && !/^\| (group|binary|phase) \| status \|/.test(line) && !/\b0 failed\b/.test(line) && !PROVOKED_NEON_CHECK.test(line)) alert.push(l);
   }
   // a heading with nothing left under it says nothing
   const body = keep.filter((l, i) => !/^#{2,3} /.test(l) || (keep[i + 1] !== undefined && !/^## /.test(keep[i + 1])));
   return { alert, body };
 }
-/** The `::notice` lines of a report. What needs attention comes first, so a cut never hides it; a cut is said. */
-function noticeLines(md, max = NOTICE_MAX, chars = NOTICE_CHARS) {
-  const { alert, body } = digest(md);
-  const lines = [alert.length ? "NEEDS ATTENTION (" + alert.length + " lines):" : "Nothing marked as failed.", ...alert.slice(0, 40), "---", ...body];
+// The section of the battery report that must never be lost to a cut ("1b. Hardware health": the temperatures, the disk, the memory errors
+// of the machine that ran everything else), and the long per-model sections that are shortened to make room for it.
+const PINNED_RE = /^(#{2,3}) 1b\. Hardware health\b/;
+const LONG_RE = /^### Models: (all items|lines)\b/;
+const headLevel = (l) => { const m = /^(#{1,6}) /.exec(l); return m ? m[1].length : 0; };
+/** Takes the pinned section out of the digest lines: `{ pinned, rest }`. It runs from its heading to the next heading of its level or above;
+ *  more than `room` characters of it are cut, and the cut is said. */
+function splitPinned(body, room) {
+  const a = body.findIndex((l) => PINNED_RE.test(l));
+  if (a < 0) return { pinned: [], rest: body };
+  const level = headLevel(body[a]);
+  let b = a + 1;
+  while (b < body.length && !(headLevel(body[b]) > 0 && headLevel(body[b]) <= level)) b++;
+  const pinned = [];
+  let used = 0;
+  for (const l of body.slice(a, b)) {
+    if (used + l.length + 1 > room) { pinned.push("(cut: the rest of this section is only in the log)"); break; }
+    pinned.push(l); used += l.length + 1;
+  }
+  return { pinned, rest: [...body.slice(0, a), ...body.slice(b)] };
+}
+/** The per-model sections of the battery, shortened: `level` 1 leaves out the items that passed (their number is said per section), `level` 2
+ *  also keeps only the first 160 characters of each line that is left. Lines outside those sections are not touched. */
+function shortenLong(body, level) {
+  const out = [];
+  let inside = false, dropped = 0;
+  const flush = () => { if (dropped) out.push(`  - (${dropped} PASS lines of this section are only in the log)`); dropped = 0; };
+  for (const l of body) {
+    if (headLevel(l) > 0) { flush(); inside = LONG_RE.test(l); out.push(l); continue; }
+    if (!inside) { out.push(l); continue; }
+    if (/^\s+- PASS\b/.test(l)) { dropped++; continue; }
+    out.push(level >= 2 && l.length > 160 ? l.slice(0, 157) + "..." : l);
+  }
+  flush();
+  return out;
+}
+function packParts(lines, chars) {
   const parts = [""];
   for (const l of lines) {
     if (parts[parts.length - 1].length + l.length + 1 > chars) parts.push("");
     parts[parts.length - 1] += l + "\n";
   }
+  return parts;
+}
+/** The `::notice` lines of a report. What needs attention comes first, so a cut never hides it; a cut is said. The hardware health section of
+ *  the battery comes right after it, whole, whatever the length of the rest: the long per-model sections are shortened (only when the report
+ *  does not fit) and, if what needs attention alone would push it out, it goes first. */
+function noticeLines(md, max = NOTICE_MAX, chars = NOTICE_CHARS) {
+  const { alert, body } = digest(md);
+  const { pinned, rest } = splitPinned(body, chars - 200);
+  const head = [alert.length ? "NEEDS ATTENTION (" + alert.length + " lines):" : "Nothing marked as failed.", ...alert.slice(0, 40)];
+  const build = (tail, pinnedFirst) => packParts(pinnedFirst ? [...pinned, "---", ...head, "---", ...tail] : [...head, "---", ...pinned, ...tail], chars);
+  let tail = rest;
+  let parts = build(tail, false);
+  for (let level = 1; level <= 2 && parts.length > max; level++) { tail = shortenLong(rest, level); parts = build(tail, false); }
+  // the packing of the first lines does not depend on the lines after them: this is where the pinned section ends
+  if (pinned.length && packParts([...head, "---", ...pinned], chars).length > max) parts = build(tail, true);
   const cut = parts.length > max;
   const out = parts.slice(0, max);
   if (cut) out[max - 1] += "(cut: the rest is only in the log)\n";
@@ -1096,7 +1152,7 @@ function selfTest() {
   console.log("ci-report self-test: ok");
 }
 
-module.exports = { REAL_PHASES, dispatchInputs, parseBenchRepack, parseBenchVnni, parseBenchAvx512, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, digest, noticeLines, verifyBlock, BEGIN, SEP };
+module.exports = { REAL_PHASES, neonChecksFailed, splitPinned, shortenLong, dispatchInputs, parseBenchRepack, parseBenchVnni, parseBenchAvx512, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, digest, noticeLines, verifyBlock, BEGIN, SEP };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

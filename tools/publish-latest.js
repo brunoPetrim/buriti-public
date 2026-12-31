@@ -74,12 +74,32 @@ async function smoke(exe, expect) {
 
 const sha256 = (f) => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
 function listAssets(dir) {
-  return fs.readdirSync(dir).filter((n) => /^buriti-/.test(n) && fs.statSync(path.join(dir, n)).isFile()).sort();
+  // the proofs of origin (<file>.sigstore.json) lie beside the files and are not builds
+  return fs.readdirSync(dir).filter((n) => /^buriti-/.test(n) && !/\.sigstore\.json$/.test(n) && fs.statSync(path.join(dir, n)).isFile()).sort();
 }
 function sums(dir) {
   const names = listAssets(dir);
   if (!names.length) throw new Error("no buriti-* file in " + dir);
   return names.map((n) => `${sha256(path.join(dir, n))}  ${n}`).join("\n") + "\n";
+}
+
+// The list the program reads when the person presses "Check for a new version" (src/update.rs): for every file its version, the day it was
+// published, its size and its SHA-256. A file built in THIS run gets this run's version and day. A file that was not built keeps its line of
+// the previous list, but only while its bytes are still the ones that line describes; otherwise it has no line (the program then says that
+// there is no ready-made build, which is better than naming a version the file is not).
+function manifest(dir, o) {
+  if (!/^\d+\.\d+\.\d+$/.test(String(o.version))) throw new Error("--version must be x.y.z");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(o.date))) throw new Error("--date must be YYYY-MM-DD");
+  const built = new Set(String(o.built || "").split(/[\s,]+/).filter(Boolean));
+  const prev = o.prev && o.prev.schema === 1 && o.prev.files ? o.prev.files : {};
+  const files = {};
+  for (const n of listAssets(dir)) {
+    if (!PLATFORMS.some((p) => p.file === n)) continue;
+    const sha = sha256(path.join(dir, n)), bytes = fs.statSync(path.join(dir, n)).size;
+    if (built.has(n)) files[n] = { version: o.version, date: o.date, sha256: sha, bytes };
+    else if (prev[n] && prev[n].sha256 === sha && prev[n].bytes === bytes) files[n] = prev[n];
+  }
+  return { schema: 1, files };
 }
 
 const TESTED = { ci: "built and started on a GitHub runner", "by-hand": "built on a runner; the CI runs it only by hand", never: "NOT tested: no run of the program on this system yet" };
@@ -115,9 +135,15 @@ async function main(argv) {
     for (const l of r.out) console.log(l);
     return r.ok ? 0 : 1;
   }
-  console.error("usage: publish-latest.js matrix|smoke|sums|notes ...");
+  if (cmd === "manifest") {
+    let prev = null;
+    try { prev = JSON.parse(fs.readFileSync(opt("--prev"), "utf8")); } catch (_) {}
+    process.stdout.write(JSON.stringify(manifest(a, { version: opt("--version"), date: opt("--date"), built: opt("--built"), prev }), null, 1) + "\n");
+    return 0;
+  }
+  console.error("usage: publish-latest.js matrix|smoke|sums|notes|manifest ...");
   return 2;
 }
 
-module.exports = { PLATFORMS, matrix, sums, notes, smoke };
+module.exports = { PLATFORMS, matrix, sums, notes, smoke, manifest };
 if (require.main === module) main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error("error: " + e.message); process.exit(1); });

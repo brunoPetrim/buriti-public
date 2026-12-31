@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Deskarga Buriti pa Windows, Linux i macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Versionnan di test di Buriti kaba hasi pa Windows, Linux i macOS (x64 i ARM64): un archivo ku ta kuminsá e interfas web lokal, e liña di komando i e API lokal. Ainda no firmá.">
+<meta data-i18n-a="8af92b0d" name="description" content="Versionnan di test di Buriti kaba hasi pa Windows, Linux i macOS (x64 i ARM64): un archivo ku ta kuminsá e interfas web lokal, e liña di komando i e API lokal. Ainda sin firma di Windows òf Apple; for di vershon 0.9.10 kada archivo ta karga un prueba di orígen.">
 <link rel="canonical" href="https://buriti.ai/pap/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Deskarga Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Un archivo. E ta kuminsá tur kos.</p>
     <p data-i18n="edcc9976" class="lead">Skohe e archivo pa bo sistema, pon dje den su mes mapa i kuminsá: bo browser ta habri e interfas web di Buriti, i e mes archivo ta e liña di komando i e API lokal pa bo editor di kódigo. E ta funshoná manera si bo a konstruié for di source.</p>
-    <p data-i18n="7bec8c87" class="sub">Esakinan ta versionnan di test, ainda no firmá, i ta wardá so e mas nobo: kada publikashon ta substituí e archivonan anterior.</p>
+    <p data-i18n="7e320d78" class="sub">Esakinan ta versionnan di prueba sin firma di Windows òf Apple, i ta esun mas nobo so ta wòrdu wardá: kada publikashon ta remplasá e archivonan anterior. For di vershon 0.9.10 kada archivo ta karga un prueba di orígen ku bo por verifiká: wak <a href="#verify">Verifiká e archivo</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Rekomendá pa bo kompiutador</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Promé kuminsamentu</h2>
-    <p data-i18n="843acae6" class="kicker">E archivonan no ta firmá, pesey bo sistema ta avisá bo e promé biaha. Esaki ta normal pa un build di test. Pon e programa den su mes mapa: e ta krea un mapa yamá buriti-data banda di dje, ku bo modelonan i bo konversashonnan enkriptá.</p>
+    <p data-i18n="4f548d03" class="kicker">E archivonan no tin firma di Windows òf Apple, pues bo sistema ta avisá bo e promé biaha. Esei ta di spera pa un vershon di prueba. Pone e programa den su mes mapa: e ta krea un mapa yamá buriti-data banda di dje, ku bo modelonan i bo chatnan enkriptá.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Tur kos ta kore riba bo kompiutador: e programa ta skucha solamente riba 127.0.0.1 i no ta manda nada nunka, sino e deskargánan ku bo pidi.</p>
+    <p data-i18n="6f20364f">Tur kos ta kore riba bo kòmpiuter: e programa ta skucha solamente riba 127.0.0.1, a ménos ku bo sende e akseso for di bo red privá (pagá pa defekto i pagá atrobe na kada kuminsamentu), i no ta manda nada ningun kaminda. E ta usa e red pa e deskarganan ku bo ta pidi i, ora bo primi su boton den Konfigurashon, pa buska un vershon nobo.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Deskarga <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Si e number nan ta diferente, no kore e archivo.</p>
+    <h3 data-i18n="ed48a174">Prueba di orígen (for di vershon 0.9.10)</h3>
+    <p data-i18n="d849bce5">E checksum ta bisa ku e deskarga ta intakto; e no ta bisa ken a konstruí e archivo. For di vershon 0.9.10 kada archivo publiká ta karga tambe un atestashon di artefakto di GitHub (Sigstore, sin yabi wardá), ku ta bisa ku e archivo a wòrdu konstruí dor di e workflow di publikashon di e repositorio públiko. Kualkier hende ku tin e liña di komando di GitHub por verifik'é:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti ta hasi e mesun verifikashon ku su mes kódigo promé ku e remplasá su mes den un aktualisashon. Esaki no ta un firma di Windows òf Apple: SmartScreen i Gatekeeper ta sigui avisá na e promé kuminsamentu. Te ora 0.9.10 wòrdu publiká, ainda no tin ningun atestashon di un archivo di Buriti, pues e komando ta faya pa e archivonan di vershon mas bieu.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Loke no a testa</h2>
     <ul>
-      <li data-i18n="ec4f782d">Esakinan ta versionnan di test ku ta pa amplia e grupo di testadónan. Nan no ta firmá ni notarisá, i no tin aktualisashon outomátiko: deskarga di nobo pa haña e último build.</li>
+      <li data-i18n="c1106f2f">Esakinan ta versionnan di prueba, pensá pa hasi e grupo di probadónan mas grandi. Nan no tin firma di Windows òf Apple i no ta notarisá. Nada no ta aktualisá su so: desde 0.9.10, <strong>Wak si tin un vershon nobo</strong> den Konfigurashon ta puntra si tin un build mas nobo, solamente ora bo primié; e ta mustra e vershon, e dia i e tamaño i, despues ku bo konfirmá, e ta deskargá e archivo, verifiká su tamaño, su checksum i su prueba di orígen, remplasá e programa i kuminsá di nobo. 0.9.10 ta e promé vershon ku e boton akí, pues e promé aktualisashon real lo ta esun pa e vershon despues di dje; ningun aktualisashon entre dos vershon publiká no a sosodé ainda, i e kuminsamentu di nobo no a wòrdu purbá riba Linux òf macOS. Ku un vershon mas bieu, deskargá di nobo pa haña e build mas nobo.</li>
       <li data-i18n="d6ac5c2a">E versionnan ta wòrdu hasi pa mákinanan di GitHub i kuminsá ei pa algun sekònde. Otro hende ya a usa e archivonan deskargá riba nan mes komputer i a funshoná, pero no tur sistema i funshon a keda kubrí ainda: e ikono di tray i e opshon pa kuminsá ku e sistema ta e partinan ku probablemente mester kompostura.</li>
       <li data-i18n="215f42d9">Modelonan no ta inkluí. Bo ta skohe un for di e katálogo den e programa, of señalá un archivo ku bo tin kaba.</li>
       <li data-i18n="587b5c2d">Si algo kibra, e botòn Report a problem den e programa ta habri un issue prepará, i e pagina di e proyekto riba GitHub ta e lugá pa puntra.</li>

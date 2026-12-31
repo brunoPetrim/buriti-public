@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Pobierz Buriti na Windows, Linux i macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Gotowe wersje testowe Buriti na Windows, Linux i macOS (x64 i ARM64): jeden plik, który uruchamia lokalny interfejs webowy, wiersz poleceń i lokalne API. Jeszcze niepodpisane.">
+<meta data-i18n-a="8af92b0d" name="description" content="Gotowe wersje testowe Buriti na Windows, Linux i macOS (x64 i ARM64): jeden plik, który uruchamia lokalny interfejs webowy, wiersz poleceń i lokalne API. Jeszcze bez podpisu Windows ani Apple; od wersji 0.9.10 każdy plik ma dowód pochodzenia.">
 <link rel="canonical" href="https://buriti.ai/pl/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Pobierz Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Jeden plik. Uruchamia wszystko.</p>
     <p data-i18n="edcc9976" class="lead">Wybierz plik dla swojego systemu, umieść go w osobnym folderze i uruchom: przeglądarka otworzy interfejs webowy Buriti, a ten sam plik jest wierszem poleceń i lokalnym API dla Twojego edytora kodu. Działa tak, jakbyś zbudował go ze źródeł.</p>
-    <p data-i18n="7bec8c87" class="sub">To wersje testowe, jeszcze niepodpisane, i zachowujemy tylko najnowszą: każda publikacja zastępuje poprzednie pliki.</p>
+    <p data-i18n="7e320d78" class="sub">To wersje testowe bez podpisu Windows ani Apple, a przechowywana jest tylko najnowsza: każda publikacja zastępuje poprzednie pliki. Od wersji 0.9.10 każdy plik ma dowód pochodzenia, który możesz sprawdzić: zobacz <a href="#verify">Sprawdź plik</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Zalecane dla Twojego komputera</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Pierwsze uruchomienie</h2>
-    <p data-i18n="843acae6" class="kicker">Pliki nie są podpisane, więc system ostrzeże Cię przy pierwszym uruchomieniu. W wersji testowej to normalne. Umieść program w osobnym folderze: tworzy obok siebie folder buriti-data z Twoimi modelami i zaszyfrowanymi rozmowami.</p>
+    <p data-i18n="4f548d03" class="kicker">Pliki nie mają podpisu Windows ani Apple, więc system ostrzeże Cię za pierwszym razem. Tego należy się spodziewać przy wersji testowej. Umieść program w osobnym folderze: tworzy on obok siebie folder o nazwie buriti-data z Twoimi modelami i zaszyfrowanymi czatami.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Wszystko działa na Twoim komputerze: program nasłuchuje tylko na 127.0.0.1 i niczego nigdzie nie wysyła, poza pobraniami, o które prosisz.</p>
+    <p data-i18n="6f20364f">Wszystko działa na Twoim komputerze: program nasłuchuje tylko na 127.0.0.1, chyba że włączysz dostęp z sieci prywatnej (domyślnie wyłączony i ponownie wyłączany przy każdym starcie), i niczego nigdzie nie wysyła. Korzysta z sieci do pobierania, o które prosisz, oraz, gdy naciśniesz odpowiedni przycisk w Ustawieniach, do sprawdzenia, czy jest nowa wersja.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Pobierz <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Jeśli liczby się różnią, nie uruchamiaj pliku.</p>
+    <h3 data-i18n="ed48a174">Dowód pochodzenia (od wersji 0.9.10)</h3>
+    <p data-i18n="d849bce5">Suma kontrolna mówi, że pobrany plik jest nienaruszony; nie mówi, kto zbudował plik. Od wersji 0.9.10 każdy opublikowany plik ma też atestację artefaktu GitHub (Sigstore, bez przechowywanego klucza), która mówi, że plik został zbudowany przez workflow publikacji publicznego repozytorium. Każdy, kto ma wiersz poleceń GitHub, może to sprawdzić:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti wykonuje tę samą weryfikację własnym kodem, zanim sam się zastąpi podczas aktualizacji. To nie jest podpis Windows ani Apple: SmartScreen i Gatekeeper nadal ostrzegają przy pierwszym uruchomieniu. Dopóki 0.9.10 nie zostanie opublikowana, nie istnieje jeszcze żadna atestacja pliku Buriti, więc polecenie kończy się błędem dla plików starszych wersji.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Czego nie przetestowano</h2>
     <ul>
-      <li data-i18n="ec4f782d">To wersje testowe, które mają powiększyć grono testerów. Nie są podpisane ani notaryzowane i nie ma automatycznych aktualizacji: pobierz ponownie, aby dostać najnowszą wersję.</li>
+      <li data-i18n="c1106f2f">To wersje testowe, które mają poszerzyć grono testerów. Nie mają podpisu Windows ani Apple i nie są notaryzowane. Nic nie aktualizuje się samo: od 0.9.10 <strong>Sprawdź, czy jest nowa wersja</strong> w Ustawieniach pyta, czy istnieje nowsza wersja, tylko gdy to naciśniesz; pokazuje wersję, dzień i rozmiar, a po Twoim potwierdzeniu pobiera plik, sprawdza jego rozmiar, sumę kontrolną i dowód pochodzenia, zastępuje program i uruchamia się ponownie. 0.9.10 to pierwsza wersja z tym przyciskiem, więc pierwszą prawdziwą aktualizacją będzie ta do wersji następnej po niej; żadna aktualizacja między dwiema opublikowanymi wersjami jeszcze się nie odbyła, a ponownego uruchomienia nie próbowano w systemach Linux ani macOS. Mając starszą wersję, pobierz ponownie, aby dostać najnowszą.</li>
       <li data-i18n="d6ac5c2a">Wersje budują maszyny GitHub i uruchamiają je tam na kilka sekund. Inni ludzie już używali pobranych plików na własnych komputerach i działało, ale nie sprawdzono jeszcze każdego systemu i każdej funkcji: ikona w zasobniku i opcja uruchamiania razem z systemem to części, które najpewniej będą wymagać poprawek.</li>
       <li data-i18n="215f42d9">Modele nie są dołączone. Wybierasz je z katalogu w programie albo wskazujesz plik, który już masz.</li>
       <li data-i18n="587b5c2d">Jeśli coś się zepsuje, przycisk „Zgłoś problem” w programie otwiera przygotowane zgłoszenie, a strona projektu na GitHubie to miejsce na pytania.</li>

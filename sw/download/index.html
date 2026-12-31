@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Pakua Buriti kwa Windows, Linux na macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Matoleo ya majaribio ya Buriti yaliyo tayari kwa Windows, Linux na macOS (x64 na ARM64): faili moja inayoanzisha kiolesura cha wavuti cha ndani, mstari wa amri na API ya ndani. Bado hayajatiwa saini.">
+<meta data-i18n-a="8af92b0d" name="description" content="Matoleo ya majaribio ya Buriti yaliyo tayari kwa Windows, Linux na macOS (x64 na ARM64): faili moja inayoanzisha kiolesura cha wavuti cha ndani, mstari wa amri na API ya ndani. Bado hayana saini ya Windows wala ya Apple; kuanzia toleo la 0.9.10 kila faili hubeba uthibitisho wa asili.">
 <link rel="canonical" href="https://buriti.ai/sw/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Pakua Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Faili moja. Inaanzisha kila kitu.</p>
     <p data-i18n="edcc9976" class="lead">Chagua faili ya mfumo wako, iweke kwenye folda yake peke yake kisha ianzishe: kivinjari chako kinafungua kiolesura cha wavuti cha Buriti, na faili hiyo hiyo ndiyo mstari wa amri na API ya ndani kwa kihariri chako cha msimbo. Inafanya kazi kana kwamba umeijenga kutoka msimbo chanzo.</p>
-    <p data-i18n="7bec8c87" class="sub">Haya ni matoleo ya majaribio, bado hayajatiwa saini, na ni la karibuni zaidi pekee linalohifadhiwa: kila uchapishaji unachukua nafasi ya faili za awali.</p>
+    <p data-i18n="7e320d78" class="sub">Haya ni matoleo ya majaribio yasiyo na saini ya Windows wala ya Apple, na ni lile jipya zaidi pekee linalohifadhiwa: kila uchapishaji hubadilisha faili za awali. Kuanzia toleo la 0.9.10 kila faili hubeba uthibitisho wa asili unaoweza kuukagua: tazama <a href="#verify">Kagua faili</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Inapendekezwa kwa kompyuta yako</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Kuanza mara ya kwanza</h2>
-    <p data-i18n="843acae6" class="kicker">Faili hazijatiwa saini, kwa hivyo mfumo wako unakuonya mara ya kwanza. Hilo linatarajiwa kwa toleo la majaribio. Weka programu kwenye folda yake peke yake: inaunda kando yake folda iitwayo buriti-data, yenye miundo yako na mazungumzo yako yaliyosimbwa.</p>
+    <p data-i18n="4f548d03" class="kicker">Faili hazina saini ya Windows wala ya Apple, kwa hiyo mfumo wako hukuonya mara ya kwanza. Hilo linatarajiwa kwa toleo la majaribio. Weka programu kwenye folda yake yenyewe: huunda folda iitwayo buriti-data kando yake, yenye modeli zako na gumzo zako zilizosimbwa kwa njia fiche.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Kila kitu kinaendeshwa kwenye kompyuta yako: programu inasikiliza tu kwenye 127.0.0.1 na haitumi chochote popote, isipokuwa upakuaji unaouomba.</p>
+    <p data-i18n="6f20364f">Kila kitu huendeshwa kwenye kompyuta yako: programu husikiliza kwenye 127.0.0.1 pekee, isipokuwa ukiwasha ufikiaji kutoka kwenye mtandao wako wa faragha (umezimwa kwa chaguo-msingi na huzimwa tena kila kuanzisha), na haitumi chochote popote. Hutumia mtandao kwa upakuaji unaouomba na, unapobonyeza kitufe chake katika Mipangilio, kutafuta toleo jipya.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Pakua <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Kama namba zinatofautiana, usiendeshe faili.</p>
+    <h3 data-i18n="ed48a174">Uthibitisho wa asili (kuanzia toleo la 0.9.10)</h3>
+    <p data-i18n="d849bce5">Tarakimu za ukaguzi husema kwamba upakuaji uko kamili bila kuharibika; hazisemi nani aliijenga faili. Kuanzia toleo la 0.9.10 kila faili iliyochapishwa hubeba pia ushuhuda wa zao la ujenzi wa GitHub (artifact attestation; Sigstore, bila ufunguo uliohifadhiwa), unaosema kwamba faili ilijengwa na workflow ya uchapishaji ya hazina ya umma. Mtu yeyote mwenye mstari wa amri wa GitHub anaweza kuukagua:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti hufanya uthibitishaji uleule kwa msimbo wake wenyewe kabla ya kujibadilisha katika usasishaji. Hii si saini ya Windows wala ya Apple: SmartScreen na Gatekeeper bado hutoa onyo wakati wa kuanza mara ya kwanza. Hadi 0.9.10 itakapochapishwa, bado hakuna ushuhuda wowote wa faili ya Buriti, kwa hiyo amri hii hushindwa kwa faili za matoleo ya zamani.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Kisichojaribiwa</h2>
     <ul>
-      <li data-i18n="ec4f782d">Haya ni matoleo ya majaribio yenye lengo la kupanua kundi la wajaribu. Hayajatiwa saini wala kuthibitishwa, na hakuna usasishaji wa kiotomatiki: pakua tena ili kupata toleo la karibuni zaidi.</li>
+      <li data-i18n="c1106f2f">Haya ni matoleo ya majaribio yanayokusudiwa kupanua kundi la wajaribuji. Hayana saini ya Windows wala ya Apple na hayajathibitishwa na Apple (notarized). Hakuna kinachojisasisha chenyewe: tangu 0.9.10, <strong>Angalia kama kuna toleo jipya</strong> katika Mipangilio huuliza kama kuna toleo jipya zaidi, pale tu unapokibonyeza; huonyesha toleo, siku na ukubwa na, baada ya wewe kuthibitisha, hupakua faili, hukagua ukubwa wake, tarakimu zake za ukaguzi na uthibitisho wake wa asili, hubadilisha programu na huanza tena. 0.9.10 ndilo toleo la kwanza lenye kitufe hiki, kwa hiyo usasishaji halisi wa kwanza utakuwa ule wa kwenda kwenye toleo linalofuata baada yake; hakuna usasishaji kati ya matoleo mawili yaliyochapishwa uliotokea bado, na kuanza tena hakukujaribiwa kwenye Linux wala macOS. Ukiwa na toleo la zamani, pakua tena ili upate toleo jipya zaidi.</li>
       <li data-i18n="d6ac5c2a">Matoleo hujengwa na mashine za GitHub na kuanzishwa huko kwa sekunde chache. Watu wengine tayari wametumia faili zilizopakuliwa kwenye kompyuta zao wenyewe na ilifanya kazi, lakini si kila mfumo na kipengele kimeshughulikiwa bado: ikoni ya trei na chaguo la kuanza na mfumo ni sehemu zinazowezekana zaidi kuhitaji marekebisho.</li>
       <li data-i18n="215f42d9">Miundo haijajumuishwa. Unachagua mmoja kutoka orodha ndani ya programu, au unaelekeza kwenye faili uliyonayo tayari.</li>
       <li data-i18n="587b5c2d">Kama kitu kitaharibika, kitufe cha Ripoti tatizo ndani ya programu kinafungua issue iliyoandaliwa, na ukurasa wa mradi kwenye GitHub ndio mahali pa kuuliza.</li>

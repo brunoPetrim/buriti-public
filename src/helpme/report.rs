@@ -84,6 +84,53 @@ pub struct Report {
     pub answers: Vec<eyes::Answer>,
 }
 
+/// A run in which every model was skipped by the memory check tested almost nothing, and "FAIL 0" would read as a pass (the report of
+/// an Apple M5 on 2026-12-30: 13 seconds, 17 steps skipped). `None` when a model was loaded, or when none was asked for.
+pub fn nothing_loaded(r: &Report) -> Option<String> {
+    let loads: Vec<&Item> = r.sections.iter().filter(|s| s.id == "models" || s.id == "mlx").flat_map(|s| s.items.iter()).filter(|i| i.name == "load").collect();
+    let skipped = loads.iter().filter(|i| i.status == Status::Skipped && i.detail.contains("memory check")).count();
+    if loads.is_empty() || skipped < loads.len() || crate::memavail::plant73(6) {
+        return None;
+    }
+    Some(format!("WARNING: NO MODEL WAS LOADED. All {skipped} models were skipped by the memory check, so the steps that need a model (answers, API, speed, comparison) did not run. This report does NOT say that Buriti works on this computer: close other programs or restart the computer and run it again, and send this report anyway."))
+}
+
+#[cfg(test)]
+mod a73_mem_tests {
+    use super::*;
+
+    fn with(loads: &[(&'static str, Status, &str)]) -> Report {
+        let mut r = Report::new();
+        for (sec, st, detail) in loads {
+            r.section(sec).items.push(Item { status: *st, name: "load".into(), detail: (*detail).into(), group: None });
+        }
+        r.section("net").items.push(Item { status: Status::Pass, name: "connection".into(), detail: String::new(), group: None });
+        r
+    }
+    fn text(r: &Report) -> String {
+        render_txt(r, &Private { secrets: vec![], dirs: vec![], names: vec![] }, false)
+    }
+    const NO: &str = "the memory check says this model does not fit this computer (425 MB needed, 0 MB available): not loaded";
+
+    #[test]
+    fn a73_mem_a_run_with_every_model_skipped_for_memory_says_so_in_the_summary() {
+        let r = with(&[("models", Status::Skipped, NO), ("models", Status::Skipped, NO), ("mlx", Status::Skipped, NO)]);
+        let w = nothing_loaded(&r).expect("a warning");
+        assert!(w.contains("NO MODEL WAS LOADED") && w.contains("All 3 models"), "{w}");
+        let t = text(&r);
+        let (a, b) = (t.find("Final state:").expect("final state"), t.find("NO MODEL WAS LOADED").expect("the warning in the text"));
+        assert!(b > a && t[a..b].lines().count() == 2, "right under the final state");
+    }
+
+    #[test]
+    fn a73_mem_one_loaded_model_or_no_model_at_all_gives_no_warning() {
+        assert_eq!(nothing_loaded(&with(&[("models", Status::Skipped, NO), ("mlx", Status::Pass, "ready in 1.0 s")])), None);
+        assert_eq!(nothing_loaded(&with(&[("models", Status::Skipped, NO), ("models", Status::Fail, "an error")])), None);
+        assert_eq!(nothing_loaded(&with(&[])), None);
+        assert!(!text(&with(&[("models", Status::Pass, "ready")])).contains("NO MODEL WAS LOADED"));
+    }
+}
+
 pub const SECTIONS: [(&str, &str); 20] = [("machine", "1. Machine"), ("health", "1b. Hardware health"), ("models", "2. Models"), ("mlx", "2b. MLX folders"), ("api", "3. Local API"), ("clip", "3b. Photo search model (CLIP)"), ("image", "3c. Image generation"), ("embed", "3d. Embedding models (vector hash)"), ("video", "3e. Video generation"), ("translate", "3f. Translation models"), ("speech", "3g. Speech: spoken audio and transcription"), ("memory", "3h. Memory after unloading, and load time"), ("train", "3k. Teaching a small model (Customize)"), ("tasks", "3l. Small tasks with files (agent)"), ("files", "3i. Permissions of a new data folder"), ("net", "3j. Secure connections"), ("gpu", "4. GPU"), ("llama", "5. Comparison with llama.cpp"), ("speed", "5b. Fastest settings of this computer"), ("bigger", "5c. Bigger models")];
 
 impl Report {
@@ -168,6 +215,9 @@ fn render_lines(r: &Report, p: &Private, partial: bool) -> Vec<String> {
     out.push("## 6. Summary".to_string());
     out.push(format!("PASS {}  FAIL {}  FINDING {}  SKIPPED {}", c[0], c[1], c[2], c[3]));
     out.push(format!("Final state: {}", r.final_state));
+    if let Some(w) = nothing_loaded(r) {
+        out.push(w);
+    }
     for n in &r.notes {
         out.push(format!("Note: {n}"));
     }

@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Muat turun Buriti untuk Windows, Linux dan macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Binaan ujian Buriti yang siap untuk Windows, Linux dan macOS (x64 dan ARM64): satu fail yang memulakan antara muka web setempat, baris perintah dan API setempat. Belum ditandatangani.">
+<meta data-i18n-a="8af92b0d" name="description" content="Binaan ujian Buriti yang siap untuk Windows, Linux dan macOS (x64 dan ARM64): satu fail yang memulakan antara muka web setempat, baris perintah dan API setempat. Belum ada tandatangan Windows atau Apple; mulai versi 0.9.10 setiap fail membawa bukti asal usul.">
 <link rel="canonical" href="https://buriti.ai/ms/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Muat turun Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Satu fail. Ia memulakan semuanya.</p>
     <p data-i18n="edcc9976" class="lead">Pilih fail untuk sistem anda, letakkan dalam folder tersendiri dan mulakannya: pelayar anda membuka antara muka web Buriti, dan fail yang sama ialah baris perintah serta API setempat untuk editor kod anda. Ia berfungsi seolah-olah anda membinanya daripada sumber.</p>
-    <p data-i18n="7bec8c87" class="sub">Ini binaan ujian, belum ditandatangani, dan hanya yang terbaru disimpan: setiap penerbitan menggantikan fail sebelumnya.</p>
+    <p data-i18n="7e320d78" class="sub">Ini ialah binaan ujian tanpa tandatangan Windows atau Apple, dan hanya yang terbaharu disimpan: setiap penerbitan menggantikan fail sebelumnya. Mulai versi 0.9.10 setiap fail membawa bukti asal usul yang boleh anda semak: lihat <a href="#verify">Semak fail</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Disyorkan untuk komputer anda</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Permulaan pertama</h2>
-    <p data-i18n="843acae6" class="kicker">Fail ini tidak ditandatangani, jadi sistem anda memberi amaran pada kali pertama. Itu dijangka bagi binaan ujian. Letakkan program dalam folder tersendiri: ia mencipta folder bernama buriti-data di sebelahnya, dengan model dan sembang anda yang disulitkan.</p>
+    <p data-i18n="4f548d03" class="kicker">Fail ini tiada tandatangan Windows atau Apple, jadi sistem anda memberi amaran pada kali pertama. Itu memang dijangka bagi binaan ujian. Letakkan program dalam folder tersendiri: ia mencipta folder bernama buriti-data di sebelahnya, dengan model anda dan sembang anda yang disulitkan.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Semuanya berjalan pada komputer anda: program hanya mendengar pada 127.0.0.1 dan tidak menghantar apa-apa ke mana-mana, kecuali muat turun yang anda minta.</p>
+    <p data-i18n="6f20364f">Semuanya berjalan pada komputer anda: program ini hanya mendengar pada 127.0.0.1, melainkan anda menghidupkan akses daripada rangkaian peribadi anda (dimatikan secara lalai dan dimatikan semula pada setiap permulaan), dan tidak menghantar apa-apa ke mana-mana. Ia menggunakan rangkaian untuk muat turun yang anda minta dan, apabila anda menekan butangnya dalam Tetapan, untuk mencari versi baharu.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Muat turun <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Jika nombornya berbeza, jangan jalankan fail itu.</p>
+    <h3 data-i18n="ed48a174">Bukti asal usul (mulai versi 0.9.10)</h3>
+    <p data-i18n="d849bce5">Jumlah semakan menyatakan bahawa muat turun itu utuh; ia tidak menyatakan siapa yang membina fail itu. Mulai versi 0.9.10 setiap fail yang diterbitkan juga membawa satu atestasi artifak GitHub (Sigstore, tanpa kunci yang disimpan), yang menyatakan bahawa fail itu dibina oleh aliran kerja penerbitan repositori awam. Sesiapa yang mempunyai baris perintah GitHub boleh menyemaknya:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti membuat pengesahan yang sama dengan kodnya sendiri sebelum ia menggantikan dirinya dalam satu kemas kini. Ini bukan tandatangan Windows atau Apple: SmartScreen dan Gatekeeper masih memberi amaran pada permulaan pertama. Sehingga 0.9.10 diterbitkan, belum ada atestasi bagi mana-mana fail Buriti, jadi perintah itu gagal bagi fail versi yang lebih lama.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Apa yang belum diuji</h2>
     <ul>
-      <li data-i18n="ec4f782d">Ini binaan ujian untuk memperluas kumpulan penguji. Ia tidak ditandatangani atau dinotarisasi, dan tiada kemas kini automatik: muat turun semula untuk mendapat binaan terbaru.</li>
+      <li data-i18n="c1106f2f">Ini ialah binaan ujian yang bertujuan meluaskan kumpulan penguji. Ia tiada tandatangan Windows atau Apple dan tidak dinotarikan. Tiada apa-apa yang dikemas kini dengan sendirinya: sejak 0.9.10, <strong>Semak versi baharu</strong> dalam Tetapan bertanya sama ada binaan yang lebih baharu wujud, hanya apabila anda menekannya; ia menunjukkan versi, hari dan saiz dan, selepas anda mengesahkan, memuat turun fail, menyemak saiznya, jumlah semakannya dan bukti asal usulnya, menggantikan program dan bermula semula. 0.9.10 ialah versi pertama yang mempunyai butang ini, jadi kemas kini sebenar yang pertama ialah kemas kini kepada versi selepasnya; belum ada kemas kini antara dua versi yang diterbitkan yang pernah berlaku, dan permulaan semula tidak dicuba pada Linux atau macOS. Dengan versi yang lebih lama, muat turun semula untuk mendapatkan binaan terbaharu.</li>
       <li data-i18n="d6ac5c2a">Binaan dibuat oleh mesin GitHub dan dimulakan di sana selama beberapa saat. Orang lain sudah menggunakan fail yang dimuat turun pada komputer mereka sendiri dan ia berfungsi, tetapi belum semua sistem dan ciri diliputi: ikon dulang dan pilihan mula bersama sistem ialah bahagian yang paling mungkin perlu dibaiki.</li>
       <li data-i18n="215f42d9">Model tidak disertakan. Anda memilih satu daripada katalog di dalam program, atau menunjuk fail yang sudah anda ada.</li>
       <li data-i18n="587b5c2d">Jika ada yang rosak, butang Laporkan masalah dalam program membuka isu yang sudah disediakan, dan halaman projek di GitHub ialah tempat untuk bertanya.</li>

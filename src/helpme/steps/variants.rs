@@ -26,8 +26,8 @@ pub fn variants(small: bool) -> Vec<Variant> {
     let mut v: Vec<Variant> = vec![("prefill token by token (BURITI_PREFILL_BATCH=1)", vec![("BURITI_PREFILL_BATCH", "1")])];
     #[cfg(target_arch = "aarch64")]
     {
-        // the repack of Q4_K/Q6_K/Q5_0/Q8_0 that cores without i8mm (the Apple M1) used before 2026-12-24
-        v.push(("the older repack on cores without i8mm (BURITI_ARM_REPACK_ALL=1)", vec![("BURITI_ARM_REPACK_ALL", "1")]));
+        // cores without i8mm (the Apple M1): Q4_K/Q6_K/Q5_0/Q8_0 are repacked by default again since 0.9.10; this row is the plain kernels
+        v.push(("the plain kernels on cores without i8mm (BURITI_ARM_REPACK_ALL=0)", vec![("BURITI_ARM_REPACK_ALL", "0")]));
         v.push(("NEON attention off", vec![("BURITI_NO_NEON_ATTN", "1")]));
         v.push(("NEON attention without the runtime check of macOS (BURITI_NEON_ATTN=1)", vec![("BURITI_NEON_ATTN", "1")]));
         v.push(("NEON attention on, scores by the scalar code", vec![("BURITI_NEON_ATTN", "1"), ("BURITI_NEON_ATTN_SCALAR_STAGE", "scores")]));

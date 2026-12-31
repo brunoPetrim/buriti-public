@@ -8,6 +8,7 @@
 //
 //   node tools/ci-helpme.js --bin target/release/buriti [--out ci-out] [--models qwen3-0.6b] [--llama true|false] [--gpu true|false]
 //        [--clip true|false] [--speed true|false] [--checks true|false] [--mlx-download <catalog mlx ids>] [--timeout-min 90] [--poll-ms 3000]
+//   node tools/ci-helpme.js gate [--out ci-out]     exit 1, with an error notice, when the battery was refused at its start or ran nothing
 //
 // Routes and the start body are the ones of src/helpme/mod.rs (GET /api/helpme/plan, POST /api/helpme/start {models, download, mlx,
 // mlx_download, clip, images, videos, gpu, llama, speed, checks}, GET /api/helpme/status {state, step, done, total, models, log_tail, elapsed_s},
@@ -137,12 +138,39 @@ function summarizeReport(rep) {
     models_lines: models ? models.lines || [] : [],
     models_items: items,
     per_model: perModel,
-    other_sections: ["mlx", "api", "clip", "image", "embed", "video", "translate", "speech", "memory", "files", "net", "gpu", "llama", "speed", "bigger"].map(sec).filter(Boolean),
+    other_sections: ["health", "mlx", "api", "clip", "image", "embed", "video", "translate", "speech", "memory", "files", "net", "gpu", "llama", "speed", "bigger"].map(sec).filter(Boolean),
     counts: rep && rep.counts ? rep.counts : null,
     final_state: rep && rep.final_state ? rep.final_state : null,
     notes: Array.isArray(rep && rep.notes) ? rep.notes : [],
     partial: !!(rep && rep.partial),
   };
+}
+
+// What makes the JOB fail (not a finding of the report): the program refused to start the battery (for example HTTP 400 "Unknown model:
+// nemotron-3-nano-4b." on a system where that model is not offered), or the battery ended without running a single step. Before this the
+// refusal was one more failed driver step and the job stayed green with nothing tested. Returns the message, or null.
+const START_STEP = "POST /api/helpme/start";
+function fatalOf(R) {
+  if (!R || !Array.isArray(R.steps)) return null;
+  const start = R.steps.find((s) => s && typeof s.name === "string" && s.name.startsWith(START_STEP));
+  if (start && start.ok === false) return "the battery refused to start: " + cut(start.detail || "no reason given", 400);
+  if (!start || !R.job) return null; // the program did not get as far as the start: the failed steps say why
+  const last = R.job.last || {};
+  const c = R.summary && R.summary.counts ? R.summary.counts : null;
+  const ran = c ? ["pass", "fail", "finding", "skipped"].reduce((n, k) => n + (Number(c[k]) || 0), 0) : null;
+  if (TERMINAL.has(R.job.state) && !R.job.timed_out && (Number(last.total) || 0) === 0 && (Number(last.done) || 0) === 0) return `the battery ended (${R.job.state}) with zero steps: nothing was tested`;
+  if (ran === 0) return `the battery ended (${R.job.state}) and its report has zero items: nothing was tested`;
+  return null;
+}
+
+// The gate of the workflow (`node tools/ci-helpme.js gate --out ci-out`): { ok, message } from the text of <out>/helpme.json (null = no
+// file: the battery was skipped because the build failed, and the build has a gate of its own).
+function gateOf(text) {
+  if (text == null) return { ok: true, message: "no helpme.json: the battery did not run (the gate of the build decides)" };
+  let j;
+  try { j = JSON.parse(text); } catch (_) { return { ok: false, message: "helpme.json does not parse" }; }
+  const fatal = j && typeof j.fatal === "string" && j.fatal ? j.fatal : fatalOf(j);
+  return fatal ? { ok: false, message: fatal } : { ok: true, message: "the battery started and ran steps" };
 }
 
 // ------------------------------------------------------------------------------------------------ client and polling
@@ -337,6 +365,8 @@ async function finish(R, out, temps, app, redact) {
   const L = require("./netlab.js");
   for (const t of temps) L.rmrf(t);
   R.finished_ok = R.steps.every((s) => s.ok !== false) && !!R.summary;
+  R.fatal = fatalOf(R);
+  if (R.fatal) console.log("::error title=Help us battery::" + R.fatal.replace(/%/g, "%25").replace(/\r?\n/g, "%0A"));
   fs.writeFileSync(path.join(out, "helpme.json"), JSON.stringify(R, null, 1));
   if (R.report_txt != null) fs.writeFileSync(path.join(out, "helpme-report.txt"), R.report_txt);
   if (R.report_json != null) fs.writeFileSync(path.join(out, "helpme-report.json"), JSON.stringify(R.report_json, null, 1));
@@ -373,6 +403,7 @@ function readHelpme(dir, phases = {}) {
   out.job = j.job ? { state: j.job.state, timed_out: !!j.job.timed_out, polls: j.job.polls, errors: j.job.errors } : null;
   out.steps = (j.steps || []).slice(0, 40).map((x) => ({ name: cut(x.name, 220), result: x.ok === true ? "pass" : x.ok === false ? "FAIL" : "skipped", detail: x.detail === undefined ? undefined : cut(x.detail, 320) }));
   out.findings = out.steps.filter((x) => x.result === "FAIL");
+  out.fatal = typeof j.fatal === "string" && j.fatal ? cut(j.fatal, 500) : null;
   if (s) {
     out.counts = s.counts; out.final_state = s.final_state; out.partial = s.partial; out.notes = (s.notes || []).slice(0, 20);
     // kept UNCUT on purpose (the owner's NEON investigation): the machine block and every item of section Models
@@ -392,6 +423,7 @@ function renderMd(L, h) {
   L.push("## 'Help us' battery of the release program (validate-helpme; times are NOISE)");
   L.push("- phase: " + h.phase.status + (h.phase.seconds !== undefined ? ", " + h.phase.seconds + " s" : "") + "; " + (h.status === "measured" ? `${h.platform}/${h.arch}, node ${h.node}` : h.status));
   if (h.status === "measured") {
+    if (h.fatal) L.push("- **THE JOB FAILED: " + h.fatal + "**");
     if (h.options) L.push("- options: " + JSON.stringify(h.options));
     const r = h.runner;
     if (r) L.push(`- runner at start: CPU ${r.cpu_model || "?"}${r.cpu_extensions_node ? ", extensions " + r.cpu_extensions_node.join(" ") : ""}; ${r.logical_cores} logical cores; RAM ${r.ram_total_mb} MB total, ${r.ram_free_mb_at_start} MB free; disk free ${r.disk_free_mb_at_start == null ? "?" : r.disk_free_mb_at_start + " MB"}; ${r.os} ${r.arch}`);
@@ -436,6 +468,11 @@ function renderMd(L, h) {
 if (require.main === module) {
   const a = process.argv.slice(2);
   const arg = (n, d) => { const i = a.indexOf("--" + n); return i >= 0 && a[i + 1] !== undefined ? a[i + 1] : d; };
+  if (a[0] === "gate") {
+    const g = gateOf(readOpt(path.join(arg("out", "ci-out"), "helpme.json")));
+    console.log(g.ok ? "[ci-helpme] gate ok: " + g.message : "::error title=Help us battery::" + g.message.replace(/%/g, "%25").replace(/\r?\n/g, "%0A"));
+    process.exit(g.ok ? 0 : 1);
+  }
   (async () => {
     let known = null;
     try { known = catalogIds(fs.readFileSync(path.join(__dirname, "..", CATALOG.DATA), "utf8")); } catch (_) { /* validated by the program anyway */ }
@@ -452,4 +489,4 @@ if (require.main === module) {
   })().catch((e) => { console.error("ci-helpme: " + e.message); process.exit(1); });
 }
 
-module.exports = { SCHEMA, splitList, catalogIds, validateModels, validateAdd, bool, buildStartBody, mapStrings, makeRedact, summarizeReport, makeClient, progressLine, pollJob, machineFacts, run, readHelpme, renderMd, engineLines, NOT_COVERED };
+module.exports = { SCHEMA, fatalOf, gateOf, splitList, catalogIds, validateModels, validateAdd, bool, buildStartBody, mapStrings, makeRedact, summarizeReport, makeClient, progressLine, pollJob, machineFacts, run, readHelpme, renderMd, engineLines, NOT_COVERED };

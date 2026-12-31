@@ -10,6 +10,9 @@ use std::collections::HashMap;
 use super::gguf::Gguf;
 use crate::engine::ChatMsg;
 
+/// The fill-in-the-middle markers of the model families and the ids a file names (a73).
+#[cfg(test)]
+mod fim_marker_tests;
 mod json; // a folder tokenizer read through `hfmodel::tokjson` (`tokenizer.ggml.model = "buriti-json"`, ROADMAP 142, a34)
 
 pub struct Tokenizer {
@@ -42,6 +45,8 @@ pub struct Tokenizer {
     gpt4o: bool,
     /// Mellum 2.1 (`model/mellum.rs`)
     mellum: bool,
+    /// the fill-in-the-middle ids the FILE names in its metadata (prefix, suffix, middle), when it names the three (`fim_meta_ids`)
+    fim_meta: Option<(u32, u32, u32)>,
     /// pré-tokenizador "starcoder" (StarCoder2): cada dígito sozinho + o padrão do GPT-2 (ver `next_pretoken_starcoder`)
     starcoder: bool,
     /// pré-tokenizador "olmo": o padrão do GPT-2, com os números inteiros (D88)
@@ -241,11 +246,72 @@ pub struct AudioMarks {
     pub transcribe: Option<u32>,
 }
 
-/// Marcadores de código reconhecidos no texto dos pedidos de completar (Qwen2.5-Coder e a família StarCoder).
-const CODE_MARKERS: [&str; 12] = [
+/// Marcadores de código reconhecidos no texto dos pedidos de completar (Qwen2.5-Coder e a família StarCoder), and since a73 the unambiguous
+/// markers of the other families llama.cpp b13683 knows (`llama-vocab.cpp`: the dash spelling, DeepSeek-Coder, GLM, PLaMo). The generic
+/// spellings (`<PRE>`, `<|prefix|>`) are NOT here on purpose: they are found as FIM tokens (`FIM_TRIPLES`) but never read out of a text,
+/// where they can be ordinary code (HTML).
+const CODE_MARKERS: [&str; 26] = [
     "<|fim_pad|>", "<|file_sep|>", "<|repo_name|>", "<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>",
     "<fim_pad>", "<file_sep>", "<reponame>", "<fim_prefix>", "<fim_suffix>", "<fim_middle>",
+    "<fim-pad>", "<fim-repo>", "<|fim_repo|>", "<fim-prefix>", "<fim-suffix>", "<fim-middle>",
+    "<｜fim▁begin｜>", "<｜fim▁hole｜>", "<｜fim▁end｜>",
+    "<|code_prefix|>", "<|code_suffix|>", "<|code_middle|>",
+    "<|plamo:fim_prefix|>", "<|plamo:file_separator|>",
 ];
+
+/// The fill-in-the-middle markers by their text, as (prefix, suffix, middle): the spellings llama.cpp b13683 looks for when the file does
+/// not name the ids (`llama-vocab.cpp`). A family counts only with its three markers.
+const FIM_TRIPLES: [(&str, &str, &str); 9] = [
+    ("<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>"),            // Qwen
+    ("<fim_prefix>", "<fim_suffix>", "<fim_middle>"),                  // StarCoder, Granite
+    ("<fim-prefix>", "<fim-suffix>", "<fim-middle>"),
+    ("<｜fim▁begin｜>", "<｜fim▁hole｜>", "<｜fim▁end｜>"),             // DeepSeek-Coder
+    ("<PRE>", "<SUF>", "<MID>"),
+    ("▁<PRE>", "▁<SUF>", "▁<MID>"),                                    // CodeLlama
+    ("<|code_prefix|>", "<|code_suffix|>", "<|code_middle|>"),         // GLM
+    ("<|prefix|>", "<|suffix|>", "<|middle|>"),                        // Falcon-H1-Tiny-Coder
+    ("<|plamo:fim_prefix|>", "<|plamo:fim_suffix|>", "<|plamo:fim_middle|>"),
+];
+
+/// Test plants of the FIM markers: `BURITI_PLANT_A73_FIM=<n>`, ids 1..4, read once per process (always false outside tests).
+#[allow(unused_variables)]
+fn plant_fim(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A73_FIM").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// The FIM ids a GGUF names in its metadata, as llama.cpp reads them: `tokenizer.ggml.fim_{pre,suf,mid}_token_id`, or the older
+/// `tokenizer.ggml.{prefix,suffix,middle}_token_id`. Only the three together, and only ids inside the vocabulary.
+pub(crate) fn fim_meta_ids(get: impl Fn(&str) -> Option<u32>, vocab_len: usize) -> Option<(u32, u32, u32)> {
+    // planted 4: the older keys are not read
+    let one = |new: &str, old: &str| get(new).or_else(|| if plant_fim(4) { None } else { get(old) });
+    let p = one("tokenizer.ggml.fim_pre_token_id", "tokenizer.ggml.prefix_token_id")?;
+    let s = one("tokenizer.ggml.fim_suf_token_id", "tokenizer.ggml.suffix_token_id")?;
+    let m = one("tokenizer.ggml.fim_mid_token_id", "tokenizer.ggml.middle_token_id")?;
+    // planted 3: an id outside the vocabulary is accepted
+    let inside = |id: u32| (id as usize) < vocab_len || plant_fim(3);
+    (inside(p) && inside(s) && inside(m) && p != s && s != m && p != m).then_some((p, s, m))
+}
+
+/// The FIM ids of a vocabulary: the ones the file names, else the first family of `FIM_TRIPLES` whose three markers are all tokens.
+pub(crate) fn fim_triple(meta: Option<(u32, u32, u32)>, id_of: impl Fn(&str) -> Option<u32>) -> Option<(u32, u32, u32)> {
+    // planted 1: the ids of the file are ignored
+    if let (Some(t), false) = (meta, plant_fim(1)) {
+        return Some(t);
+    }
+    for (p, s, m) in FIM_TRIPLES {
+        if let (Some(a), Some(b), Some(c)) = (id_of(p), id_of(s), id_of(m)) {
+            // planted 2: suffix and middle exchanged
+            return Some(if plant_fim(2) { (a, c, b) } else { (a, b, c) });
+        }
+    }
+    None
+}
 
 /// Separa `text` nos marcadores dados (texto, id): o que está entre eles continua texto comum.
 fn split_markers(text: &str, markers: &[(&str, u32)]) -> Vec<Seg> {
@@ -1000,6 +1066,12 @@ impl Tokenizer {
                 }
             }
             (Chat::MiniCpm5 { bos, im_start: find("<|im_start|>")?, im_end, always_think: tmpl.contains("elif '<think>' not in content") }, 3, eos)
+        } else if arch == "llama" && tmpl.is_empty() && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("olmo") {
+            // TriLM (the ternary base models published in TQ1_0 and TQ2_0, round a73): the Llama architecture with the "olmo" pre-tokenizer, the
+            // one of OLMoE (digits one by one, then the GPT-2 expression), and no chat template: plain text in the Vicuna shape, as for the
+            // other files without one. Any other pre-tokenizer of a "llama" file is still refused below instead of guessed.
+            let eos_id = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
+            (Chat::Vicuna { bos: meta_id("tokenizer.ggml.bos_token_id").unwrap_or(0), eos: eos_id }, 1, vec![eos_id])
         } else if arch == "llama" {
             // Llama 3.x usa o pré-tokenizador "llama-bpe"; outros (Llama 2 etc.) não são suportados
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
@@ -1234,7 +1306,8 @@ impl Tokenizer {
             None
         };
         let think_marks = if arch == "nemochonk" { to_id.get("[THINK]").copied().zip(to_id.get("[/THINK]").copied()) } else { None };
-        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, joyai_pre: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("hunyuan-dense") && !super::model::hunyuan::plant(5), laguna: arch == "laguna", mellum: arch == super::model::mellum::ARCH, gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
+        let fim_meta = fim_meta_ids(&meta_id, vocab.len());
+        Ok(Tokenizer { fim_meta, generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, joyai_pre: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("hunyuan-dense") && !super::model::hunyuan::plant(5), laguna: arch == "laguna", mellum: arch == super::model::mellum::ARCH, gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
     }
 
     /// Mellum 2.1 with the hand-written chat (`model/mellum.rs`): the only ChatML model with the digit-by-digit split.
@@ -1441,15 +1514,10 @@ impl Tokenizer {
         }
     }
 
-    /// Ids dos tokens de preenchimento no meio (FIM): (prefixo, sufixo, meio). Qwen2.5-Coder usa
-    /// `<|fim_prefix|>`, `<|fim_suffix|>`, `<|fim_middle|>`; a família StarCoder, `<fim_prefix>` etc.
+    /// Ids dos tokens de preenchimento no meio (FIM): (prefixo, sufixo, meio). The ids the file names win; without them the markers are found by
+    /// their text (Qwen2.5-Coder `<|fim_prefix|>`..., the StarCoder family `<fim_prefix>`..., and the other spellings of `FIM_TRIPLES`).
     fn fim_tokens(&self) -> Option<(u32, u32, u32)> {
-        for (p, s, m) in [("<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>"), ("<fim_prefix>", "<fim_suffix>", "<fim_middle>")] {
-            if let (Some(&a), Some(&b), Some(&c)) = (self.to_id.get(p), self.to_id.get(s), self.to_id.get(m)) {
-                return Some((a, b, c));
-            }
-        }
-        None
+        fim_triple(self.fim_meta, |t| self.to_id.get(t).copied())
     }
 
     /// Tokens que, ao serem gerados num completar de código, encerram a resposta: o fim da lacuna

@@ -914,6 +914,18 @@ pub fn tensor_repack(kind: ArmKind, i8mm: bool, restore_old: bool) -> bool {
     repack_choice(kind, 1, i8mm, restore_old) && repack_choice(kind, 8, i8mm, restore_old)
 }
 
+/// Are the four formats repacked on a core without i8mm? ON by default again since 0.9.10 (owner, 2026-12-30): the choice of 2026-12-24
+/// (plain kernels there) came from a micro-benchmark of one kernel, and whole-model runs said the opposite. Three paired CI jobs on the
+/// virtual Apple M1, 5 rounds each: Qwen 2.5 0.5B Q4_K_M prompt +60% and +34%, answer +55% and +38%; Llama 3.2 1B Q4_K_M prompt +86%,
+/// answer +32% (15 of 15 rounds up at the prompt); a real M1 Pro read the prompt 1.68 times faster with the answer at 0.88 inside its
+/// 19% noise. `BURITI_ARM_REPACK_ALL=0` goes back to the plain kernels (environment only, never the web); any other value, or none, repacks.
+pub fn arm_repack_wanted(value: Option<&str>) -> bool {
+    if a45_plant(7) {
+        return value.map(str::trim) == Some("1");
+    }
+    value.map(str::trim) != Some("0")
+}
+
 /// Production wrapper of `tensor_repack` (ARM64 only; `true` elsewhere is never asked): detects i8mm, reads `BURITI_ARM_REPACK_ALL`
 /// (environment only, never the web) and says once in the log which choice is active.
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
@@ -923,11 +935,11 @@ pub fn tensor_repack_here(kind: ArmKind) -> bool {
         static CTX: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
         let (i8mm, restore) = *CTX.get_or_init(|| {
             let i8mm = std::arch::is_aarch64_feature_detected!("i8mm");
-            let restore = std::env::var("BURITI_ARM_REPACK_ALL").map(|v| v == "1").unwrap_or(false);
+            let restore = arm_repack_wanted(std::env::var("BURITI_ARM_REPACK_ALL").ok().as_deref());
             if !i8mm {
                 eprintln!(
                     "[native] ARM64 core without i8mm: {}",
-                    if restore { "Q4_K, Q6_K, Q5_0, Q8_0 and Q4_1 are repacked (BURITI_ARM_REPACK_ALL=1)" } else { "Q4_K, Q6_K, Q5_0, Q8_0 and Q4_1 are NOT repacked (the plain sdot kernels are faster for decode; BURITI_ARM_REPACK_ALL=1 restores the repack)" }
+                    if restore { "Q4_K, Q6_K, Q5_0, Q8_0 and Q4_1 are repacked (the default since 0.9.10; BURITI_ARM_REPACK_ALL=0 keeps the plain sdot kernels)" } else { "Q4_K, Q6_K, Q5_0, Q8_0 and Q4_1 are NOT repacked (BURITI_ARM_REPACK_ALL=0)" }
                 );
             }
             (i8mm, restore)
@@ -1865,6 +1877,20 @@ mod tests {
         // off ARM64 there is no repack
         #[cfg(not(target_arch = "aarch64"))]
         assert_eq!(flavor(), None);
+    }
+
+    /// The default of a core without i8mm since 0.9.10: repacked, and only the value 0 of the variable goes back (plant 7 of
+    /// `BURITI_PLANT_A45_ARMSEL`: the old default).
+    #[test]
+    fn a45_armsel_the_repack_is_the_default_again_and_only_zero_turns_it_off() {
+        assert!(arm_repack_wanted(None), "no variable: repacked");
+        assert!(arm_repack_wanted(Some("1")) && arm_repack_wanted(Some("")) && arm_repack_wanted(Some("yes")));
+        assert!(!arm_repack_wanted(Some("0")) && !arm_repack_wanted(Some(" 0 ")));
+        // what the tensors of such a core get with each answer
+        for kind in [ArmKind::Q4K, ArmKind::Q6K, ArmKind::Q5_0, ArmKind::Q8_0, ArmKind::Q4_1] {
+            assert!(tensor_repack(kind, false, arm_repack_wanted(None)), "{kind:?}: repacked by default");
+            assert!(!tensor_repack(kind, false, arm_repack_wanted(Some("0"))), "{kind:?}: plain with the variable at 0");
+        }
     }
 
     /// ROADMAP 117: the choice table (`BURITI_PLANT_A45_ARMSEL` ids 1 to 6 must fail this test, run once per id). Cores without i8mm: decode plain for

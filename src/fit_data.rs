@@ -96,6 +96,8 @@ pub const ROWS: &[Row] = &[
     // read from the real headers on 2026-12-15 (the five models validated against llama.cpp on 2026-12-14, D248): 8 of the 32 layers of the Qwen3.5 4B and 9B keep a
     // cache (4 KV heads of 256), the other 24 a recurrent state
     hybrid(r("qwen3.5-4b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
+    // OCC 4B: a fine-tune of Qwen 3.5 4B, the same layout
+    hybrid(r("occ-4b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
     hybrid(r("qwen3.5-9b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
     // A40 (D491): Clef decision models (arch "clef" in the GGUF). Clef-Flash is a Qwen3.5 9B: the header of Clef-Flash-Q4_K_M.gguf (2026-12-22) says 32 layers, 4 KV heads of 256,
     // 8 attention layers (full_attention_interval 4) and the same recurrent state as the Qwen3.5 9B (ssm: conv 4, state 128, groups 16, time-step rank 32). The decision head is

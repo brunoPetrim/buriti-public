@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Windows・Linux・macOS 向け Buriti をダウンロード</title>
-<meta data-i18n-a="db367341" name="description" content="Windows、Linux、macOS（x64 と ARM64）向けのビルド済み Buriti テスト版：1 つのファイルで、ローカルの Web インターフェース、コマンドライン、ローカル API が起動します。まだ署名はありません。">
+<meta data-i18n-a="8af92b0d" name="description" content="Windows、Linux、macOS（x64 と ARM64）向けのビルド済み Buriti テスト版：1 つのファイルで、ローカルの Web インターフェース、コマンドライン、ローカル API が起動します。Windows や Apple の署名はまだありません。バージョン 0.9.10 からは、各ファイルに出所の証明が付きます。">
 <link rel="canonical" href="https://buriti.ai/ja/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Buriti をダウンロード</h1>
     <p data-i18n="139c08a8" class="tagline">ファイルは 1 つ。すべてが起動します。</p>
     <p data-i18n="edcc9976" class="lead">お使いのシステム用のファイルを選び、専用のフォルダーに置いて起動してください。ブラウザーで Buriti の Web インターフェースが開き、同じファイルがコマンドラインであり、コードエディター向けのローカル API でもあります。ソースからビルドした場合と同じように動作します。</p>
-    <p data-i18n="7bec8c87" class="sub">これらはテスト版で、まだ署名されておらず、最新のものだけを残します。公開のたびに以前のファイルは置き換えられます。</p>
+    <p data-i18n="7e320d78" class="sub">これらは Windows や Apple の署名がないテスト版で、最新のものだけを残します。公開のたびに以前のファイルは置き換えられます。バージョン 0.9.10 からは、各ファイルに、自分で確認できる出所の証明が付きます。<a href="#verify">ファイルを確認する</a>を参照してください。</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">お使いのコンピューターにおすすめ</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">初回起動</h2>
-    <p data-i18n="843acae6" class="kicker">ファイルには署名がないため、初回はシステムが警告を表示します。テスト版では想定どおりです。プログラムは専用のフォルダーに置いてください。すぐ隣に buriti-data というフォルダーを作成し、モデルと暗号化されたチャットを保存します。</p>
+    <p data-i18n="4f548d03" class="kicker">ファイルには Windows や Apple の署名がないため、初回はシステムが警告を表示します。テスト版では想定どおりです。プログラムは専用のフォルダーに置いてください。すぐ隣に buriti-data というフォルダーを作成し、モデルと暗号化されたチャットを保存します。</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">すべてお使いのコンピューター上で動作します。プログラムは 127.0.0.1 でのみ待ち受け、依頼したダウンロード以外は何も送信しません。</p>
+    <p data-i18n="6f20364f">すべてあなたのコンピューター上で動きます。プログラムは、プライベートネットワークからのアクセス（既定ではオフで、起動のたびに再びオフになります）をオンにしない限り 127.0.0.1 のみで待ち受け、どこにも何も送信しません。ネットワークを使うのは、あなたが求めたダウンロードのときと、設定にあるボタンを押して新しいバージョンを探すときです。</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a> をダウンロードします。数値が違う場合は、そのファイルを実行しないでください。</p>
+    <h3 data-i18n="ed48a174">出所の証明（バージョン 0.9.10 から）</h3>
+    <p data-i18n="d849bce5">チェックサムは、ダウンロードが壊れていないことを示しますが、誰がそのファイルをビルドしたかは示しません。バージョン 0.9.10 からは、公開される各ファイルに GitHub の artifact attestation（Sigstore、保存された鍵なし）も付き、そのファイルが公開リポジトリの公開用ワークフローでビルドされたことを示します。GitHub のコマンドラインを持っている人なら誰でも確認できます：</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti は、更新で自分自身を置き換える前に、独自のコードで同じ検証を行います。これは Windows や Apple の署名ではありません。SmartScreen と Gatekeeper は、初回起動時に引き続き警告を出します。0.9.10 が公開されるまでは Buriti のファイルの attestation はまだ存在しないため、それより古いバージョンのファイルではこのコマンドは失敗します。</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">テストされていないこと</h2>
     <ul>
-      <li data-i18n="ec4f782d">これらはテスターの輪を広げるためのテスト版です。署名も公証もされておらず、自動更新もありません。最新のビルドを入手するには、もう一度ダウンロードしてください。</li>
+      <li data-i18n="c1106f2f">これらはテスターの輪を広げるためのテスト版です。Windows や Apple の署名はなく、公証もされていません。自動で更新されるものは何もありません。0.9.10 からは、設定の<strong>新しいバージョンを確認</strong>が、押したときにだけ、より新しいビルドがあるかどうかを問い合わせます。バージョン、日付、サイズを表示し、あなたが確認した後に、ファイルをダウンロードし、そのサイズ、チェックサム、出所の証明を確認し、プログラムを置き換えて再起動します。0.9.10 はこのボタンを備えた最初のバージョンなので、最初の実際の更新は、その次のバージョンへの更新になります。公開済みの 2 つのバージョン間での更新はまだ一度も行われておらず、再起動は Linux と macOS では試していません。それより古いバージョンをお使いの場合は、最新のビルドを入手するために、もう一度ダウンロードしてください。</li>
       <li data-i18n="d6ac5c2a">ビルドは GitHub のマシンで作られ、そこで数秒だけ起動されます。ほかの人たちがすでにダウンロードしたファイルを自分のコンピューターで使い、問題なく動作しましたが、すべてのシステムと機能を確認できたわけではありません。トレイアイコンとシステム起動のオプションが、最も修正が必要になりそうな部分です。</li>
       <li data-i18n="215f42d9">モデルは含まれていません。プログラム内のカタログから選ぶか、すでにお持ちのファイルを指定してください。</li>
       <li data-i18n="587b5c2d">問題が起きたら、プログラム内の「問題を報告」ボタンで準備済みの issue が開きます。質問は GitHub のプロジェクトページへどうぞ。</li>

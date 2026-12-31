@@ -1,0 +1,6 @@
+name:   gh_2.108.0_windows_amd64.zip
+size:   15420133 bytes (from the GitHub release API asset record; file not downloaded)
+sha256: fbf16c540c4c167fd0b55da15e52cd62ee47a36bdb54e3092583699eff301ef7
+source: https://github.com/cli/cli/releases/tag/v2.108.0 (gh_2.108.0_checksums.txt and the asset "digest" field agree)
+bundle: sample-bundle.json (sha256 9aad07b8a2fcd6cd69b72da8a24446ba1cb8648fdcb7b251b1ea096273b1ca00), SLSA provenance v1, 21 subjects, run attempt 3
+fetched: 2026-12-30 from GET https://api.github.com/repos/cli/cli/attestations/sha256:<digest> (unauthenticated) -> bundle_url (snappy) -> decompressed

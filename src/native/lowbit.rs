@@ -1,4 +1,5 @@
-//! The low-bit weight formats of llama.cpp b13683: `Q1_0` (ggml type 41), `Q2_0` (42) and `PTQ1_0` (143, ternary, group 128).
+//! The low-bit weight formats of llama.cpp b13683: `Q1_0` (ggml type 41), `Q2_0` (42) and `PTQ1_0` (143, ternary, group 128), and the older
+//! ternary formats `TQ1_0` (34) and `TQ2_0` (35), blocks of 256 (their own section below).
 //! Format layout from llama.cpp (ggml-common.h, ggml-quants.c, ggml-cpu/quants.c), MIT licence; the semantics are re-written
 //! here in Rust, no code is copied.
 //!
@@ -55,7 +56,7 @@ const POW3: [u8; 6] = [1, 3, 9, 27, 81, 243];
 
 #[inline(always)]
 pub(super) fn is_lowbit(d: Dtype) -> bool {
-    matches!(d, Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0)
+    matches!(d, Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 | Dtype::TQ1_0 | Dtype::TQ2_0)
 }
 
 /// Activation block size of the format (the `Act` of Q8_0: blocks of 32); planted tests may break it.
@@ -63,7 +64,7 @@ pub(super) fn act_block(d: Dtype) -> usize {
     let wrong = match d {
         Dtype::Q2_0 => plant_q2(8),
         Dtype::Q1_0 => plant_q1(7),
-        Dtype::PQ2_0 => false,
+        Dtype::PQ2_0 | Dtype::TQ1_0 | Dtype::TQ2_0 => false,
         _ => plant_ptq(9),
     };
     if wrong {
@@ -249,8 +250,163 @@ fn decode<const K: u8>(blk: &[u8], out: &mut [i8; 128]) {
     }
 }
 
+
+// ---- TQ1_0 and TQ2_0 (ggml types 34 and 35): ternary weights in blocks of 256 ----
+//
+// Layout from llama.cpp b13683 (ggml-common.h `block_tq1_0`, `block_tq2_0`; ggml-quants.c `dequantize_row_tq1_0`, `dequantize_row_tq2_0`), MIT
+// licence; the semantics are re-written here, no code is copied.
+// - `TQ2_0`: 256 weights, 66 bytes: `qs[64]`, then the f16 scale `d`. The block is two halves of 32 bytes; in half `h` the element
+//   `h * 128 + l * 32 + m` is the 2-bit code `(qs[h * 32 + m] >> (2 * l)) & 3` and its value is `(code - 1) * d` (codes 0, 1, 2 for -d, 0, +d;
+//   the quantizer never writes 3, the decoder of ggml reads it as +2d and so does this one).
+// - `TQ1_0`: 256 weights, 54 bytes: `qs[48]`, `qh[4]`, then `d`. A byte holds trits in base 3 as a fraction of 256, exactly as `PTQ1_0`
+//   above (trit `n` of a byte `b` is `((b * 3^n mod 256) * 3) >> 8`). Elements 0..160 are trit `n` of byte `m` of the first 32 bytes at
+//   `n * 32 + m`; elements 160..240 are trit `n` of byte `32 + m` (16 bytes) at `160 + n * 16 + m`; elements 240..256 are trit `n` (0..4) of
+//   `qh[j]` at `240 + n * 4 + j`. The fifth trit of a `qh` byte is not used.
+// ggml multiplies both against a Q8_K activation (blocks of 256). This engine multiplies them like the other formats of this file: the int8
+// `Act` with blocks of 32, eight groups per block of weights, ONE float accumulator per activation and the same order of float operations
+// for 1, 4 and 8 activations and in the AVX2 kernel. ARM64 runs this Rust code (no NEON kernel yet).
+
+pub(super) const TQ1_BYTES: usize = 54;
+pub(super) const TQ2_BYTES: usize = 66;
+const TQ1_QH: usize = 48;
+pub(super) const TQ1_D: usize = 52;
+pub(super) const TQ2_D: usize = 64;
+
+/// Test plants of the TQ formats: `BURITI_PLANT_A73_TQ=<n>`, ids 1..10, read once per process (always false outside tests).
+#[allow(unused_variables)]
+fn plant_tq(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A73_TQ").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// The f16 scale of a TQ block.
+#[inline(always)]
+fn scale_tq(two: bool, blk: &[u8]) -> f32 {
+    // planted 7: the scale read from the start of the block
+    let off = if plant_tq(7) {
+        0
+    } else if two {
+        TQ2_D
+    } else {
+        TQ1_D
+    };
+    f16_to_f32(u16::from_le_bytes([blk[off], blk[off + 1]]))
+}
+
+/// The 256 weights of one TQ block in element order as small integers (-1, 0, +1; a code 3 of TQ2_0 gives 2).
+#[inline(always)]
+fn decode_tq(two: bool, blk: &[u8], out: &mut [i8; 256]) {
+    if two {
+        // planted 1: the code without the -1; 2: the codes of a byte read from the top; 3: byte after byte, as Q2_0
+        let (raw, rev, bytemajor) = (plant_tq(1), plant_tq(2), plant_tq(3));
+        for h in 0..2 {
+            for l in 0..4 {
+                let sh = 2 * if rev { 3 - l } else { l };
+                for m in 0..32 {
+                    let code = ((blk[h * 32 + m] >> sh) & 3) as i8;
+                    let at = if bytemajor { h * 128 + m * 4 + l } else { h * 128 + l * 32 + m };
+                    out[at] = if raw { code } else { code - 1 };
+                }
+            }
+        }
+    } else {
+        // planted 4: the multiplication keeps the carry; 5: the stage of 16 bytes starts at byte 16; 6: qh byte after byte
+        let untruncated = plant_tq(4);
+        let mul = |b: u8, n: usize| -> u32 {
+            if untruncated {
+                b as u32 * POW3[n] as u32
+            } else {
+                b.wrapping_mul(POW3[n]) as u32
+            }
+        };
+        let mut o = 0;
+        for n in 0..5 {
+            for m in 0..32 {
+                out[o] = trit(mul(blk[m], n));
+                o += 1;
+            }
+        }
+        let s16 = if plant_tq(5) { 16 } else { 32 };
+        for n in 0..5 {
+            for m in 0..16 {
+                out[o] = trit(mul(blk[s16 + m], n));
+                o += 1;
+            }
+        }
+        if plant_tq(6) {
+            for j in 0..4 {
+                for n in 0..4 {
+                    out[o] = trit(mul(blk[TQ1_QH + j], n));
+                    o += 1;
+                }
+            }
+        } else {
+            for n in 0..4 {
+                for j in 0..4 {
+                    out[o] = trit(mul(blk[TQ1_QH + j], n));
+                    o += 1;
+                }
+            }
+        }
+        debug_assert_eq!(o, 256);
+    }
+}
+
+/// One row of TQ weights times `N` activations: the float operations of `dot_k`, eight groups of 32 per block.
+#[inline(always)]
+fn dot_tq_k<const N: usize>(two: bool, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    let bb = if two { TQ2_BYTES } else { TQ1_BYTES };
+    let nb = row.len() / bb;
+    for x in &a {
+        assert!(x.q.len() >= nb * 256 && x.d.len() >= nb * 8, "the activation is shorter than the row");
+    }
+    // planted 8: every group multiplies the weights of group 0; 9: the activation scale of the block, not of the group; 10: another order
+    // of the float operations for 8 activations
+    let (p_grp, p_idx, p_ord) = (plant_tq(8), plant_tq(9), plant_tq(10));
+    let mut acc = [0f32; N];
+    let mut full = [0i8; 256];
+    for (i, blk) in row.chunks_exact(bb).enumerate() {
+        decode_tq(two, blk, &mut full);
+        let dw = scale_tq(two, blk);
+        for g in 0..8 {
+            let gi = i * 8 + g;
+            let gsrc = if p_grp { 0 } else { g };
+            let w = &full[gsrc * 32..gsrc * 32 + 32];
+            let di = if p_idx { i * 8 } else { gi };
+            for k in 0..N {
+                let xq = &a[k].q[gi * 32..gi * 32 + 32];
+                let mut s = 0i32;
+                for j in 0..32 {
+                    s += w[j] as i32 * xq[j] as i32;
+                }
+                if p_ord && N == 8 {
+                    acc[k] += dw * (a[k].d[di] * s as f32);
+                } else {
+                    acc[k] += dw * a[k].d[di] * s as f32;
+                }
+            }
+        }
+    }
+    acc
+}
+
 /// Float reference: dequantizes ONE block (`dtype.block().1` bytes) into `dtype.block().0` floats.
 pub(super) fn dequant_block(dtype: Dtype, blk: &[u8], out: &mut [f32]) {
+    if matches!(dtype, Dtype::TQ1_0 | Dtype::TQ2_0) {
+        let two = dtype == Dtype::TQ2_0;
+        let mut w = [0i8; 256];
+        decode_tq(two, blk, &mut w);
+        let d = scale_tq(two, blk);
+        for j in 0..256 {
+            out[j] = w[j] as f32 * d;
+        }
+        return;
+    }
     let mut full = [0i8; 128];
     match dtype {
         Dtype::Q1_0 => {
@@ -340,7 +496,7 @@ pub(super) fn use_avx2() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let set = |k: &str| std::env::var(k).is_ok_and(|v| !matches!(v.trim(), "" | "0"));
-        let planted = cfg!(test) && (super::hadamard::plant() == 12 || ["BURITI_PLANT_A46_Q2", "BURITI_PLANT_A46_Q1", "BURITI_PLANT_A46_PTQ"].iter().any(|k| set(k)));
+        let planted = cfg!(test) && (super::hadamard::plant() == 12 || ["BURITI_PLANT_A46_Q2", "BURITI_PLANT_A46_Q1", "BURITI_PLANT_A46_PTQ", "BURITI_PLANT_A73_TQ"].iter().any(|k| set(k)));
         !set("BURITI_NO_LOWBIT_AVX2") && !planted
     })
 }
@@ -357,6 +513,8 @@ pub(super) unsafe fn dot_avx2<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act
         Dtype::Q2_0 => avx2::dot::<N, KQ2>(row, a),
         Dtype::PTQ1_0 => avx2::dot::<N, KPTQ>(row, a),
         Dtype::PQ2_0 => avx2::dot::<N, KPQ2>(row, a),
+        Dtype::TQ1_0 => avx2::dot_tq::<N>(false, row, a),
+        Dtype::TQ2_0 => avx2::dot_tq::<N>(true, row, a),
         _ => unreachable!("not a low-bit format"),
     }
 }
@@ -369,6 +527,8 @@ pub(super) fn dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f3
         Dtype::Q2_0 => dot_k::<N, KQ2>(row, a),
         Dtype::PTQ1_0 => dot_k::<N, KPTQ>(row, a),
         Dtype::PQ2_0 => dot_k::<N, KPQ2>(row, a),
+        Dtype::TQ1_0 => dot_tq_k::<N>(false, row, a),
+        Dtype::TQ2_0 => dot_tq_k::<N>(true, row, a),
         _ => unreachable!("not a low-bit format"),
     }
 }

@@ -62,6 +62,25 @@ function behind(page, door, { lower, limit = 0.1, extra = 0 }) {
   return { ratio, allowed, bad: ratio > allowed };
 }
 
+// The milliseconds a door may be behind the page in its first word whatever the ratio says: under 60 ms nobody notices, and the clock of a busy
+// computer moves that much. The command line starts a process at every question, and on a shared machine the time of that start moves too (a
+// check failed once at 66 ms, 91 against 17 ms, and gave 48 against 20 at the next attempt): its allowance grows with the measured start of a
+// command, max(60, 3 x start + 40). `startMs` = that start (`buriti ps`), only for the command line.
+function allowedMs(door, startMs) {
+  return door === "cli" && Number.isFinite(startMs) && startMs > 0 ? Math.max(60, 3 * startMs + 40) : 60;
+}
+
+// The check "first word" of one door against the page: `{ ok, ms, allowMs, ratio, allowed, detail }`. The start of a command is taken off
+// the time of the command line before the comparison.
+function firstWord(door, pageMs, doorMs, startMs) {
+  const f = (v, n = 0) => (Number.isFinite(v) ? v.toFixed(n) : "-");
+  const extra = door === "cli" && Number.isFinite(startMs) ? startMs : 0;
+  const v = behind(pageMs, doorMs, { lower: true, extra });
+  const ms = median(doorMs) - extra - median(pageMs);
+  const allowMs = allowedMs(door, startMs);
+  return { ok: !v.bad || ms < allowMs, ms, allowMs, ratio: v.ratio, allowed: v.allowed, detail: `${f(v.ratio, 2)}x the page (allowed ${f(v.allowed, 2)}x or ${f(allowMs)} ms, ${f(ms)} ms)` };
+}
+
 // ------------------------------------------------------------------------------------------------ the program
 
 // Starts the program with one model of the built-in engine and waits until it is ready. `settings` are added to the plain ones.
@@ -159,4 +178,4 @@ async function askCli(app, messages, maxTokens) {
   return { status: 200, text, n: r.pieces, first: r.first, span: r.last - r.first, ms: r.ms };
 }
 
-module.exports = { DOORS, L, sleep, median, noise, pieceOf, sseReader, behind, open, ready, ask, cli };
+module.exports = { DOORS, L, sleep, median, noise, pieceOf, sseReader, behind, allowedMs, firstWord, open, ready, ask, cli };

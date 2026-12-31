@@ -31,13 +31,15 @@ pub const EST_MINUTES: u32 = 10;
 
 /// The largest of the tested models that is still small: the smallest ones fail tasks like these whatever the computer.
 /// Never a model that the catalog marks as made for one job (translation, embeddings, ranking, a decision): on a real Mac the step took a
-/// translation model because it was the largest file, and it got 2 of 7 (report of 2026-12-29).
+/// translation model because it was the largest file, and it got 2 of 7 (report of 2026-12-29). And never a model the own engine said has no tool
+/// calling (`Outcome::no_tools`, what the model step shows as "tool round trip: not applicable"): a real Apple M5 took StarCoder2 3B, a completion
+/// model that follows no instruction (report of 2026-12-30).
 fn pick(done: &[(ModelRef, Outcome)]) -> Option<&ModelRef> {
     pick_by(done, |name| crate::catalog::CATALOG.iter().any(|c| c.file == name && (c.translation || c.embedding || c.rerank || c.decision)))
 }
 
 fn pick_by(done: &[(ModelRef, Outcome)], one_job: impl Fn(&str) -> bool) -> Option<&ModelRef> {
-    done.iter().filter(|(m, o)| o.loaded && m.size / 1_048_576 <= MAX_MB && (super::memory::plant(11) || !one_job(&m.name))).max_by_key(|(m, _)| m.size).map(|(m, _)| m)
+    done.iter().filter(|(m, o)| o.loaded && m.size / 1_048_576 <= MAX_MB && (super::memory::plant(11) || !one_job(&m.name)) && (super::memory::plant(13) || !o.no_tools)).max_by_key(|(m, _)| m.size).map(|(m, _)| m)
 }
 
 /// The line of the report for one task.
@@ -56,7 +58,7 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
     j.step("tasks", TITLE);
     j.touch("tasks");
     let Some(m) = pick(done) else {
-        j.item("tasks", Status::Skipped, "small tasks", &format!("no GGUF model of up to {MAX_MB} MB was tested in this battery"), None);
+        j.item("tasks", Status::Skipped, "small tasks", &format!("no GGUF model of up to {MAX_MB} MB that can call tools in the own engine was tested in this battery (a completion model, or one made for a single job, is never taken)"), None);
         return;
     };
     let g = Some(m.name.as_str());
@@ -130,6 +132,21 @@ mod tests {
         let hy = crate::catalog::CATALOG.iter().find(|c| c.translation).expect("the catalog has a translation model");
         let real = [m(hy.file, 1100, true), m("some-chat-model.gguf", 700, true)];
         assert_eq!(pick(&real).map(|m| m.name.as_str()), Some("some-chat-model.gguf"));
+    }
+
+    /// Fails with `BURITI_PLANT_A68_CHECKS=13`. The largest file is a completion model (StarCoder2 3B on a real Apple M5, report of 2026-12-30).
+    #[test]
+    fn a73_a_model_without_tool_calling_never_does_the_tasks() {
+        let m = |name: &str, mb: u64, no_tools: bool| {
+            let r = ModelRef { id: name.into(), name: name.into(), path: Default::default(), size: mb << 20, setting_model: name.into(), setting_path: String::new(), sha: None };
+            (r, Outcome { loaded: true, no_tools, ..Default::default() })
+        };
+        let done = [m("qwen2.5-0.5b-instruct-q4_k_m.gguf", 470, false), m("starcoder2-3b-Q4_K_M.gguf", 1763, true), m("qwen2.5-1.5b-instruct-q4_k_m.gguf", 1066, false)];
+        assert_eq!(pick(&done).map(|m| m.name.as_str()), Some("qwen2.5-1.5b-instruct-q4_k_m.gguf"), "the largest that can call tools, not the largest file");
+        // only completion models: nobody does the tasks (the step says so and is skipped)
+        assert!(pick(&done[1..2]).is_none());
+        // the catalog does not mark a completion model as made for one job: only what the engine said keeps it out
+        assert!(!crate::catalog::CATALOG.iter().any(|c| c.file == "starcoder2-3b-Q4_K_M.gguf" && (c.translation || c.embedding || c.rerank || c.decision)));
     }
 
     #[tokio::test]

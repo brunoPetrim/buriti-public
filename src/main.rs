@@ -102,6 +102,8 @@ mod st_api;
 mod named_models;
 mod netcfg;
 mod netfail;
+mod attest; // verifies the attestation (Sigstore bundle) of a release file with this project's own code (round a73)
+mod update; // "check for a new version": asked by the person in Settings, never by itself (round a73)
 mod native;
 mod offline_kit;
 mod ollama;
@@ -173,6 +175,7 @@ mod whisper;
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     child_guard::watch_parent();
     hardening::no_library_from_the_current_folder(); // before anything loads a library: the children start here too
+    update::at_start(); // after an update: wait for the program that started this one, then drop the file of the previous version
     // Processo filho do leitor de PDF (D55): tratado ANTES de tudo (sem servidor, portas, navegador nem configurações).
     if std::env::args_os().nth(1).is_some_and(|a| a == pdf::PDF_CHILD_ARG) {
         std::process::exit(pdf::child_main());

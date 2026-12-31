@@ -9,9 +9,9 @@
 use std::arch::x86_64::*;
 
 use super::super::kernels::Act;
-use super::{dims, KPQ2, KQ1, KQ2, PTQ_D, PTQ_QS, Q1_D, Q1_QS, Q2_D, Q2_QS};
+use super::{dims, KPQ2, KQ1, KQ2, PTQ_D, PTQ_QS, Q1_D, Q1_QS, Q2_D, Q2_QS, TQ1_BYTES, TQ1_D, TQ2_BYTES, TQ2_D};
 
-/// Test-only planted defect (`BURITI_PLANT_A57_LBAVX=<n>`, ids 1 to 9); always 0 outside tests.
+/// Test-only planted defect (`BURITI_PLANT_A57_LBAVX=<n>`, ids 1 to 13); always 0 outside tests.
 #[inline(always)]
 fn plant() -> u32 {
     #[cfg(test)]
@@ -192,6 +192,89 @@ pub(super) unsafe fn dot<const N: usize, const K: u8>(row: &[u8], a: [&Act; N]) 
             };
             accumulate::<N, 4>(&c, _mm_set1_ps(d), &a, i * 4, &mut acc, pl);
         }
+    }
+    let mut all = [0f32; 8];
+    _mm_storeu_ps(all.as_mut_ptr(), acc[0]);
+    _mm_storeu_ps(all.as_mut_ptr().add(4), acc[1]);
+    std::array::from_fn(|k| all[k])
+}
+
+// ---- TQ1_0 and TQ2_0 (blocks of 256: eight groups of 32, two calls of `accumulate`) ----
+// Planted defects of this part: `BURITI_PLANT_A57_LBAVX` ids 10 to 13.
+
+/// 32 bytes of `TQ2_0` (half a block) to its four groups of 32 codes 0..3: group `l` is the code at bits `2 * l` of every byte.
+#[inline(always)]
+unsafe fn codes_tq2(p: *const u8, pl: u32) -> [__m256i; 4] {
+    let v = _mm256_loadu_si256(p as *const __m256i);
+    let m = _mm256_set1_epi8(3);
+    // a 16-bit shift moves bits of the upper byte into the lower one, above bit 1 for shifts up to 6: the mask drops them
+    let c = [_mm256_and_si256(v, m), _mm256_and_si256(_mm256_srli_epi16::<2>(v), m), _mm256_and_si256(_mm256_srli_epi16::<4>(v), m), _mm256_and_si256(_mm256_srli_epi16::<6>(v), m)];
+    if pl == 10 {
+        [c[0], c[2], c[1], c[3]]
+    } else {
+        c
+    }
+}
+
+/// The five trits (codes 0..2) of every byte of `v`, first trit first: `v = b * 3^n mod 256`, code `(3 * v) >> 8 = (v >= 86) + (v >= 171)`.
+#[inline(always)]
+unsafe fn trits5(mut v: __m256i, pl: u32) -> [__m256i; 5] {
+    let (t1, t2) = (_mm256_set1_epi8(if pl == 11 { 87 } else { 86 }), _mm256_set1_epi8(171u8 as i8));
+    let mut c = [_mm256_setzero_si256(); 5];
+    for o in c.iter_mut() {
+        let one = _mm256_cmpeq_epi8(_mm256_max_epu8(v, t1), v);
+        let two = _mm256_cmpeq_epi8(_mm256_max_epu8(v, t2), v);
+        *o = _mm256_sub_epi8(_mm256_setzero_si256(), _mm256_add_epi8(one, two));
+        v = _mm256_add_epi8(v, _mm256_add_epi8(v, v));
+    }
+    c
+}
+
+/// One block of `TQ1_0` to its 256 codes 0..2 in element order, as eight groups of 32.
+#[inline(always)]
+unsafe fn codes_tq1(p: *const u8, pl: u32) -> [__m256i; 8] {
+    let a = trits5(_mm256_loadu_si256(p as *const __m256i), pl);
+    // low lane: the stage of 16 bytes; high lane: the 4 bytes of `qh`, then zeros
+    let hi = _mm_cvtsi32_si128(std::ptr::read_unaligned(p.add(48) as *const i32));
+    let b = trits5(_mm256_set_m128i(hi, _mm_loadu_si128(p.add(32) as *const __m128i)), pl);
+    let l: [__m128i; 5] = [_mm256_castsi256_si128(b[0]), _mm256_castsi256_si128(b[1]), _mm256_castsi256_si128(b[2]), _mm256_castsi256_si128(b[3]), _mm256_castsi256_si128(b[4])];
+    let h: [__m128i; 4] = [_mm256_extracti128_si256::<1>(b[0]), _mm256_extracti128_si256::<1>(b[1]), _mm256_extracti128_si256::<1>(b[2]), _mm256_extracti128_si256::<1>(b[3])];
+    // `qh`: element 240 + 4 * n + j, so the 4 bytes of trit 0, then of trit 1, 2, 3
+    let q = if pl == 12 {
+        _mm_unpacklo_epi64(_mm_unpacklo_epi32(h[1], h[0]), _mm_unpacklo_epi32(h[2], h[3]))
+    } else {
+        _mm_unpacklo_epi64(_mm_unpacklo_epi32(h[0], h[1]), _mm_unpacklo_epi32(h[2], h[3]))
+    };
+    [a[0], a[1], a[2], a[3], a[4], _mm256_set_m128i(l[1], l[0]), _mm256_set_m128i(l[3], l[2]), _mm256_set_m128i(q, l[4])]
+}
+
+/// One row of `TQ1_0` (`two` false) or `TQ2_0` weights times `N` (1, 4 or 8) activations, bit-identical to `dot_tq_k` of `lowbit.rs`.
+///
+/// # Safety
+/// The CPU must have AVX2 and F16C.
+#[inline(always)]
+pub(super) unsafe fn dot_tq<const N: usize>(two: bool, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    const { assert!(N == 1 || N == 4 || N == 8) };
+    let bb = if two { TQ2_BYTES } else { TQ1_BYTES };
+    let nb = row.len() / bb;
+    for x in &a {
+        assert!(x.q.len() >= nb * 256 && x.d.len() >= nb * 8 && x.bsums.len() >= nb * 16, "the activation is shorter than the row");
+    }
+    let pl = plant();
+    let mut acc = [_mm_setzero_ps(); 2];
+    let p = row.as_ptr();
+    for i in 0..nb {
+        let b = p.add(i * bb);
+        let (c0, c1, d) = if two {
+            (codes_tq2(b, pl), codes_tq2(b.add(32), pl), scale_at(b.add(TQ2_D)))
+        } else {
+            let c = codes_tq1(b, pl);
+            ([c[0], c[1], c[2], c[3]], [c[4], c[5], c[6], c[7]], scale_at(b.add(TQ1_D)))
+        };
+        let dw = _mm_set1_ps(d);
+        accumulate::<N, 4>(&c0, dw, &a, i * 8, &mut acc, pl);
+        // planted 13: the second half multiplies the activation groups of the first
+        accumulate::<N, 4>(&c1, dw, &a, if pl == 13 { i * 8 } else { i * 8 + 4 }, &mut acc, pl);
     }
     let mut all = [0f32; 8];
     _mm_storeu_ps(all.as_mut_ptr(), acc[0]);

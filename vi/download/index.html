@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Tải Buriti cho Windows, Linux và macOS</title>
-<meta data-i18n-a="db367341" name="description" content="Các bản build thử Buriti làm sẵn cho Windows, Linux và macOS (x64 và ARM64): một tệp khởi chạy giao diện web cục bộ, dòng lệnh và API cục bộ. Chưa được ký.">
+<meta data-i18n-a="8af92b0d" name="description" content="Các bản build thử Buriti làm sẵn cho Windows, Linux và macOS (x64 và ARM64): một tệp khởi chạy giao diện web cục bộ, dòng lệnh và API cục bộ. Chưa có chữ ký Windows hay Apple; từ phiên bản 0.9.10 mỗi tệp mang một bằng chứng nguồn gốc.">
 <link rel="canonical" href="https://buriti.ai/vi/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Tải Buriti</h1>
     <p data-i18n="139c08a8" class="tagline">Một tệp. Nó khởi chạy mọi thứ.</p>
     <p data-i18n="edcc9976" class="lead">Chọn tệp cho hệ thống của bạn, đặt vào một thư mục riêng và chạy: trình duyệt của bạn mở giao diện web Buriti, và chính tệp đó là dòng lệnh và API cục bộ cho trình soạn thảo mã của bạn. Nó hoạt động như thể bạn đã build từ mã nguồn.</p>
-    <p data-i18n="7bec8c87" class="sub">Đây là các bản build thử, chưa được ký, và chỉ giữ bản mới nhất: mỗi lần phát hành sẽ thay các tệp trước đó.</p>
+    <p data-i18n="7e320d78" class="sub">Đây là các bản build thử không có chữ ký Windows hay Apple, và chỉ bản mới nhất được giữ lại: mỗi lần phát hành thay thế các tệp trước đó. Từ phiên bản 0.9.10 mỗi tệp mang một bằng chứng nguồn gốc mà bạn có thể kiểm tra: xem <a href="#verify">Kiểm tra tệp</a>.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Đề xuất cho máy tính của bạn</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Lần chạy đầu tiên</h2>
-    <p data-i18n="843acae6" class="kicker">Các tệp chưa được ký, nên hệ thống sẽ cảnh báo bạn lần đầu. Điều đó là bình thường với bản build thử. Hãy đặt chương trình vào một thư mục riêng: nó tạo thư mục buriti-data ngay cạnh, chứa các mô hình và cuộc trò chuyện được mã hóa của bạn.</p>
+    <p data-i18n="4f548d03" class="kicker">Các tệp không có chữ ký Windows hay Apple, nên hệ thống sẽ cảnh báo bạn ở lần đầu. Điều đó là bình thường với một bản build thử. Hãy đặt chương trình vào một thư mục riêng: nó tạo một thư mục tên buriti-data ngay bên cạnh mình, chứa các mô hình và các cuộc trò chuyện đã mã hóa của bạn.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Mọi thứ chạy trên máy tính của bạn: chương trình chỉ lắng nghe ở 127.0.0.1 và không gửi gì đi đâu, trừ các lượt tải xuống bạn yêu cầu.</p>
+    <p data-i18n="6f20364f">Mọi thứ chạy trên máy tính của bạn: chương trình chỉ lắng nghe trên 127.0.0.1, trừ khi bạn bật quyền truy cập từ mạng riêng của mình (tắt theo mặc định và tắt lại mỗi lần khởi động), và không gửi gì đi đâu cả. Nó dùng mạng cho các lần tải xuống mà bạn yêu cầu và, khi bạn bấm nút của nó trong Cài đặt, để tìm phiên bản mới.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28">Tải <a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>. Nếu các số khác nhau, đừng chạy tệp.</p>
+    <h3 data-i18n="ed48a174">Bằng chứng nguồn gốc (từ phiên bản 0.9.10)</h3>
+    <p data-i18n="d849bce5">Mã kiểm tra cho biết tệp tải xuống còn nguyên vẹn; nó không cho biết ai đã build tệp. Từ phiên bản 0.9.10, mỗi tệp đã phát hành còn mang một chứng thực tạo tác (artifact attestation) của GitHub (Sigstore, không lưu khóa nào), cho biết tệp được build bởi workflow phát hành của kho công khai. Bất kỳ ai có dòng lệnh GitHub đều có thể kiểm tra:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti thực hiện cùng phép xác minh đó bằng mã của chính mình trước khi tự thay thế trong một lần cập nhật. Đây không phải là chữ ký Windows hay Apple: SmartScreen và Gatekeeper vẫn cảnh báo ở lần khởi động đầu tiên. Cho đến khi 0.9.10 được phát hành, chưa có chứng thực nào của một tệp Buriti, nên lệnh này thất bại với các tệp của những phiên bản cũ hơn.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Những gì chưa được kiểm thử</h2>
     <ul>
-      <li data-i18n="ec4f782d">Đây là các bản build thử nhằm mở rộng nhóm người thử nghiệm. Chúng chưa được ký hay công chứng, và không có cập nhật tự động: hãy tải lại để có bản build mới nhất.</li>
+      <li data-i18n="c1106f2f">Đây là các bản build thử nhằm mở rộng nhóm người thử. Chúng không có chữ ký Windows hay Apple và chưa được công chứng (notarize). Không có gì tự cập nhật: từ 0.9.10, <strong>Kiểm tra phiên bản mới</strong> trong Cài đặt hỏi xem có bản build mới hơn không, chỉ khi bạn bấm nút; nó hiển thị phiên bản, ngày và kích thước và, sau khi bạn xác nhận, tải tệp, kiểm tra kích thước, mã kiểm tra và bằng chứng nguồn gốc của tệp, thay thế chương trình và khởi động lại. 0.9.10 là phiên bản đầu tiên có nút này, nên lần cập nhật thật đầu tiên sẽ là lần lên phiên bản kế tiếp nó; chưa từng có lần cập nhật nào giữa hai phiên bản đã phát hành, và việc khởi động lại chưa được thử trên Linux hay macOS. Với phiên bản cũ hơn, hãy tải lại để có bản build mới nhất.</li>
       <li data-i18n="d6ac5c2a">Các bản build do máy của GitHub tạo ra và chỉ khởi chạy ở đó vài giây. Những người khác đã dùng các tệp đã tải trên máy tính của chính họ và chạy tốt, nhưng chưa phải hệ thống và tính năng nào cũng được kiểm tra: biểu tượng khay hệ thống và tùy chọn khởi động cùng hệ thống là những phần dễ cần sửa nhất.</li>
       <li data-i18n="215f42d9">Không kèm mô hình. Bạn chọn một mô hình từ danh mục trong chương trình, hoặc trỏ tới tệp bạn đã có.</li>
       <li data-i18n="587b5c2d">Nếu có gì hỏng, nút Báo cáo sự cố trong chương trình sẽ mở một issue đã soạn sẵn, và trang dự án trên GitHub là nơi để hỏi.</li>

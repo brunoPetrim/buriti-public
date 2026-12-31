@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Windows, Linux, macOS용 Buriti 다운로드</title>
-<meta data-i18n-a="db367341" name="description" content="Windows, Linux, macOS(x64 및 ARM64)용으로 미리 빌드된 Buriti 테스트 버전: 파일 하나로 로컬 웹 인터페이스, 명령줄, 로컬 API가 시작됩니다. 아직 서명되지 않았습니다.">
+<meta data-i18n-a="8af92b0d" name="description" content="Windows, Linux, macOS(x64 및 ARM64)용으로 미리 빌드된 Buriti 테스트 버전: 파일 하나로 로컬 웹 인터페이스, 명령줄, 로컬 API가 시작됩니다. 아직 Windows나 Apple 서명은 없습니다. 버전 0.9.10부터는 각 파일에 출처 증명이 붙습니다.">
 <link rel="canonical" href="https://buriti.ai/ko/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Buriti 다운로드</h1>
     <p data-i18n="139c08a8" class="tagline">파일 하나. 모든 것이 시작됩니다.</p>
     <p data-i18n="edcc9976" class="lead">내 시스템에 맞는 파일을 골라 전용 폴더에 넣고 실행하세요. 브라우저에서 Buriti 웹 인터페이스가 열리고, 같은 파일이 명령줄이자 코드 편집기용 로컬 API가 됩니다. 소스에서 직접 빌드한 것과 똑같이 작동합니다.</p>
-    <p data-i18n="7bec8c87" class="sub">테스트 빌드이며 아직 서명되지 않았고, 가장 최신 것만 보관합니다. 새로 게시할 때마다 이전 파일이 교체됩니다.</p>
+    <p data-i18n="7e320d78" class="sub">Windows나 Apple 서명이 없는 테스트 빌드이며, 가장 최신 것만 보관합니다. 새로 게시할 때마다 이전 파일이 교체됩니다. 버전 0.9.10부터는 각 파일에 직접 확인할 수 있는 출처 증명이 붙습니다. <a href="#verify">파일 확인하기</a>를 참고하세요.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">내 컴퓨터에 추천</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">처음 시작하기</h2>
-    <p data-i18n="843acae6" class="kicker">파일에 서명이 없으므로 처음에는 시스템이 경고를 표시합니다. 테스트 빌드에서는 정상입니다. 프로그램은 전용 폴더에 넣으세요. 옆에 buriti-data라는 폴더를 만들어 모델과 암호화된 대화를 저장합니다.</p>
+    <p data-i18n="4f548d03" class="kicker">파일에 Windows나 Apple 서명이 없으므로 처음에는 시스템이 경고를 표시합니다. 테스트 빌드에서는 정상입니다. 프로그램은 전용 폴더에 넣으세요. 옆에 buriti-data라는 폴더를 만들어 모델과 암호화된 대화를 저장합니다.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">모든 것이 내 컴퓨터에서 실행됩니다. 프로그램은 127.0.0.1에서만 대기하며, 내가 요청한 다운로드 외에는 어디에도 아무것도 보내지 않습니다.</p>
+    <p data-i18n="6f20364f">모든 것이 내 컴퓨터에서 실행됩니다. 프로그램은 사설 네트워크에서의 접속(기본값은 꺼짐이며 시작할 때마다 다시 꺼집니다)을 켜지 않는 한 127.0.0.1에서만 수신하고, 어디로도 아무것도 보내지 않습니다. 네트워크는 내가 요청한 다운로드에, 그리고 설정의 해당 버튼을 눌렀을 때 새 버전을 찾는 데 사용합니다.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a>를 다운로드하세요. 숫자가 다르면 파일을 실행하지 마세요.</p>
+    <h3 data-i18n="ed48a174">출처 증명(버전 0.9.10부터)</h3>
+    <p data-i18n="d849bce5">체크섬은 다운로드가 온전하다는 것을 알려 주지만, 누가 파일을 빌드했는지는 알려 주지 않습니다. 버전 0.9.10부터는 게시되는 각 파일에 GitHub artifact attestation(Sigstore, 저장된 키 없음)도 붙어, 그 파일이 공개 저장소의 게시 워크플로에서 빌드되었음을 알려 줍니다. GitHub 명령줄이 있는 사람이면 누구나 확인할 수 있습니다:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti는 업데이트에서 자신을 교체하기 전에 자체 코드로 같은 검증을 합니다. 이것은 Windows나 Apple 서명이 아닙니다. SmartScreen과 Gatekeeper는 첫 실행 때 여전히 경고합니다. 0.9.10이 게시되기 전까지는 Buriti 파일의 attestation이 아직 없으므로, 이전 버전의 파일에서는 이 명령이 실패합니다.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">테스트되지 않은 것</h2>
     <ul>
-      <li data-i18n="ec4f782d">테스터 그룹을 넓히기 위한 테스트 빌드입니다. 서명도 공증도 되어 있지 않고 자동 업데이트도 없습니다. 최신 빌드를 받으려면 다시 다운로드하세요.</li>
+      <li data-i18n="c1106f2f">테스터 그룹을 넓히기 위한 테스트 빌드입니다. Windows나 Apple 서명이 없고 공증도 되어 있지 않습니다. 저절로 업데이트되는 것은 없습니다. 0.9.10부터 설정의 <strong>새 버전 확인</strong>이, 누를 때만, 더 새로운 빌드가 있는지 묻습니다. 버전, 날짜, 크기를 보여 주고, 내가 확인한 뒤에 파일을 내려받아 크기, 체크섬, 출처 증명을 확인하고 프로그램을 교체한 다음 다시 시작합니다. 0.9.10은 이 버튼이 있는 첫 버전이므로, 첫 실제 업데이트는 그다음 버전으로의 업데이트가 됩니다. 게시된 두 버전 사이의 업데이트는 아직 일어난 적이 없으며, 다시 시작은 Linux와 macOS에서 시험하지 않았습니다. 이전 버전을 쓰고 있다면 최신 빌드를 받기 위해 다시 다운로드하세요.</li>
       <li data-i18n="d6ac5c2a">빌드는 GitHub 머신에서 만들어지고 그곳에서 몇 초 동안 시작됩니다. 다른 사람들이 이미 다운로드한 파일을 자신의 컴퓨터에서 사용해 봤고 잘 동작했지만, 모든 시스템과 기능을 확인한 것은 아닙니다. 트레이 아이콘과 시스템 시작 시 실행 옵션이 가장 수정이 필요할 가능성이 큰 부분입니다.</li>
       <li data-i18n="215f42d9">모델은 포함되어 있지 않습니다. 프로그램 안의 카탈로그에서 고르거나, 이미 가지고 있는 파일을 지정하세요.</li>
       <li data-i18n="587b5c2d">문제가 생기면 프로그램 안의 문제 신고 버튼이 준비된 issue를 열어 주고, 질문은 GitHub의 프로젝트 페이지에서 하시면 됩니다.</li>

@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="6ad306fc">Buriti Windows, Linux fi macOS tiif buusi</title>
-<meta data-i18n-a="db367341" name="description" content="Ijaarsa qorannoo Buriti kan qophaa'e Windows, Linux fi macOS (x64 fi ARM64) tiif: faayilii tokko interfeesii weebii naannoo, sararaa ajajaa fi API naannoo jalqabsiisu. Amma hin mallatoofne.">
+<meta data-i18n-a="8af92b0d" name="description" content="Ijaarsa qorannoo Buriti kan qophaa'e Windows, Linux fi macOS (x64 fi ARM64) tiif: faayilii tokko interfeesii weebii naannoo, sararaa ajajaa fi API naannoo jalqabsiisu. Ammaaf mallattoo Windows yookaan Apple hin qabu; maxxansa 0.9.10 irraa eegalee faayiliin tokkoon tokkoon ragaa maddaa baata.">
 <link rel="canonical" href="https://buriti.ai/om/download/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/download/">
@@ -83,7 +83,7 @@
     <h1 data-i18n="ecb31104">Buriti buusi</h1>
     <p data-i18n="139c08a8" class="tagline">Faayilii tokko. Hunda jalqabsiisa.</p>
     <p data-i18n="edcc9976" class="lead">Faayilii sirna keetiif ta'u filadhu, foldara mataa isaa keessa kaa'i, jalqabsiisi: biraawzariin kee interfeesii weebii Buriti bana, faayilli sun tokkichi editara koodii keetiif sararaa ajajaa fi API naannoo ti. Akka madda koodii irraa ijaartetti hojjeta.</p>
-    <p data-i18n="7bec8c87" class="sub">Kunneen ijaarsa qorannoo, amma hin mallatoofne, kan haaraan qofa kuufama: maxxansi hundi faayilii duraa bakka bu'a.</p>
+    <p data-i18n="7e320d78" class="sub">Isaan kun ijaarsota qorannoo mallattoo Windows yookaan Apple hin qabne dha, isa haaraa qofatu turfama: maxxansi hundi faayiloota duraanii bakka buusa. Maxxansa 0.9.10 irraa eegalee faayiliin tokkoon tokkoon ragaa maddaa ati ilaaluu dandeessu baata: <a href="#verify">Faayilicha ilaali</a> ilaali.</p>
     <div class="dl-pick" id="dl-pick" hidden>
       <p data-i18n="e955d755">Kompiitara keetiif kan gorfamu</p>
       <a class="btn primary" id="dl-pick-link" href="#files" translate="no"></a>
@@ -116,7 +116,7 @@
 <section id="start">
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Jalqaba jalqabuu</h2>
-    <p data-i18n="843acae6" class="kicker">Faayilonni hin mallatoofne, kanaaf sirni kee al tokko dhaabbata si akeekkachiisa. Kun ijaarsa qorannoo tokkoof kan eegamu dha. Piroogiraamicha foldara mataa isaa keessa kaa'i: gama isaatti foldara buriti-data jedhamu uuma, modeelota kee fi haasaawwan kee iccitiin kuufaman of keessaa qaba.</p>
+    <p data-i18n="4f548d03" class="kicker">Faayiloonni mallattoo Windows yookaan Apple hin qaban, kanaaf sirni kee yeroo jalqabaa si akeekkachiisa. Kun ijaarsa qorannoof kan eegamu dha. Sagantaa foldara mataa isaa keessa kaa'i: foldara buriti-data jedhamu of bira uuma, moodeloota kee fi haasaawwan kee icciitiin cufaman qabatee.</p>
     <div class="grid" id="os-tabs">
       <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
@@ -143,7 +143,7 @@
         </ol>
       </div>
     </div>
-    <p data-i18n="31cfc5bb">Hundi kompiitara kee irratti hojjeta: piroogiraamichi 127.0.0.1 irratti qofa dhaga'a, buusiiwwan ati gaafatte malee, gara bakka kamittuu homaa hin ergu.</p>
+    <p data-i18n="6f20364f">Wanti hundi kompiitara kee irratti hojjeta: sagantaan 127.0.0.1 qofa dhaggeeffata, yoo ati dhaqqabummaa neetworkii dhuunfaa kee irraa hin bansiifne ta'e (durtiidhaan cufaadha, jalqaba hundaattis deebi'ee cufama), waan tokkollee eessattiyyuu hin ergu. Neetworkii kan fayyadamu buufata ati gaafattuuf fi, yeroo ati button isaa Qindaa'inoota keessatti tuqxu, maxxansa haaraa barbaaduuf.</p>
   </div>
 </section>
 
@@ -155,6 +155,10 @@
 macOS:    shasum -a 256 buriti-macos-arm64.tar.gz
 Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <p data-i18n="b3d57a28"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/SHA256SUMS">SHA256SUMS</a> buusi. Lakkoofsonni yoo adda ta'an, faayilicha hin hojjechiisin.</p>
+    <h3 data-i18n="ed48a174">Ragaa maddaa (maxxansa 0.9.10 irraa eegalee)</h3>
+    <p data-i18n="d849bce5">Checksum'ichi buufatichi guutuu ta'uu isaa hima; eenyu akka faayilicha ijaare hin himu. Maxxansa 0.9.10 irraa eegalee faayiliin maxxanfame tokkoon tokkoon GitHub artifact attestation (Sigstore, furtuu kuufame malee) illee baata; kunis faayilichi workflow maxxansaa kuusaa koodii uummataatiin akka ijaarame hima. Namni sarara ajajaa GitHub qabu kamiyyuu ilaaluu danda'a:</p>
+    <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
+    <p data-i18n="a8818b02">Buriti haaromsa keessatti of bakka buusuu dura mirkaneessa sanuma koodii ofii isaatiin godha. Kun mallattoo Windows yookaan Apple miti: SmartScreen fi Gatekeeper jalqaba jalqabaa irratti ammallee ni akeekkachiisu. Hanga 0.9.10 maxxanfamutti attestation faayilii Buriti tokkollee hin jiru, kanaaf ajajichi faayiloota maxxansoota moofaatiif ni kufa.</p>
   </div>
 </section>
 
@@ -162,7 +166,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
   <div class="wrap">
     <h2 data-i18n="abaa45b7">Kan hin qoramne</h2>
     <ul>
-      <li data-i18n="ec4f782d">Kunneen ijaarsa qorannoo garee qorattootaa bal'isuuf ta'an. Hin mallatoofne yookaan hin mirkanaa'ne, fooyya'iinsi ofumaa hin jiru: ijaarsa haaraa argachuuf deebi'ii buusi.</li>
+      <li data-i18n="c1106f2f">Isaan kun ijaarsota qorannoo garee qorattootaa bal'isuuf yaadaman dha. Mallattoo Windows yookaan Apple hin qaban, notarize hin godhamnes. Wanti tokkollee ofumaan hin haaromu: 0.9.10 irraa eegalee, <strong>Maxxansa haaraa ilaali</strong> Qindaa'inoota keessatti ijaarsi haaraan jiraachuu isaa gaafata, yeroo ati tuqxu qofa; maxxansa, guyyaa fi hamma ni agarsiisa, erga ati mirkaneessitee booda immoo faayilicha ni buusa, hamma isaa, checksum isaa fi ragaa madda isaa ni ilaala, sagantaa ni bakka buusa, deebi'ees ni jalqaba. 0.9.10 maxxansa jalqabaa button kana qabu waan ta'eef, haaromsi dhugaa jalqabaa kan gara maxxansa isa booda dhufuutti godhamu ta'a; haaromsi maxxansoota maxxanfaman lama gidduutti godhamu ammallee hin raawwatamne, irra deebi'ee jalqabuunis Linux yookaan macOS irratti hin yaalamne. Maxxansa moofaa yoo qabaatte, ijaarsa haaraa argachuuf irra deebi'ii buufadhu.</li>
       <li data-i18n="d6ac5c2a">Ijaarsonni makiinota GitHub tiin hojjetamu, achittis sekondii muraasaaf jalqabu. Namoonni biroo faayilota buufaman kompiitara ofii isaaniitti duraan fayyadamanii hojjetee jira, garuu sirna hundumtuu fi amaloota hundumtuu amma hin ilaalamne: mallattoon tray fi filannoon sirna waliin jalqabuu kutaalee fooyya'insa barbaaduuf dhiyeenya qabanii dha.</li>
       <li data-i18n="215f42d9">Modeeloonni hin dabalamne. Kuusaa piroogiraamicha keessaa tokko ni filatta, yookaan faayilii qabdu ni agarsiifta.</li>
       <li data-i18n="587b5c2d">Wanti yoo cabe, button Rakkoo gabaasi piroogiraamicha keessa jiru issue qophaa'e bana, fuulli pirojektii GitHub irra jirus bakka gaaffii itti gaafatamuu dha.</li>
