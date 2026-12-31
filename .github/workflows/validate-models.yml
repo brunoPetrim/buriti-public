@@ -256,7 +256,7 @@ jobs:
         run: |
           . tools/ci-fetch.sh
           need_disk 5 "test build for the batch check" || exit 0
-          if [ "$RUNNER_OS" = macOS ]; then node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run; fi
+          node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run
           node tools/ci-report.js run build -- cargo test --locked --no-run
           node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
           if [ ! -f "$REAL_DATA/model/last-file" ]; then echo "SKIPPED: the model is not verified on disk, so the batch check is not started (it would only skip itself)."; exit 0; fi

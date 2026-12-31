@@ -144,9 +144,10 @@ jobs:
         run: CARGO_HOME="$RUNNER_TEMP/no-cargo-home" node tools/gen-third-party-notices.js --check --strict
       - name: Build the tests
         shell: bash
-        # macOS: the unit tests first, alone, so that two big compilations never share the 7 GB; the other systems build everything at once
+        # the unit tests first, alone, on every system, so that two big compilations never share the memory (7 GB on macOS; on Linux ARM64
+        # the build of 0.9.11 was ended from outside twice at the same minute while both ran at once)
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run; fi
+          node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run
           node tools/ci-report.js run build -- cargo test --locked --no-run
       - name: Tests (the project's dev profile, which is already opt-level 3)
         if: always()
@@ -285,9 +286,10 @@ jobs:
           { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
       - name: Build the tests
         shell: bash
-        # macOS: the unit tests first, alone, so that two big compilations never share the 7 GB; the other systems build everything at once
+        # the unit tests first, alone, on every system, so that two big compilations never share the memory (7 GB on macOS; on Linux ARM64
+        # the build of 0.9.11 was ended from outside twice at the same minute while both ran at once)
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run; fi
+          node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run
           node tools/ci-report.js run build -- cargo test --locked --no-run
       - name: Tests (the project's dev profile, which is already opt-level 3)
         if: always()
@@ -377,9 +379,10 @@ jobs:
           { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
       - name: Build the tests
         shell: bash
-        # macOS: the unit tests first, alone, so that two big compilations never share the 7 GB; the other systems build everything at once
+        # the unit tests first, alone, on every system, so that two big compilations never share the memory (7 GB on macOS; on Linux ARM64
+        # the build of 0.9.11 was ended from outside twice at the same minute while both ran at once)
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run; fi
+          node tools/ci-report.js run build_unit -- cargo test --locked --bin buriti --no-run
           node tools/ci-report.js run build -- cargo test --locked --no-run
       - name: Tests (the project's dev profile, which is already opt-level 3)
         if: always()

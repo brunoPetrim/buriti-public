@@ -106,7 +106,7 @@ const EXTRA_PHASE_NAMES = {
   helpme_run: "the 'Help us' battery of the release program driven headless over its own routes (tools/ci-helpme.js; the result is the section helpme)",
   // D164: the llama.cpp comparison workflows (tools/ci-compare-run.js writes compare.json)
   compare: "own engine against the pinned llama.cpp (tokens, logits, interleaved speed); the result is the section comparison (which names the build)",
-  build_unit: "macOS only: the unit test executable built alone, before the program and the other tests (7 GB of RAM)",
+  build_unit: "the unit test executable built alone, before the program and the other tests (two big compilations never share the memory)",
   build_tests: "cargo test --locked --bin buriti --no-run: the test target, built once, that provides the ignored test dump_tokens (the token ids of the own tokenizer)",
   // a37: the manual perf-arm workflow (tools/ci-perf-arm.js writes perf_arm.json; the result is the section arm_perf)
   perf_arm: "ARM64 performance candidates against the pinned llama.cpp, A/B inside the job (tools/ci-perf-arm.js); the result is the section arm_perf",
