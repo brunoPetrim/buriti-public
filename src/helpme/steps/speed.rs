@@ -20,7 +20,7 @@ use std::{
 use async_trait::async_trait;
 use serde_json::json;
 
-use super::{child, clip, gpu, is_stop, llama, machine, median, model::neutral_sampler, model::ModelRef, model::Outcome, run_settings, same_threads, speed_hooks as hooks, speed_machine, Ctx, Target, ENGINE_TIMEOUT, SPEED_TEXT};
+use super::{a75_plant, child, clip, gpu, is_stop, llama, machine, median, model::neutral_sampler, model::ModelRef, model::Outcome, run_settings, same_threads, speed_hooks as hooks, speed_machine, Ctx, Target, ENGINE_TIMEOUT, SPEED_TEXT};
 use crate::{
     config::Settings,
     helpme::{
@@ -147,7 +147,13 @@ pub fn configs(f: &Facts) -> (Vec<Config>, Vec<String>) {
             continue;
         };
         if seen.contains(&n) && !plant(8) {
-            skipped.push(format!("threads, {what} = {n}: already measured (without a setting: {})", f.default_threads));
+            // a75: with two kinds of cores "without a setting" is not one number (the report of a real Apple M5 said "without a setting: 10" while
+            // the engine's own line of that run said "using 4")
+            skipped.push(if f.perf.is_some() {
+                format!("threads, {what} = {n}: already measured (without a setting the engine times {} and {} threads when the model loads and uses the faster: see the line 'Threads without a setting' above)", f.logical, f.perf.unwrap_or(0))
+            } else {
+                format!("threads, {what} = {n}: already measured (without a setting: {})", f.default_threads)
+            });
             continue;
         }
         seen.push(n);
@@ -162,6 +168,12 @@ pub fn configs(f: &Facts) -> (Vec<Config>, Vec<String>) {
         v.push(Config::new("Apple Accelerate, 512 tokens per pass").env(hooks::ACCELERATE, "1").env(hooks::PREFILL_BATCH, "512").floats().how("start Buriti with BURITI_ACCELERATE=1 BURITI_PREFILL_BATCH=512"));
         v.push(Config::new("Apple Accelerate, 128 tokens per pass").env(hooks::ACCELERATE, "1").env(hooks::PREFILL_BATCH, "128").floats().how("start Buriti with BURITI_ACCELERATE=1 BURITI_PREFILL_BATCH=128"));
         v.push(Config::new("NEON attention off").env(hooks::NO_NEON_ATTN, "1").floats().how("start Buriti with BURITI_NO_NEON_ATTN=1"));
+        // a75: the default of macOS checks the first calls of every shape against the scalar code and switches the NEON attention off for the
+        // process when they differ; this row keeps the NEON attention whatever the check would say, so the two rows around the default tell
+        // what a switch-off costs and whether the answer changes with it
+        if !a75_plant(3) {
+            v.push(Config::new("NEON attention without the runtime check").env(hooks::NEON_ATTN, "1").floats().how("start Buriti with BURITI_NEON_ATTN=1"));
+        }
         v.push(Config::new("weights not rearranged").env(hooks::NO_REPACK, "1").floats().how("start Buriti with BURITI_NO_REPACK=1"));
         v.push(Config::new("weights not rearranged on cores without i8mm (the default of 0.9.9)").env(hooks::ARM_REPACK_ALL, "0").floats().how("start Buriti with BURITI_ARM_REPACK_ALL=0"));
     }
@@ -432,9 +444,17 @@ pub struct Row {
     /// how many times the plain configuration
     pub prefill_x: Option<f64>,
     pub gen_x: Option<f64>,
+    /// the digest of the run `answer` comes from (`from_run`): one run, so that the digest and the comparison never contradict each other
     pub digest: String,
     /// the worst of its runs against the first plain run (`None` for llama.cpp's own row when it gave no answer)
     pub answer: Option<Answer>,
+    /// every run of this configuration in the order in which it happened: the digest of its answer and how it compares with the first plain
+    /// run (`None` = it gave no answer)
+    pub seen: Vec<(String, Option<Answer>)>,
+    /// the index in `seen` of the run `digest` and `answer` come from
+    pub from_run: usize,
+    /// every run of this configuration gave the same tokens
+    pub agree: bool,
     pub status: Status,
     pub verdict: String,
     /// above the noise, with an accepted answer, on the own engine
@@ -487,7 +507,13 @@ pub fn analyze(cfgs: &[Config], d: &Drive) -> Option<Table> {
         }
         let (prefill, gen) = (median(nums(&s, |s| s.prefill)), median(nums(&s, |s| s.gen)));
         let x = |a: Option<f64>, b: Option<f64>| a.zip(b).filter(|(_, b)| *b > 0.0).map(|(a, b)| a / b);
-        let ans = s.iter().filter(|s| !s.tokens.is_empty()).map(|s| answer(reference, &s.tokens)).max_by(|a, b| a.rank().cmp(&b.rank()).then(a.drift().total_cmp(&b.drift())));
+        // a75: each run by itself. The report of a real Apple M5 printed the digest of the FIRST run next to the comparison of the WORST one, so
+        // three rows showed one digest that "differs" from the default at three different tokens
+        let seen: Vec<(String, Option<Answer>)> = s.iter().map(|s| (golden::digest_of(&s.tokens), (!s.tokens.is_empty()).then(|| answer(reference, &s.tokens)))).collect();
+        let worst = seen.iter().enumerate().filter_map(|(k, (_, a))| a.as_ref().map(|a| (k, a))).max_by(|a, b| a.1.rank().cmp(&b.1.rank()).then(a.1.drift().total_cmp(&b.1.drift())));
+        let from_run = worst.map_or(0, |(k, _)| k);
+        let ans = worst.map(|(_, a)| a.clone());
+        let agree = seen.iter().all(|(d, _)| *d == seen[0].0);
         let mut row = Row {
             cfg: i,
             runs: s.len(),
@@ -496,8 +522,11 @@ pub fn analyze(cfgs: &[Config], d: &Drive) -> Option<Table> {
             gen,
             prefill_x: x(prefill, mp),
             gen_x: x(gen, mg),
-            digest: golden::digest_of(&s[0].tokens),
+            digest: seen[if a75_plant(1) { 0 } else { from_run }].0.clone(),
             answer: ans,
+            seen,
+            from_run,
+            agree,
             status: Status::Pass,
             verdict: String::new(),
             gain_prefill: false,
@@ -508,6 +537,11 @@ pub fn analyze(cfgs: &[Config], d: &Drive) -> Option<Table> {
         // a72 (macOS): when the load of the default or of this configuration chose Apple's library, the numbers are those of another order of sums
         let library = base.iter().chain(s.iter()).any(|s| mac_library(s));
         judge(c, &mut row, i == 0, on_gpu, library, noise_prefill, noise_gen);
+        // runs that do not agree with each other are a finding of their own, whatever the worst of them says (the plain configuration has its
+        // own item, `unstable`; llama.cpp is another program and is not judged)
+        if i != 0 && !c.is_llama() && !row.agree && !a75_plant(2) && row.status == Status::Pass {
+            row.status = Status::Finding;
+        }
         rows.push(row);
     }
     // the first plain run against the last one: heat, or something else that started meanwhile
@@ -621,9 +655,12 @@ pub fn table_lines(cfgs: &[Config], t: &Table) -> Vec<String> {
     v
 }
 
+/// At most this many lines of the engine's choices are kept of one child (a75: 8 cut the load line of a Mac whose check switched the attention off).
+const NOTES_MAX: usize = 10;
+
 /// The lines of the child's log worth keeping: what the engine chose and the counters of speculative decoding (the last of each kind).
 pub fn pick_notes(log: &str) -> Vec<String> {
-    const CHOICES: [&str; 10] = ["kernels", "GPU", "Accelerate", "attention", "threads", "AVX", "VNNI", "layers on", "draft model", "MTP"];
+    const CHOICES: [&str; 12] = ["kernels", "GPU", "Accelerate", "attention", "threads", "AVX", "VNNI", "layers on", "draft model", "MTP", "switched off", "fell back"];
     let mut out: Vec<String> = vec![];
     let mut spec: Vec<String> = vec![];
     for l in log.lines().filter_map(|l| l.find("[native]").map(|i| l[i + 8..].trim())) {
@@ -632,7 +669,7 @@ pub fn pick_notes(log: &str) -> Vec<String> {
             let kind = l.split(':').next().unwrap_or("").to_string();
             spec.retain(|s| !s.starts_with(&kind));
             spec.push(clip(l, 200));
-        } else if CHOICES.iter().any(|w| l.contains(w)) && out.len() < 8 {
+        } else if CHOICES.iter().any(|w| l.contains(w)) && out.len() < NOTES_MAX {
             let l = clip(l, 200);
             if !out.contains(&l) {
                 out.push(l);
@@ -874,6 +911,7 @@ fn report(ctx: &Ctx, cfgs: &[Config], skipped: &[String], d: &Drive, g: Option<&
     if let Some(n) = d.runs.iter().rev().filter(|r| r.cfg == 0).flat_map(|r| r.sample.notes.iter()).find(|n| n.starts_with("prompt on this Mac")) {
         j.line("speed", &format!("What the default chose when it loaded: {n}. Each run is a new program with an empty data folder, so each one ran this trial again."));
     }
+    j.line("speed", &threads_line(hooks::default_threads(), &d.runs.iter().filter(|r| r.cfg == 0).map(|r| &r.sample).collect::<Vec<_>>()));
     j.line("speed", &format!("Prompt of {} tokens. Noise (the default against itself, {} runs): prompt {:.0}%, answer {:.0}%. A difference counts from {:.0}% and {:.0}%.", d.runs[0].sample.prompt_tokens, t.rows[0].runs, t.noise_prefill * 100.0, t.noise_gen * 100.0, threshold(t.noise_prefill) * 100.0, threshold(t.noise_gen) * 100.0));
     if let Some(h) = &t.hot {
         j.line("speed", &format!("WARNING: at the end the default was slower than at the start ({h}): the computer got hot or something else was running. Read the numbers with care, or run this step again after a rest."));
@@ -883,17 +921,24 @@ fn report(ctx: &Ctx, cfgs: &[Config], skipped: &[String], d: &Drive, g: Option<&
     }
     for r in &t.rows {
         let c = &cfgs[r.cfg];
-        let a = if r.cfg == 0 { String::new() } else { r.answer.as_ref().map_or(String::new(), |a| format!("; {}", a.detail())) };
-        j.item("speed", r.status, &c.label, &format!("{}; answer digest {}{a}", r.verdict, r.digest), g);
+        j.item("speed", r.status, &c.label, &format!("{}; {}", r.verdict, answer_words(r)), g);
+        if let Some(d) = disagreement(r) {
+            if r.cfg == 0 || c.is_llama() {
+                // the plain configuration has its own item above; llama.cpp is another program and is not judged
+                j.line("speed", &format!("{}: {d}", c.label));
+            } else {
+                j.item("speed", Status::Finding, &format!("{}: its runs against each other", c.label), &d, g);
+            }
+        }
     }
     for (i, e) in &d.failed {
         j.item("speed", Status::Finding, &cfgs[*i].label, &clip(e, 240), g);
     }
     for (i, c) in cfgs.iter().enumerate() {
-        if let Some(r) = d.runs.iter().rev().find(|r| r.cfg == i && !r.sample.notes.is_empty()) {
-            for n in &r.sample.notes {
-                j.line("speed", &format!("engine, {}: {n}", c.label));
-            }
+        let runs: Vec<&Sample> = d.runs.iter().filter(|r| r.cfg == i).map(|r| &r.sample).collect();
+        let from = t.rows.iter().find(|r| r.cfg == i).map_or(0, |r| r.from_run);
+        for l in engine_lines(&c.label, &runs, from) {
+            j.line("speed", &l);
         }
     }
     for c in cfgs.iter().skip(d.kept.max(1)) {
@@ -906,6 +951,80 @@ fn report(ctx: &Ctx, cfgs: &[Config], skipped: &[String], d: &Drive, g: Option<&
         j.line("speed", "llama.cpp: started by the program's own engine manager with the same number of threads. With no layer on the GPU a package that has a GPU back end (the one of macOS) may still send large products to it, and on macOS it uses Apple's library for the prompt. It is another engine: its answer may differ and is not judged here.");
     }
     j.line("speed", "Nothing was changed: these are suggestions. One model and one prompt length: a larger model or a longer conversation can behave differently.");
+}
+
+/// The part of an item about the answer: one digest and one comparison, both of the SAME run, or, when the runs of this configuration did not
+/// give the same tokens, the words that say so (the runs one by one are then an item of their own, `disagreement`).
+pub fn answer_words(r: &Row) -> String {
+    let cmp = if r.cfg == 0 { String::new() } else { r.answer.as_ref().map_or(String::new(), |a| format!("; {}", a.detail())) };
+    if r.agree || a75_plant(2) {
+        return format!("answer digest {}{cmp}", r.digest);
+    }
+    format!("the runs of this setting did not agree with each other; run {} of {} (the one furthest from the default): answer digest {}{cmp}", r.from_run + 1, r.seen.len(), r.digest)
+}
+
+/// When the runs of one configuration did not all give the same tokens: every run with its own digest and its own comparison with the default.
+pub fn disagreement(r: &Row) -> Option<String> {
+    if r.agree || a75_plant(2) {
+        return None;
+    }
+    let runs: Vec<String> = r.seen.iter().enumerate().map(|(k, (d, a))| format!("run {}: digest {d}, {}", k + 1, a.as_ref().map_or("no answer".to_string(), Answer::words))).collect();
+    Some(format!("the runs of this setting did not agree with each other ({}). Each run is a new process: when the engine lines below differ from run to run (the threads it chose, Apple's library or its own kernels, a kernel switched off), that is the reason, and the speeds of this row are then a mix of two ways of running", runs.join("; ")))
+}
+
+/// What the engine of one run chose by the clock or by a check, in a few words: the choices that can differ between two runs of the SAME
+/// configuration (`None` = its log named none of them).
+pub fn choices(s: &Sample) -> Option<String> {
+    let mut v: Vec<String> = vec![];
+    if let Some(n) = s.notes.iter().find_map(|n| hooks::threads_chosen(n)) {
+        v.push(format!("{n} threads chosen"));
+    }
+    if let Some(n) = s.notes.iter().find(|n| n.starts_with("prompt on this Mac")) {
+        v.push(if n.starts_with(hooks::MAC_LIBRARY_MARK) { "Apple's library for the prompt".to_string() } else { "own kernels for the prompt".to_string() });
+    }
+    // only a kernel that was on and went off in the middle (the row that asks for the scalar attention has it off from the start, every time)
+    if s.notes.iter().any(|n| n.to_lowercase().contains("switched off")) {
+        v.push("a kernel switched off by its runtime check".to_string());
+    }
+    (!v.is_empty()).then(|| v.join(", "))
+}
+
+/// The engine lines of one configuration: those of the run the digest and the comparison come from (`from`, an index into `runs`), and, when
+/// the runs did not all make the same choices at the load, one line that names the choices of each run.
+pub fn engine_lines(label: &str, runs: &[&Sample], from: usize) -> Vec<String> {
+    let mut out = vec![];
+    // the run of the comparison; without notes there (llama.cpp, or a log that could not be read) the last run that has some
+    let pick = runs.get(from).filter(|s| !s.notes.is_empty()).map(|s| (from, *s)).or_else(|| runs.iter().enumerate().rev().find(|(_, s)| !s.notes.is_empty()).map(|(k, s)| (k, *s)));
+    if let Some((k, s)) = pick {
+        for n in &s.notes {
+            out.push(if runs.len() > 1 { format!("engine, {label} (run {} of {}): {n}", k + 1, runs.len()) } else { format!("engine, {label}: {n}") });
+        }
+    }
+    let all: Vec<Option<String>> = runs.iter().map(|s| choices(s)).collect();
+    if all.iter().any(|c| *c != all[0]) {
+        let list: Vec<String> = all.iter().enumerate().map(|(k, c)| format!("run {}: {}", k + 1, c.as_deref().unwrap_or("nothing named"))).collect();
+        out.push(format!("engine, {label}: the runs did NOT make the same choices when they loaded ({}); the speeds of this row are a mix of them", list.join("; ")));
+    }
+    out
+}
+
+/// "Threads without a setting": what the engine really used in the runs of the plain configuration. With two kinds of cores it times both
+/// numbers at every load and its line says which one it took (`hooks::threads_chosen`); only without such a line is it the number the
+/// program computes (`configured`).
+pub fn threads_line(configured: usize, plain: &[&Sample]) -> String {
+    let chosen: Vec<u32> = plain.iter().filter_map(|s| s.notes.iter().find_map(|n| hooks::threads_chosen(n))).collect();
+    if chosen.is_empty() || a75_plant(7) {
+        return format!("Threads without a setting: {configured} (the engine's log of the default named no choice of its own).");
+    }
+    let mut kinds = chosen.clone();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let list = chosen.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    if kinds.len() == 1 {
+        format!("Threads without a setting: {} in every run of the default that said so ({} of {}): the engine timed two numbers of threads when the model loaded and its line 'two kinds of cores' gives the times.", kinds[0], chosen.len(), plain.len())
+    } else {
+        format!("Threads without a setting: NOT the same in every run of the default ({list}, in the order of the runs): the engine times two numbers of threads at every load and the two were close, so the default is a mix of both and its noise includes that choice.")
+    }
 }
 
 /// Test-only, `BURITI_PLANT_A68_MEASURE=<n>`: 1 the default is not measured at both ends and the order never turns, 2 a different answer is called a

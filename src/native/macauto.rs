@@ -11,33 +11,61 @@
 //! kernels took 3.0 ms per token (the line `read 32 tokens in 96 ms` of the same report). Hence:
 //!   * a larger pass is better (fewer fixed parts), and a pass of few tokens is WORSE than the own kernels (32 tokens: 163 ms against 96 ms in the
 //!     load lines of that report), so the choice carries a number of tokens FROM which a pass goes through the library;
-//!   * two timed passes of the library (32 and 128 tokens) give both parts, and with them the time of any pass size. The passes of 256 and 512
-//!     tokens are NOT timed: they would take 0.43 s and 0.70 s each on that Mac and model, per round. This is a prediction, said in the log.
+//!   * two timed passes of the library (32 tokens and a long one) give both parts, and with them the time of any pass size. Until a75 the
+//!     long one had 128 tokens; it has 256 now (see below why), so only the pass of 512 tokens is still a prediction.
 //!
-//! The trial (`measure`), inside the engine's own thread pool, in sessions of its own (nothing of a conversation is touched): the library on
-//! 32 tokens, 8 single tokens of an answer, the library on 128 tokens; the own kernels on 32 tokens, 8 single tokens. That is ONE measurement
-//! of each of the five times; it is taken THREE times, one after the other (the second in the other order, the third in the first order
-//! again), and each time of the trial is the MEDIAN of its three measurements (`median`, pure). Why three: one short measurement varied too
-//! much between loads of the same small model (the own kernels read the 32 tokens in 35 to 243 ms on the virtual Mac of the CI and on a real
-//! M5), and so did the choice. Nothing is run only to warm up: the first measurement of the library is the cold one (whatever is not in
-//! memory yet counts against it), and the median leaves one odd measurement out, cold or disturbed.
-//! The price: on that M1 Pro and model one measurement of each is 0.178 + 0.08 + 0.280 + 0.111 + 0.08 = 0.73 s (arithmetic from the report's
-//! numbers, not measured), so the trial is about 2.2 s instead of the about 1.5 s of the two rounds it had before. A model seven times larger
-//! takes about seven times longer (about 15 s), once: the result is kept. The cap: when the FIRST measurement of the own kernels took more
-//! than half a second for its 32 tokens, nothing is repeated (one measurement of each, as before this change) and the log line says so; the worst
-//! trial that still repeats is therefore about 6 times that model, about 13 s by the same arithmetic. A first library pass above 3 s ends
-//! the trial as before.
+//! The trial (`measure`, since a75), inside the engine's own thread pool, in sessions of its own (nothing of a conversation is touched).
+//! WHY IT CHANGED: the report of a real Apple M5 with 0.9.11 (Gemma 3 270M Q8_0, a real prompt of 464 tokens) showed the older trial
+//! wrong and unsteady. Its line was "own kernels 32 tokens in 20 ms; Accelerate 32 in 38, 128 in 98 ms; ... Accelerate 0.9x, 1.3x needed",
+//! while the row with the library forced read the real prompt 2.90 times faster; and other processes of the same program said 1.2x, 1.5x
+//! and 2.3x (the pass of 128 tokens took 98 ms in one process and 67 ms in another). Two causes, both by reading:
+//!   * The LEVER. A prompt of 512 tokens was predicted from passes of 32 and 128: one pass of 512 is `5 x large - 4 x small`, so 32% less
+//!     in the large pass (98 to 67 ms) is 46% less in the prediction (338 to 183 ms) and the verdict goes from 0.9x to 1.7x.
+//!   * The POSITION. The own kernels were timed on the first 32 positions only (1600 tokens a second); the real prompt ran at 673. The
+//!     products cost the same at every position, the attention costs more with every position before it, and in that process the NEON
+//!     attention had been switched off by a false alarm of its check, so the attention was the scalar one: a trial of 32 positions cannot
+//!     see that. (For the same reason the 2.90 is NOT the gain of the library: the forced rows kept the NEON attention. See below.)
+//! What is timed now, in rounds:
+//!   * every round: the library on 32 tokens and 8 single tokens of an answer; the own kernels on 32 tokens and 8 single tokens;
+//!   * the first and the third round, between those two: ONE session in which the library reads `long` tokens (256, or 128 when the
+//!     context is too short for a pass of 256) and then the own kernels read 32 more, at positions `long` to `long + 31`. The long pass is
+//!     the pass the choice is about, timed and not extrapolated, and the 32 late tokens are the own kernels where a prompt of 512 tokens
+//!     has its middle.
+//! The second round runs in the other order (the own kernels first). So the two ways alternate, and nothing runs only to warm up: the time
+//! of each PASS is the BEST (shortest) of its measurements (`best`, pure), because whatever disturbs a pass (pages not in memory yet, the
+//! first call of the library, another program) only ever adds time; the first round is the warm-up of the others. The time of a token of
+//! the answer stays the median of the three rounds (`median`), each round giving the fastest of its last 4 tokens.
+//! The price, by arithmetic from the lines of the reports, NOT measured: on the M1 Pro (Qwen3 0.6B) the old trial was 3 x (0.178 + 0.08 +
+//! 0.280 + 0.111 + 0.08) = 2.2 s; the new one is 3 x (0.178 + 0.08 + 0.111 + 0.08) + 2 x (0.416 + about 0.13) = about 2.4 to 2.5 s, so
+//! about 0.3 s more. On the M5 (Gemma 3 270M) about 0.73 s before and about 0.8 to 0.9 s now. A model seven times larger takes about seven
+//! times longer, once: the result is kept. The cap: when the FIRST measurement of the own kernels took more than half a second for its 32
+//! tokens, nothing is repeated (one round, and the log line says "x1"). A first library pass above 3 s ends the trial as before.
 //!
-//! The rule (`decide`, pure): the library is chosen only when
+//! The rule (`decide`, pure). From the two passes of the own kernels comes what one more position adds to a token (`growth`; never under
+//! zero), which is the attention, the same code for both ways; the library's two passes, less that part, give its fixed part and its part
+//! per token (`fit`). With them the time of a prompt of 512 tokens is predicted for both ways, the attention included in both. With a long
+//! pass of 256 tokens the own kernels come out as `own + 15 x late` and the library in passes of 256 as `2 x long` plus the attention of
+//! the second half: no measurement is multiplied by more than its share of the prompt. The library is chosen only when
 //!   1. every time is a positive finite number;
 //!   2. a pass size fits the context (128, 256 or 512 tokens, at most half of the context);
-//!   3. the predicted time of a prompt of 512 tokens is at least 1.30 times shorter than with the own kernels (the noise of that Mac was 19 to
-//!      20% between processes; the gain there was 1.5 to 2.5 times); among the sizes the largest predicted gain wins, the smaller pass on a tie;
+//!   3. the predicted time of that prompt is at least 1.20 times shorter than with the own kernels; among the sizes the largest predicted
+//!      gain wins, the smaller pass on a tie. Why 1.20 and no longer 1.30: the 1.30 covered a noise of 19 to 20% between processes that the
+//!      lever above made larger (1.45 times); now a wrong long pass moves the verdict by its own error in passes of 256 and by about 1.2
+//!      times it for one pass of 512 (a context too short for a pass of 256 keeps the old lever: there the long pass has 128 tokens). A margin stays because the
+//!      library costs memory and gives other bits than the own kernels, so a gain inside the noise is not worth it. It is a choice, not a
+//!      measurement: the next report of a real Mac says whether it holds;
 //!   4. a single token of the answer right after a library pass is not more than 10% slower than after a pass of the own kernels. By reading,
 //!      the library cannot be in the path of a single token (`blas::use_for_way` refuses fewer than 32 activations and the choice never goes
-//!      under 64), yet the report shows the answer slower after it (0.69x, 0.80x, 0.95x; and 10.8 against 9.4 ms per token in its load lines),
-//!      so the state of the machine after a library pass is measured instead of assumed. The first 4 of the 8 tokens are not counted.
+//!      under 64), yet the report of the M1 Pro shows the answer slower after it (0.69x, 0.80x, 0.95x; and 10.8 against 9.4 ms per token in
+//!      its load lines), so the state of the machine after a library pass is measured instead of assumed. The first 4 of the 8 tokens are
+//!      not counted.
 //! `from` is the number of tokens at which a library pass equals the own kernels, plus 25%, rounded up to 32, never under 64.
+//!
+//! About the answer of that M5 report, 2.12 times faster in the rows with the library forced: by reading, `BURITI_ACCELERATE=1` cannot
+//! change a single token (see 4). What differed between those rows and the default was the NEON attention: the default process had
+//! switched it off (the check measured 2.11e-5 against a tolerance of 2e-5), the forced rows had not (a guess why: the first calls the check
+//! looks at carried other values there, a little under the tolerance). So that 2.12, and an unknown share of the 2.90 of the prompt, belong
+//! to the attention, as far as reading can tell; nobody measured it. Nothing in this file is built on them.
 //!
 //! The choice belongs to the loaded model (`Gguf::mac_read`, read by `Model::matmat`): it is fixed for the load, written once to the log with
 //! the times, and kept in `<data>/mac-read/<hash>.json` (numbers only). The hash covers the program version, the chip, the version of macOS,
@@ -49,8 +77,9 @@
 //! architectures with a forward pass of their own (Qwen3.5, Gemma 4, gpt-oss, DeepSeek, Liquid and the others of that list), layers streamed
 //! from the disk. When rearranged weights would have to come back from the file for the library, the free memory must hold them and a margin.
 //!
-//! NOTHING HERE HAS RUN ON A MAC. The rule, the kept choice and the switches are pure and tested on every system; the times are a Mac's to give.
-//! Plants: `BURITI_PLANT_A72_MACAUTO=1..15` (filter `a72_macauto_`).
+//! THE TRIAL OF a75 HAS NOT RUN ON A MAC (the one before it ran on three: the reports above). The rule, the kept choice and the switches are
+//! pure and tested on every system; the times are a Mac's to give.
+//! Plants: `BURITI_PLANT_A72_MACAUTO=1..19` (filters `a72_macauto_` and `a75_macauto_`).
 
 #![cfg_attr(not(all(target_os = "macos", target_arch = "aarch64")), allow(dead_code))]
 
@@ -63,20 +92,23 @@ use super::Model;
 
 /// Tokens per pass the library may get.
 pub(crate) const SIZES: [usize; 3] = [128, 256, 512];
-/// The two timed passes.
+/// The short timed pass.
 const SMALL: usize = 32;
-const LARGE: usize = 128;
+/// The long library pass: `LONG` tokens when a pass of that size fits the context, else `LONG_LOW`.
+const LONG: usize = 256;
+const LONG_LOW: usize = 128;
 /// Single tokens after a pass; the first half is not counted.
 const DECODES: usize = 8;
 /// The prompt whose predicted time decides.
 const REF_PROMPT: usize = 512;
-/// The library has to read that prompt this many times faster.
-const MARGIN: f64 = 1.30;
+/// The library has to read that prompt this many times faster (1.30 until a75: see the head of the file).
+const MARGIN: f64 = 1.20;
 /// A token of the answer may be this much slower after a library pass.
 const DECODE_SLACK: f64 = 1.10;
 /// A pass of fewer tokens never goes through the library, whatever the times say.
 const FROM_MIN: usize = 64;
-/// Measurements of each time; the time of the trial is their median.
+/// Rounds of the trial. The short passes and the single tokens are timed in every round, the long library pass and the late pass of the own
+/// kernels in the rounds that start with the library (the first and the third).
 const REPEATS: usize = 3;
 /// When the first measurement of the own kernels (`SMALL` tokens) took more seconds than this, nothing is repeated.
 /// Half a second (lead, 2026-12-30): the three measurements are for the small models whose single timing wandered between loads (35 to 243 ms
@@ -195,24 +227,38 @@ pub(crate) fn pass_of(model: &Model) -> Option<usize> {
 
 // ------------------------------------------------------------------------------------------------ the rule (pure)
 
-/// Seconds, each the median of its measurements. A value that is not a positive finite number means that the trial failed.
+/// Seconds: the best of the measurements of each pass, the median of those of a token. A value that is not a positive finite number means
+/// that the trial failed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Times {
-    /// one pass of `SMALL` tokens with the engine's own kernels
+    /// one pass of `SMALL` tokens with the engine's own kernels, at the start of a context
     pub own: f64,
-    /// one pass of `SMALL` and one of `LARGE` tokens through the library
+    /// the same pass at positions `long` to `long + SMALL - 1`, right after the long library pass in the same session
+    pub own_late: f64,
+    /// one pass of `SMALL` and one of `long` tokens through the library, each at the start of a context
     pub lib_small: f64,
     pub lib_large: f64,
-    /// one token of an answer right after the own pass, and right after the small library pass
+    /// one token of an answer right after the short own pass, and right after the short library pass
     pub decode_own: f64,
     pub decode_lib: f64,
-    /// complete measurements of each time: `REPEATS`, 1 when the model was too slow to repeat, 0 when the trial gave up
+    /// the tokens of the long library pass (`LONG` or `LONG_LOW`)
+    pub long: usize,
+    /// complete rounds: `REPEATS`, 1 when the model was too slow to repeat, 0 when the trial gave up
     pub rounds: u32,
 }
 
 impl Times {
-    fn list(&self) -> [f64; 5] {
-        [self.own, self.lib_small, self.lib_large, self.decode_own, self.decode_lib]
+    fn list(&self) -> [f64; 6] {
+        [self.own, self.own_late, self.lib_small, self.lib_large, self.decode_own, self.decode_lib]
+    }
+}
+
+/// The tokens of the long library pass for these pass sizes: the pass of `LONG` tokens when the context has room for it.
+pub(crate) fn long_of(sizes: &[usize]) -> usize {
+    if sizes.contains(&LONG) || plant(19) {
+        LONG
+    } else {
+        LONG_LOW
     }
 }
 
@@ -264,6 +310,19 @@ pub(crate) fn median(xs: &[f64]) -> f64 {
     }
 }
 
+/// The time of a pass from its measurements: the shortest. A disturbance (pages that are not in memory yet, the first call of the library,
+/// another program) only ever adds time, so one clean measurement among them is enough, in any place. Never NaN: no measurement at all, or
+/// one that is not a finite number, gives infinity, which `decide` reads as a trial that failed.
+pub(crate) fn best(xs: &[f64]) -> f64 {
+    if xs.is_empty() || xs.iter().any(|x| !x.is_finite()) {
+        return f64::INFINITY;
+    }
+    if plant(18) {
+        return xs[0];
+    }
+    xs.iter().copied().fold(f64::INFINITY, f64::min)
+}
+
 /// Is the trial repeated after its first measurements? Not when the own kernels took more than `REPEAT_CAP` seconds for their first pass:
 /// two more measurements of everything would hold the load of a slow model for too long.
 pub(crate) fn repeats_after(first_own: f64) -> bool {
@@ -274,6 +333,7 @@ pub(crate) fn repeats_after(first_own: f64) -> bool {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Samples {
     pub own: Vec<f64>,
+    pub own_late: Vec<f64>,
     pub lib_small: Vec<f64>,
     pub lib_large: Vec<f64>,
     pub decode_own: Vec<f64>,
@@ -281,25 +341,52 @@ pub(crate) struct Samples {
 }
 
 impl Samples {
-    /// The times of the trial: the median of each list; `complete` = how many times everything was measured.
-    pub(crate) fn times(&self, complete: u32) -> Times {
-        Times { own: median(&self.own), lib_small: median(&self.lib_small), lib_large: median(&self.lib_large), decode_own: median(&self.decode_own), decode_lib: median(&self.decode_lib), rounds: complete }
+    /// The times of the trial: the best of each list of passes, the median of each list of tokens; `complete` = the complete rounds,
+    /// `long` = the tokens of the long library pass.
+    pub(crate) fn times(&self, complete: u32, long: usize) -> Times {
+        Times { own: best(&self.own), own_late: best(&self.own_late), lib_small: best(&self.lib_small), lib_large: best(&self.lib_large), decode_own: median(&self.decode_own), decode_lib: median(&self.decode_lib), long, rounds: complete }
     }
 }
 
-/// `(fixed seconds of a library pass, seconds per token)` from the two timed passes. Times that show no fixed part (the larger pass was not
-/// slower than the smaller one by more than its tokens explain) are read as all per token, which predicts a slower library.
-fn fit(t: &Times) -> (f64, f64) {
-    let per = (t.lib_large - t.lib_small) / (LARGE - SMALL) as f64;
+/// The positions before all the tokens of a pass of `n` tokens at the start of a context, added up: 0 + 1 + ... + (n - 1).
+fn before(n: usize) -> f64 {
+    n as f64 * n.saturating_sub(1) as f64 / 2.0
+}
+
+/// Seconds that ONE more position before a token adds to it (the attention), from the two passes of the own kernels: the late one has
+/// `long` more positions before each of its `SMALL` tokens. Never under zero: a late pass that was not slower shows no growth.
+fn growth(t: &Times) -> f64 {
+    if plant(16) {
+        return 0.0;
+    }
+    ((t.own_late - t.own) / (SMALL * t.long.max(1)) as f64).max(0.0)
+}
+
+/// The growth a library pass is charged with. The attention is the same code for both ways, so it is the growth of the own kernels; but
+/// never more than nine tenths of what a library pass took in all (then the late pass of the own kernels was slower for another reason,
+/// and that reason stays with the own kernels).
+fn library_growth(t: &Times, grow: f64) -> f64 {
+    if plant(17) {
+        return 0.0;
+    }
+    grow.min(0.9 * t.lib_small / before(SMALL)).min(0.9 * t.lib_large / before(t.long).max(1.0)).max(0.0)
+}
+
+/// `(fixed seconds of a library pass, seconds per token)` from the two timed passes, less their attention (`grow` a position). Times that
+/// show no fixed part (the long pass was not slower than the short one by more than its tokens explain) are read as all per token, which
+/// predicts a slower library.
+fn fit(t: &Times, grow: f64) -> (f64, f64) {
+    let (small, large) = (t.lib_small - grow * before(SMALL), t.lib_large - grow * before(t.long));
+    let per = (large - small) / t.long.saturating_sub(SMALL).max(1) as f64;
     if per <= 0.0 || plant(12) {
-        return (0.0, t.lib_large / LARGE as f64);
+        return (0.0, large / t.long.max(1) as f64);
     }
-    ((t.lib_large - per * LARGE as f64).max(0.0), per)
+    ((large - per * t.long as f64).max(0.0), per)
 }
 
-/// Predicted seconds of the reference prompt in passes of `pass` tokens through the library.
-fn library_seconds(fixed: f64, per: f64, pass: usize) -> f64 {
-    REF_PROMPT.div_ceil(pass.max(1)) as f64 * fixed + REF_PROMPT as f64 * per
+/// Predicted seconds of the reference prompt in passes of `pass` tokens through the library, its attention included.
+fn library_seconds(fixed: f64, per: f64, grow: f64, pass: usize) -> f64 {
+    REF_PROMPT.div_ceil(pass.max(1)) as f64 * fixed + REF_PROMPT as f64 * per + grow * before(REF_PROMPT)
 }
 
 /// The pass sizes that fit a context: a pass takes at most half of it.
@@ -323,15 +410,22 @@ pub(crate) fn decide(t: &Times, sizes: &[usize]) -> Verdict {
     if !t.list().iter().all(|&x| usable(x)) && !plant(3) {
         return own(Why::Failed, 0.0);
     }
+    if t.long <= SMALL {
+        return own(Why::Failed, 0.0);
+    }
     if sizes.is_empty() {
         return own(Why::NoSize, 0.0);
     }
-    let (fixed, per) = fit(t);
-    let own_per = t.own / SMALL as f64;
-    let own_seconds = REF_PROMPT as f64 * own_per;
+    // the own kernels: a token at position p takes `own_per + grow * p`; the short pass covers the positions 0 to SMALL - 1
+    let grow = growth(t);
+    let own_per = t.own / SMALL as f64 - grow * (SMALL - 1) as f64 / 2.0;
+    let own_seconds = REF_PROMPT as f64 * own_per + grow * before(REF_PROMPT);
+    // the library: the same attention, and its own fixed part and part per token
+    let lib_grow = library_growth(t, grow);
+    let (fixed, per) = fit(t, lib_grow);
     let mut best = (sizes[0], 0.0f64);
     for &p in sizes {
-        let g = own_seconds / library_seconds(fixed, per, p);
+        let g = own_seconds / library_seconds(fixed, per, lib_grow, p);
         // a tie keeps the smaller pass: less memory, and a request that is cancelled stops sooner
         if g > best.1 * (1.0 + 1e-9) || (plant(4) && g >= best.1) {
             best = (p, g);
@@ -393,10 +487,12 @@ pub(crate) fn memory_allows(free: u64, total: u64, repacked: u64) -> bool {
 pub(crate) struct Saved {
     /// `Way::Own` or `Way::Library`
     pub way: Way,
-    /// the five times of `Times::list`, in milliseconds (0 = not measured)
-    pub ms: [f64; 5],
-    /// how many measurements each time is the median of (`Times::rounds`; 0 = not said)
+    /// the six times of `Times::list`, in milliseconds (0 = not measured)
+    pub ms: [f64; 6],
+    /// the rounds of the trial (`Times::rounds`; 0 = not said)
     pub n: u32,
+    /// the tokens of the long library pass (`Times::long`)
+    pub long: usize,
 }
 
 /// The name of the file: everything that makes an old result worthless is in it.
@@ -407,7 +503,7 @@ fn key(identity: &str, machine: &str, threads: usize, sizes: &[usize]) -> String
         h.update((p.len() as u64).to_le_bytes());
         h.update(p.as_bytes());
     };
-    part("buriti-mac-read-1");
+    part("buriti-mac-read-2"); // 2 = the trial of a75 (six times and the long pass); a file of the older trial is never read
     part(env!("CARGO_PKG_VERSION"));
     part(if plant(6) { "" } else { machine });
     part(identity);
@@ -422,10 +518,11 @@ fn read_saved(file: &Path, sizes: &[usize]) -> Option<Saved> {
     }
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     let list = v["ms"].as_array()?;
-    if list.len() != 5 {
+    if list.len() != 6 {
         return None;
     }
-    let mut ms = [0f64; 5];
+    let long = usize::try_from(v["long"].as_u64()?).ok().filter(|&l| l == LONG || l == LONG_LOW)?;
+    let mut ms = [0f64; 6];
     for (o, x) in ms.iter_mut().zip(list) {
         *o = x.as_f64().filter(|x| x.is_finite() && *x >= 0.0)?;
     }
@@ -442,7 +539,7 @@ fn read_saved(file: &Path, sizes: &[usize]) -> Option<Saved> {
         _ => return None,
     };
     let n = v["n"].as_u64().filter(|&n| n <= REPEATS as u64).unwrap_or(0) as u32;
-    Some(Saved { way, ms, n })
+    Some(Saved { way, ms, n, long })
 }
 
 fn write_saved(file: &Path, s: &Saved) -> Result<(), String> {
@@ -450,7 +547,7 @@ fn write_saved(file: &Path, s: &Saved) -> Result<(), String> {
         Way::Library { pass, from } => (1u32, pass, from),
         _ => (0u32, 0, 0),
     };
-    let v = serde_json::json!({ "from": from, "ms": s.ms.to_vec(), "n": s.n, "pass": pass, "way": way });
+    let v = serde_json::json!({ "from": from, "long": s.long, "ms": s.ms.to_vec(), "n": s.n, "pass": pass, "way": way });
     let dir = file.parent().ok_or("no folder")?;
     crate::fsafe::ensure_private_dir(dir).and_then(|_| crate::fsafe::write_atomic_private(file, v.to_string().as_bytes())).map_err(|e| e.to_string())
 }
@@ -474,35 +571,38 @@ fn way_words(w: Way) -> String {
     }
 }
 
-fn times_words(ms: &[f64; 5]) -> String {
-    format!("own kernels {SMALL} tokens in {} ms; Accelerate {SMALL} in {}, {LARGE} in {} ms; answer {} and {} ms a token", ms_word(ms[0]), ms_word(ms[1]), ms_word(ms[2]), ms_word(ms[3]), ms_word(ms[4]))
+/// The six times of `Times::list`, in that order: the own kernels on `SMALL` tokens at the start and after `long` positions, the library
+/// on `SMALL` and on `long` tokens, a token of the answer after the own kernels and after the library.
+fn times_words(ms: &[f64; 6], long: usize) -> String {
+    format!("own kernels {SMALL} tokens in {} ms, {} after {long}; Accelerate {SMALL} in {}, {long} in {} ms; answer {} and {} ms", ms_word(ms[0]), ms_word(ms[1]), ms_word(ms[2]), ms_word(ms[3]), ms_word(ms[4]), ms_word(ms[5]))
 }
 
-/// How many measurements each time of the line stands for (`Times::rounds`): nothing to say about a trial that gave up.
+/// The rounds behind the times of the line (`Times::rounds`): " x3", " x1" for a slow model, nothing for a trial that gave up.
 fn count_words(n: u32) -> String {
     match n {
         0 => String::new(),
-        1 => ", one slow measurement".to_string(),
-        n => format!(", medians of {n}"),
+        n => format!(" x{n}"),
     }
 }
 
-/// One line for the log and for the "Help us" report, at most 200 characters with ordinary times. It starts with `LIBRARY_MARK` when the
-/// library was chosen and always holds the words "kernels" and "Accelerate", which the battery filters by. `n` = the measurements behind
-/// each time.
-fn line_of(way: Way, ms: &[f64; 5], verdict: Option<&Verdict>, n: u32) -> String {
+/// One line for the log and for the "Help us" report, at most 200 characters with ordinary times (the report cuts a line there). It starts
+/// with `LIBRARY_MARK` when the library was chosen and always holds the words "kernels" and "Accelerate", which the battery filters by.
+/// `n` = the rounds of the trial, `long` = the tokens of its long library pass. The shape, for whoever reads it by program:
+/// `prompt on this Mac: <way> (<trial|earlier trial>[ x<rounds>]: own kernels 32 tokens in <ms> ms, <ms> after <long>; Accelerate 32 in
+/// <ms>, <long> in <ms> ms; answer <ms> and <ms> ms[; <verdict>])`.
+fn line_of(way: Way, ms: &[f64; 6], long: usize, verdict: Option<&Verdict>, n: u32) -> String {
     let end = match verdict {
         None => String::new(),
         Some(v) => match v.why {
             None => format!("; {:.1}x expected", v.gain),
             Some(Why::Failed) => "; the trial failed or took too long".to_string(),
             Some(Why::NoSize) => "; the context is too short for it".to_string(),
-            Some(Why::Margin) => format!("; Accelerate {:.1}x, {MARGIN:.1}x needed", v.gain),
-            Some(Why::Decode) => "; the answer got slower after it".to_string(),
+            Some(Why::Margin) => format!("; {:.1}x, {MARGIN:.1}x needed", v.gain),
+            Some(Why::Decode) => "; slower answer after it".to_string(),
         },
     };
     let what = if verdict.is_some() { "trial" } else { "earlier trial" };
-    format!("prompt on this Mac: {} ({what}{}: {}{end})", way_words(way), count_words(n), times_words(ms))
+    format!("prompt on this Mac: {} ({what}{}: {}{end})", way_words(way), count_words(n), times_words(ms, long))
 }
 
 fn skip_line(s: Skip) -> String {
@@ -578,7 +678,7 @@ pub(crate) fn settle_with(a: &Ask, env: &Env, measure: &dyn Fn() -> Times) -> (S
     if !env.again {
         if let Some(s) = file.as_deref().and_then(|f| read_saved(f, &sizes)) {
             slot.set(s.way);
-            return (Source::Saved, s.way, line_of(s.way, &s.ms, None, s.n));
+            return (Source::Saved, s.way, line_of(s.way, &s.ms, s.long, None, s.n));
         }
     }
     let t = measure();
@@ -589,11 +689,11 @@ pub(crate) fn settle_with(a: &Ask, env: &Env, measure: &dyn Fn() -> Times) -> (S
         *x = if usable(*x) { *x * 1e3 } else { 0.0 };
     }
     if let Some(f) = &file {
-        if let Err(e) = write_saved(f, &Saved { way: v.way, ms, n: t.rounds }) {
+        if let Err(e) = write_saved(f, &Saved { way: v.way, ms, n: t.rounds, long: t.long }) {
             eprintln!("[native] prompt on this Mac: the result of the trial was not kept: {e}");
         }
     }
-    (Source::Measured, v.way, line_of(v.way, &ms, Some(&v), t.rounds))
+    (Source::Measured, v.way, line_of(v.way, &ms, t.long, Some(&v), t.rounds))
 }
 
 /// One pass of `n` tokens in a session of its own, then, when asked, single tokens of an answer: the seconds of the pass and of the fastest
@@ -617,8 +717,25 @@ fn one(model: &Model, toks: &[u32], n: usize, decode: bool) -> (f64, f64) {
     (pass, best)
 }
 
-/// The trial: see the head of the file. The way of the model is put back when it ends, also by a panic.
-pub(crate) fn measure(model: &Model, pool: &rayon::ThreadPool) -> Times {
+/// One session: the library reads `long` tokens at the start of the context, then the own kernels read `SMALL` more right after them. The
+/// seconds of the two passes. The second pass is the own kernels at the positions where a long prompt has its middle: its attention looks
+/// back over `long` real positions (computed by the pass before it, not made up: the check of the NEON attention may be watching).
+fn long_pair(model: &Model, slot: &Slot, toks: &[u32], long: usize) -> (f64, f64) {
+    let mut s = model.new_session((long + SMALL).div_ceil(64) * 64);
+    slot.set(Way::Library { pass: long, from: SMALL });
+    let t0 = Instant::now();
+    model.forward_batch(&mut s, &toks[..long], 0, true);
+    let library = t0.elapsed().as_secs_f64();
+    slot.set(Way::Own);
+    let t0 = Instant::now();
+    model.forward_batch(&mut s, &toks[long..long + SMALL], long, true);
+    (library, t0.elapsed().as_secs_f64())
+}
+
+/// The trial: see the head of the file. `long` = the tokens of the long library pass (`long_of`). The way of the model is put back when it
+/// ends, also by a panic.
+pub(crate) fn measure(model: &Model, pool: &rayon::ThreadPool, long: usize) -> Times {
+    let long = if long > SMALL { long } else { LONG_LOW };
     struct Back<'a>(&'a Slot, Way);
     impl Drop for Back<'_> {
         fn drop(&mut self) {
@@ -630,17 +747,18 @@ pub(crate) fn measure(model: &Model, pool: &rayon::ThreadPool) -> Times {
     let slot = model.mac_read();
     let _back = Back(slot, slot.get());
     let vocab = model.cfg.n_vocab.max(1) as u32;
-    let toks: Vec<u32> = (0..(LARGE + DECODES) as u32).map(|i| (i * 37 + 11) % vocab).collect();
+    let toks: Vec<u32> = (0..(long + SMALL + DECODES) as u32).map(|i| (i * 37 + 11) % vocab).collect();
     let mut s = Samples::default();
     let mut complete = 0u32;
     pool.install(|| {
         let start = Instant::now();
         for rep in 0..REPEATS {
-            // the library first in the first and third measurements (in the first, whatever is not in memory yet counts against it), the
-            // own kernels first in the second
-            let order = if rep % 2 == 0 { [true, false] } else { [false, true] };
+            // the library first in the first and third rounds (in the first, whatever is not in memory yet counts against it, and the best
+            // of the measurements leaves that one out), the own kernels first in the second
+            let library_first = rep % 2 == 0;
+            let order = if library_first { [true, false] } else { [false, true] };
             for library in order {
-                slot.set(if library { Way::Library { pass: LARGE, from: SMALL } } else { Way::Own });
+                slot.set(if library { Way::Library { pass: long, from: SMALL } } else { Way::Own });
                 let (pass, decode) = one(model, &toks, SMALL, true);
                 if library {
                     s.lib_small.push(pass);
@@ -648,7 +766,12 @@ pub(crate) fn measure(model: &Model, pool: &rayon::ThreadPool) -> Times {
                     if rep == 0 && start.elapsed() > GIVE_UP {
                         return; // a model this slow would wait most of a minute for the rest: the own kernels stay
                     }
-                    s.lib_large.push(one(model, &toks, LARGE, false).0);
+                    if library_first {
+                        // the long library pass and, in the same session, the late pass of the own kernels
+                        let (library, late) = long_pair(model, slot, &toks, long);
+                        s.lib_large.push(library);
+                        s.own_late.push(late);
+                    }
                 } else {
                     s.own.push(pass);
                     s.decode_own.push(decode);
@@ -661,7 +784,7 @@ pub(crate) fn measure(model: &Model, pool: &rayon::ThreadPool) -> Times {
             }
         }
     });
-    s.times(complete)
+    s.times(complete, long)
 }
 
 /// The line of the last load of this process, for the "Help us" report; `None` where no model was loaded or the system is not macOS on ARM64.
@@ -704,7 +827,8 @@ pub(crate) fn settle(a: Ask) {
         let machine = machine();
         let env = Env { skip, again: again.is_some_and(|v| v.trim() == "1"), machine: &machine, ram: super::super::repack_iq::ram_now() };
         let (model, pool) = (a.model, a.pool);
-        let (_, _, line) = settle_with(&a, &env, &|| measure(model, pool));
+        let long = long_of(&sizes_for(a.ctx));
+        let (_, _, line) = settle_with(&a, &env, &|| measure(model, pool, long));
         eprintln!("[native] {line}");
         *last().lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
     }
@@ -719,7 +843,9 @@ pub(crate) fn settle(a: Ask) {
 /// offered, 6 the result of another machine is used, 7 `BURITI_ACCELERATE` does not stop the trial, 8 a pass of fewer tokens than `from` goes
 /// through the library, 9 the way of the model is not put back after the trial, 10 `BURITI_NO_MAC_TRIAL` is ignored, 11 a kept result is
 /// never read, 12 the fixed part of a library pass is left out of the prediction, 13 the first of the measurements of a time is taken in
-/// place of their median, 14 the largest is taken, 15 a slow model is measured three times too.
+/// place of their median, 14 the largest is taken, 15 a slow model is measured three times too. Round a75: 16 what a position adds to a token
+/// (the late pass of the own kernels) is not looked at, 17 that growth is charged to the own kernels only, 18 the first measurement of a
+/// pass is taken in place of the best, 19 the long library pass has 256 tokens even where only a pass of 128 fits.
 #[cfg(test)]
 fn plant(n: u32) -> bool {
     static V: OnceLock<u32> = OnceLock::new();

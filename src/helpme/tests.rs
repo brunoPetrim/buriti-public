@@ -115,7 +115,7 @@ fn a_second_numerical_family_is_accepted_only_when_it_matches_every_prompt() {
     assert_ne!(v, "same");
     assert!(fam.is_none());
     // a file without alternatives behaves as before
-    let plain = golden::by_sha("74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db").unwrap();
+    let plain = golden::by_sha("e0aee85060f168f0f2d8473d7ea41ce2f3230c1bc1374847505ea599288a7787").unwrap();
     assert!(plain.alternatives.is_empty());
 }
 
@@ -424,7 +424,8 @@ async fn the_plan_lists_what_the_modal_needs() {
 #[test]
 fn experimental_models_are_offered_to_the_battery_and_marked() {
     use crate::catalog;
-    let nanbeige = catalog::find("nanbeige4.3-3b").expect("the Nanbeige row");
+    // any experimental model that fits the size cut (Nanbeige was the example until it left the experimental list on 2026-12-31)
+    let nanbeige = catalog::CATALOG.iter().find(|e| catalog::native_state(e) == "experimental" && super::plan::battery_candidate(e, 16384)).expect("an experimental model that the battery offers");
     assert_eq!(catalog::native_state(nanbeige), "experimental", "the premise of this test");
     assert!(super::plan::battery_candidate(nanbeige, 16384), "an experimental model that fits the size cut is offered");
     assert!(!super::plan::battery_candidate(nanbeige, 1024) || super::plan::is_recent(nanbeige), "the size cut still applies to it");

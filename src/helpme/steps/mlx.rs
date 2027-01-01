@@ -251,9 +251,11 @@ async fn run_folder(ctx: &Ctx, f: &MlxRef, saved: &Settings, api_wanted: &mut bo
         return true;
     }
     let allowed = (size_mb / 10).max(200);
-    let left = rss_30.saturating_sub(rss_before);
-    // the same rule as the GGUF step: on macOS the footprint judges, the resident size still counts pages the system can take back
-    let (st, d) = super::memory::after_unload(left, allowed, fp_30.zip(fp_before).map(|(now, start)| now.saturating_sub(start)), cfg!(target_os = "macos"));
+    // the same rule and the same list of levels as the GGUF step (one process): on macOS the footprint judges, and a finding needs growth
+    let (st, d) = {
+        let mut lv = j.mem.lock().unwrap_or_else(|e| e.into_inner());
+        super::memory::after_unload(&mut lv, allowed, (rss_before, rss_30), fp_before.zip(fp_30), cfg!(target_os = "macos"))
+    };
     j.item("mlx", st, "memory after unload", &d, g);
     j.model_state(&f.id, "done", "");
     false

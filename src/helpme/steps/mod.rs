@@ -313,6 +313,25 @@ fn plant_hmspeed(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_A27_HMSPEED").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
 
+/// Test-only, `BURITI_PLANT_A75_HM=<n>`, read once per process (round a75: what the report of a real Apple M5 with 0.9.11 changed):
+/// 1 the digest of a row of "Fastest settings" comes from its first run while the comparison comes from another one, 2 runs of one setting
+/// that do not agree with each other are not reported, 3 the row "NEON attention without the runtime check" is not measured, 4 the memory after
+/// an unload is a finding whenever it is above the level before the load (no growth asked for), 5 a level that keeps rising is not a finding,
+/// 6 an engine line that says "switched off" does not make the model's block a finding, 7 the report gives the configured number of threads
+/// when the engine's log says it chose another one, 8 an engine line that changed while a model ran is not noticed. Never true outside tests.
+pub(crate) fn a75_plant(n: u32) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        *P.get_or_init(|| std::env::var("BURITI_PLANT_A75_HM").ok().and_then(|v| v.parse::<u32>().ok())) == Some(n)
+    }
+    #[cfg(not(test))]
+    {
+        let _ = n;
+        false
+    }
+}
+
 fn merge(body: &mut Value, extra: Option<Value>) {
     if let (Some(b), Some(Value::Object(e))) = (body.as_object_mut(), extra) {
         for (k, v) in e {

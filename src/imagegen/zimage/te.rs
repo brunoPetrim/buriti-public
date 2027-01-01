@@ -38,7 +38,7 @@ pub(crate) fn prompt_ids(encode: &dyn Fn(&str) -> Vec<u32>, im_start: u32, im_en
 /// The caption features: one row of the model's width per token.
 pub fn encode(path: &Path, prompt: &str) -> Result<Vec<f32>, String> {
     let loading = crate::imagegen::loadclock::span();
-    let g = Gguf::open(path)?;
+    let g = Gguf::open_weights(path)?;
     let n_layer = g.u64("qwen3.block_count").map_err(|_| "the text encoder file is not a Qwen3 model".to_string())? as usize;
     let tok = Tokenizer::from_gguf(&g)?;
     let special = |s: &str| tok.lookup_text(s).ok_or_else(|| format!("the text encoder has no token {s}"));

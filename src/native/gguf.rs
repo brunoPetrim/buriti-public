@@ -495,6 +495,13 @@ impl Gguf {
         Self::open_file(path, true)
     }
 
+    /// `open` for a caller that is about to COMPUTE over the weights (a loader): the file is read in order first when that pays
+    /// (`readahead::before_use`, a75). Never for code that reads only the header or the metadata (lists, plans, fit).
+    pub fn open_weights(path: &Path) -> Result<Gguf, String> {
+        super::readahead::before_use(path);
+        Self::open(path)
+    }
+
     /// Like `open`, but a split model gives only the header and tensors of THE FILE NAMED (its first shard: the metadata, no
     /// other shard is opened). For code that reads metadata only (fit, plans); never hand it to the loader.
     pub fn open_header(path: &Path) -> Result<Gguf, String> {

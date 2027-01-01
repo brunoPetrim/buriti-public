@@ -147,11 +147,11 @@
     },
     {
       "id": "nanbeige4.3-3b", "name": "Nanbeige4.3 3B (Q4_K_M)",
-      "desc": "Nanbeige4.3 3B from BOSS Zhipin's Nanbeige lab, in English and Chinese, with a thinking mode. Its 22 layers run twice, so expect the speed of a much larger model. Experimental on the own engine: compared with llama.cpp it splits the text and builds the prompt the same way and its numbers are close, but there is no reference file to prove them; tool calls are not available there yet.",
+      "desc": "Nanbeige4.3 3B from BOSS Zhipin's Nanbeige lab, in English and Chinese, with a thinking mode. Its 22 layers run twice, so expect the speed of a much larger model. Buriti's own engine was checked against llama.cpp on the real file (the same words from the same text, the same chat prompt, the same first choice in four of four passages; the numbers of the two engines agree closely on the finer file of the same model, and less closely on this smaller one). Tool calls are not available there yet.",
       "file": "Nanbeige4.3-3B-Q4_K_M.gguf",
       "url": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/resolve/main/Nanbeige4.3-3B-Q4_K_M.gguf",
       "size": 2793675360, "sha256": "13e6af49c47760a4f05cb438ca6d0828ff351f937e9f3fd78ae87a54b23c67d8", "min_ram_gb": 6,
-      "native": false, "provider": "Nanbeige (BOSS Zhipin)", "released": "2026-12", "params": "4.2B", "ctx_k": 512,
+      "native": true, "provider": "Nanbeige (BOSS Zhipin)", "released": "2026-12", "params": "4.2B", "ctx_k": 512,
       "license": "Apache 2.0", "non_commercial": false, "langs": "2",
       "english_best": false, "thinking": true, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false
     },
@@ -283,11 +283,11 @@
     },
     {
       "id": "nemotron-3-nano-4b", "name": "Nemotron 3 Nano 4B (Q4_K_M)",
-      "desc": "EXPERIMENTAL on the own engine: nobody ran this file in Buriti, so answers may be wrong. Nemotron 3 Nano 4B by NVIDIA, a small model for English that mixes two kinds of layers to use less memory in long conversations. 4 billion parameters. The card promises 1 million tokens of context; a common computer has memory for much less. Tool calls are not available here. It needs about 5 GB of RAM. The licence allows commercial use, with limits: read them before you use it.",
+      "desc": "Nemotron 3 Nano 4B by NVIDIA, a small model for English that mixes two kinds of layers to use less memory in long conversations. 4 billion parameters. Buriti's own engine was checked against llama.cpp on the real file (the same words from the same text, the same chat prompt, the same first choice in four of four passages). The card promises 1 million tokens of context; a common computer has memory for much less. Tool calls are not available here. It needs about 5 GB of RAM. The licence allows commercial use, with limits: read them before you use it.",
       "file": "NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf",
       "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF/resolve/main/NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf",
       "size": 2837072864, "sha256": "be5d9a656a51922f24f1f09a759cebb694e1f5d9728bf0ef9f8c972c5a0b5ef2", "min_ram_gb": 5,
-      "native": false, "provider": "NVIDIA", "released": "2026-03", "params": "4B", "ctx_k": 1024,
+      "native": true, "provider": "NVIDIA", "released": "2026-03", "params": "4B", "ctx_k": 1024,
       "license": "NVIDIA Nemotron Open Model License", "non_commercial": false, "langs": "1",
       "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
       "note": "a71: nemotron_h without experts; header read, 21 Mamba-2, 4 attention and 17 feed-forward layers"
@@ -648,11 +648,11 @@
     },
     {
       "id": "aion-1.0-2.3b", "name": "Aion 1.0 Instruct 2.3B (Q4_K_M)",
-      "desc": "EXPERIMENTAL on the own engine: on the real file it reads the text and the conversation exactly as llama.cpp does and makes the same first choice in four of four passages, but its numbers are further from those of llama.cpp than usual, so a small difference may still be there and some answers may be wrong. Aion 1.0 Instruct by Microsoft (November 2026) is a small model for everyday text work on the computer itself: summaries, rewriting, and questions about a document you paste. 2.3 billion parameters in a file of 1.6 GB, 32K of context, eight languages (English, German, Spanish, Portuguese, Italian, French, Chinese and Japanese; the authors say that quality differs by language and that it was not trained to excel at world knowledge). It answers directly, with no thinking mode; on the own engine it does not call tools yet. The file was converted and quantized by Xylolabs, not by Microsoft. It needs about 4 GB of RAM. MIT licence.",
+      "desc": "Aion 1.0 Instruct by Microsoft (November 2026) is a small model for everyday text work on the computer itself: summaries, rewriting, and questions about a document you paste. 2.3 billion parameters in a file of 1.6 GB, 32K of context, eight languages (English, German, Spanish, Portuguese, Italian, French, Chinese and Japanese; the authors say that quality differs by language and that it was not trained to excel at world knowledge). It answers directly, with no thinking mode; on the own engine it does not call tools yet. Buriti's own engine was checked against llama.cpp on the real file (the same words from the same text, the same chat prompt, the same first choice in four of four passages; the numbers of the two engines agree closely on the finer file of the same model). The file was converted and quantized by Xylolabs, not by Microsoft. It needs about 4 GB of RAM. MIT licence.",
       "file": "Aion-1.0-Instruct-2.3B-Q4_K_M.gguf",
       "url": "https://huggingface.co/Xylolabs/Aion-1.0-Instruct-2.3B-GGUF/resolve/main/Aion-1.0-Instruct-2.3B-Q4_K_M.gguf",
       "size": 1573133888, "sha256": "4bb0c30555404517bd96e5f22ea758adf8e09a4fe02fc69a22b88de563353a97", "min_ram_gb": 4,
-      "native": false, "provider": "Microsoft", "released": "2026-11", "params": "2.3B", "ctx_k": 32,
+      "native": true, "provider": "Microsoft", "released": "2026-11", "params": "2.3B", "ctx_k": 32,
       "license": "MIT", "non_commercial": false, "langs": "8",
       "english_best": true, "thinking": false, "coding": false, "embedding": false, "translation": false, "rerank": false, "decision": false,
       "note": "a74 (ROADMAP 171): architecture aion (`src/native/aion.rs`: the Qwen3 layer with sliding and full layers), written from llama.cpp b13683 and tested on a synthetic model only. Microsoft publishes no GGUF: the file is the conversion of Xylolabs (revision 3c9f546068beebb229b37d64a33df0eb7df45672, files rebuilt by them on 2026-12-24); size and SHA-256 from the Hugging Face API (LFS oid) on 2026-12-30; the header was read by range requests, no weight was downloaded. MIT: the LICENSE file of microsoft/Aion-1.0-Instruct-2.3B was read (plain MIT, no added terms). english_best: the card says multilingual data is about 6% of the training data."
@@ -1430,11 +1430,11 @@
     },
     {
       "id": "hy-mt3-1.8b", "name": "Hy-MT3 1.8B (Q4_K_M, translation)",
-      "desc": "Tencent's translation model of November 2026, small and made for 102 languages, in one file of 1.3 GB. Use it from the Translate button: the window writes the short instruction of the model for you. It does NOT have Yoruba, Oromo, Hausa, Zulu, Igbo, Shona and Papiamento (MADLAD-400 has them), and it does not tell Brazilian from European Portuguese. EXPERIMENTAL in Buriti's own engine: its numbers are close to those of llama.cpp, but no person has judged its translations yet. The authors state a limit of 8K tokens for one request. Apache 2.0 licence.",
+      "desc": "Tencent's translation model of November 2026, small and made for 102 languages, in one file of 1.3 GB. Use it from the Translate button: the window writes the short instruction of the model for you. It does NOT have Yoruba, Oromo, Hausa, Zulu, Igbo, Shona and Papiamento (MADLAD-400 has them), and it does not tell Brazilian from European Portuguese. Buriti's own engine was checked against llama.cpp on the real file (the same words from the same text, the same chat prompt, the same first choice in six of six passages), but no person has judged its translations yet. The authors state a limit of 8K tokens for one request. Apache 2.0 licence.",
       "file": "Hy-MT3-1.8B-Q4_K_M.gguf",
       "url": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf",
       "size": 1348432160, "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942", "min_ram_gb": 3,
-      "native": false, "provider": "Tencent", "released": "2026-11", "params": "1.8B", "ctx_k": 8,
+      "native": true, "provider": "Tencent", "released": "2026-11", "params": "1.8B", "ctx_k": 8,
       "license": "Apache 2.0", "non_commercial": false, "langs": "102",
       "english_best": false, "thinking": false, "coding": false, "embedding": false, "translation": true, "rerank": false, "decision": false,
       "note": "a70 (ROADMAP 147): official Tencent GGUF, architecture hunyuan-dense (`src/native/hunyuan.rs`), prompt and languages in `src/translate_hymt.rs`. Size and SHA-256 from X-Linked-Size and X-Linked-ETag on 2026-12-28. The header says 262144 of context; `ctx_k` is the max_context 8192 of the card. `embedding` stays false: it is a chat file, so the battery and the CI can ask it questions; the window and the filter use `translation`."
@@ -1571,8 +1571,7 @@
     }
   ],
   "native_experimental": [
-    { "id": "nanbeige4.3-3b", "note": "2026-12-16 (0.8.4): Granite 4.2 (D261, ratio 0.90 against the BF16), SmolLM3 (D262, F16 at the strict bar) and Ornith (tokens and chat ids identical, logits at the Q4_K_M level, no float control) left this list for native: true; GigaChat 3.1 followed later the same day (D264: tokens and chat ids identical, top-1 equal on 4 of 4, differences 0.19 to 0.67, quantized file only) A28: Nanbeige4.3 3B, only against its own reference; no llama.cpp comparison yet" },
-    { "id": "qwen3.8-flash-next", "note": "2026-12-14: Qwen3.5 4B and 9B, Jan v3.5 4B and MiniCPM5 1B left this list for native: true after the llama.cpp comparison (D248) 2026-12-12: qx1 (qwen4exp) and gl2 (glm-dsa) delivered; both only against their own references, no llama.cpp comparison yet" },
+    { "id": "qwen3.8-flash-next", "note": "2026-12-14: Qwen3.5 4B and 9B, Jan v3.5 4B and MiniCPM5 1B left this list for native: true after the llama.cpp comparison (D248) 2026-12-12: qx1 (qwen4exp) and gl2 (glm-dsa) delivered; both only against their own references, no llama.cpp comparison yet 2026-12-16 (0.8.4): Granite 4.2 (D261, ratio 0.90 against the BF16), SmolLM3 (D262, F16 at the strict bar) and Ornith (tokens and chat ids identical, logits at the Q4_K_M level, no float control) left this list for native: true; GigaChat 3.1 followed later the same day (D264: tokens and chat ids identical, top-1 equal on 4 of 4, differences 0.19 to 0.67, quantized file only) 2026-12-31 (0.9.12, owner's word): Nanbeige4.3 3B (tokens 11 of 11 and chat ids 3 of 3 on the build of the day; Q8_0 mean 0.07 to 0.12, Q4_K_M 0.19 to 0.26) and Aion 1.0 2.3B (Q8_0 against llama.cpp b13683: same first choice 4 of 4, mean 0.02 to 0.09, largest 0.08 to 0.17; Q4_K_M 0.13 to 0.31) left this list for native: true" },
     { "id": "glm-5.3-iq1s" },
     { "id": "glm-5.3-flash" },
     { "id": "glm-5.3-flash-iq1s" },
@@ -1580,7 +1579,6 @@
     { "id": "qwen4-35b-a3b-iq2" },
     { "id": "qwen4-35b-a3b-iq1s" },
     { "id": "gpt-oss-20b" },
-    { "id": "aion-1.0-2.3b", "note": "a74: architecture aion written from llama.cpp b13683; on the real file on 2026-12-31: tokens 11 of 11, chat prompt ids 3 of 3 and the same first choice in 4 of 4 texts, but a mean difference of 0.13 to 0.31, above the usual: experimental" },
     { "id": "qwen3-reranker-4b" },
     { "id": "qwen3-reranker-8b" },
     { "id": "qwen-sea-lion-v5-9b" },
@@ -1629,14 +1627,12 @@
     { "id": "madlad400-3b-mt", "note": "a64 (item 94): MADLAD-400 3B MT (t5 encoder-decoder, `src/native/seq2seq/`), only the Translate window runs it; never run on the real file" },
     { "id": "gemma4-e2b-qat", "note": "a70 (ROADMAP 144 to 147): four files added on 2026-12-28" },
     { "id": "qwen3vl-4b" },
-    { "id": "hy-mt3-1.8b" },
     { "id": "granite-4.2-8b", "note": "a71: three rows of architectures the engine already runs; none of the three files was run" },
     { "id": "gemma3-270m" },
     { "id": "mistral-small-4-119b-iq1m" },
     { "id": "mellum2.1-12b-a2.5b", "note": "a71: Mellum 2.1 and MiniCPM5 15B (mellum, minicpm5_moe): synthetic models and a four-layer cut only; never run on the whole files" },
     { "id": "minicpm5-15b-a2.5b" },
-    { "id": "nemotron-3-nano-4b", "note": "a71: only the headers of these two files were read; never run" },
-    { "id": "sea-lion-v5-e2b" }
+    { "id": "sea-lion-v5-e2b", "note": "a71: compared with llama.cpp on the real file on 2026-12-29: tokens 11 of 11, chat ids 3 of 3, same first choice 4 of 4, but a mean difference of 0.22 to 0.58 (Gemma 4 family, no float control): stays experimental. Nemotron 3 Nano 4B (largest difference 0.234) and Hy-MT3 1.8B (largest 0.43) left this list on 2026-12-31 by the owner's word" }
   ],
   "audio_without_language_list": [
     { "id": "gemma4-e2b" },

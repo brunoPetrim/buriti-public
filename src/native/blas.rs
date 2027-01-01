@@ -131,7 +131,10 @@ fn process_on() -> bool {
         }
         let ok = available();
         if ok {
-            eprintln!("[native] prompt reading through Apple's Accelerate library (BURITI_ACCELERATE=1), {BATCH} tokens per batch");
+            // a75: the batch really used (BURITI_PREFILL_BATCH wins; the log printed the constant). Read here, not through
+            // `prefill_batch()`, which comes back to this same once-only decision.
+            let batch = std::env::var("BURITI_PREFILL_BATCH").ok().and_then(|s| s.trim().parse::<usize>().ok()).filter(|n| (1..=1024).contains(n)).unwrap_or(BATCH);
+            eprintln!("[native] prompt reading through Apple's Accelerate library (BURITI_ACCELERATE=1), {batch} tokens per batch");
         }
         ok
     })

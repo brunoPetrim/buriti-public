@@ -274,6 +274,124 @@ unsafe fn gelu_mul_avx2(g: &mut [f32], u: &[f32]) {
 
 // -------------------------------------------------------------------------- atenção
 
+/// a75: rows ahead that the decode attention asks the processor to fetch (f16 cache: the x86-64 AVX2 route and the NEON kernel of
+/// `neon_attn.rs`; the block route of the prefill uses it as on/off, see `block_hint_rows`). One generated token reads
+/// the K and V slices of ONE KV head from every position of every layer: slices that sit `kv_dim` u16 apart (2 KB for Qwen3 0.6B), a
+/// stride at the limit of the hardware prefetcher, which also stops at every 4 KB page. A prefetch never changes a value, so the bits of
+/// the result are the same with any distance. `BURITI_ATTN_PREFETCH=<n>` (environment only, read once per process; diagnostic):
+/// 0 = off, at most 64; the default is `ATTN_PREFETCH_DEFAULT`.
+#[allow(dead_code)] // used by the x86-64 route and the benches only
+pub(crate) const ATTN_PREFETCH_DEFAULT: usize = 8;
+
+/// The distance for a value of the variable (`None` = not set). Pure, so the tests can call it.
+#[allow(dead_code)] // used by the x86-64 route and the benches only
+pub(crate) fn attn_prefetch_from(v: Option<&str>) -> usize {
+    match v.map(str::trim) {
+        None | Some("") => ATTN_PREFETCH_DEFAULT,
+        Some(t) => t.parse::<usize>().map_or(ATTN_PREFETCH_DEFAULT, |n| n.min(64)),
+    }
+}
+
+#[allow(dead_code)] // used by the x86-64 route and the benches only
+#[inline]
+pub(crate) fn attn_prefetch() -> usize {
+    static D: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *D.get_or_init(|| attn_prefetch_from(std::env::var("BURITI_ATTN_PREFETCH").ok().as_deref()))
+}
+
+/// Asks for the cache lines that hold `bytes` bytes from `p` on. Only a hint: the address may lie past the end of the cache.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn prefetch_span(p: *const u16, bytes: usize) {
+    use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+    let p = p as *const i8;
+    let mut o = 0;
+    while o < bytes {
+        _mm_prefetch::<_MM_HINT_T0>(p.wrapping_add(o));
+        o += 64;
+    }
+    // a slice that does not start on a line boundary ends on one more line
+    _mm_prefetch::<_MM_HINT_T0>(p.wrapping_add(bytes.saturating_sub(1)));
+}
+
+// a75, second step: the same hint in the BLOCK route (`attend_block_avx2`: the prefill, and every call of a processor with the 512-bit
+// loops) and in the NEON kernel (`neon_attn.rs`). In the block route the hint is one TILE ahead, not `BURITI_ATTN_PREFETCH` rows: a tile
+// is converted in a tight loop (the rows of the next 8 positions would arrive too late) and then scored for every token of the block,
+// so the rows of the next tile are asked for while this one is converted and they travel while it is scored. The variable only turns
+// the hint on (any value but 0) or off (0) there.
+#[cfg(all(test, target_arch = "x86_64"))]
+thread_local! {
+    /// Tests: the distance for the block route on this thread (`None` = `attn_prefetch()`, the environment).
+    pub(crate) static BLOCK_PF_TEST: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Tests: rows that the block route asked for on this thread (one `prefetch_span` each), K and V together.
+    pub(crate) static BLOCK_HINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Planted bugs of the hint of the block route (`BURITI_PLANT_A75_PFHINT=<n>`, test builds, read once): 1 the hint is issued even with
+/// distance 0, 2 no hint at all. (3 and 4 are the same two in `neon_attn.rs`.)
+#[cfg(all(test, target_arch = "x86_64"))]
+fn a75_hint_plant() -> u32 {
+    static P: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *P.get_or_init(|| std::env::var("BURITI_PLANT_A75_PFHINT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+}
+
+/// Rows ahead that the block route hints while it converts a tile of `tile` rows: `tile` (the next tile) or 0 (no hint).
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn block_hint_rows(tile: usize) -> usize {
+    #[cfg(test)]
+    {
+        if a75_hint_plant() == 1 {
+            return tile; // planted 1: the hint is issued even with distance 0
+        }
+        if a75_hint_plant() == 2 {
+            return 0; // planted 2: no hint at all
+        }
+    }
+    #[cfg(test)]
+    let d = BLOCK_PF_TEST.with(|c| c.get()).unwrap_or_else(attn_prefetch);
+    #[cfg(not(test))]
+    let d = attn_prefetch();
+    if d != 0 {
+        tile
+    } else {
+        0
+    }
+}
+
+/// `convert_tile` (the 256-bit or the 512-bit one) with the hint: with `ahead != 0` the rows are converted four at a time and, before
+/// each four, the same head of the rows `ahead` positions further is asked for (one `prefetch_span` per row: one hint per cache line of
+/// the slice, as in the decode). The conversion of a row does not depend on the other rows, so the values are the same in any split;
+/// `ahead == 0` is the one call of before. The hinted rows may lie past the end of the cache (an address only, never read).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe fn convert_tile_hinted(wide: Option<super::x512::Wide>, src: &[u16], first: usize, n: usize, kv_dim: usize, base: usize, hd: usize, dst: *mut f32, ahead: usize) {
+    if ahead == 0 {
+        match wide {
+            Some(w) => attn512::convert_tile(w, src, first, n, kv_dim, base, hd, dst),
+            None => convert_tile(src, first, n, kv_dim, base, hd, dst),
+        }
+        return;
+    }
+    // once per tile, not per row: the benches run in test builds too
+    #[cfg(test)]
+    BLOCK_HINTS.with(|c| c.set(c.get() + n));
+    let mut r = 0;
+    while r < n {
+        let m = (n - r).min(4);
+        for i in 0..m {
+            prefetch_span(src.as_ptr().wrapping_add((first + r + i + ahead) * kv_dim + base), hd * 2);
+        }
+        match wide {
+            Some(w) => attn512::convert_tile(w, src, first + r, m, kv_dim, base, hd, dst.add(r * hd)),
+            None => convert_tile(src, first + r, m, kv_dim, base, hd, dst.add(r * hd)),
+        }
+        r += m;
+    }
+}
+
 /// Atenção de UM token para o grupo de `group` cabeças de consulta que compartilham a cabeça de KV
 /// `g` (GQA). `q`: group·hd (as cabeças do grupo são contíguas); `kc`/`vc`: cache em f16 desta
 /// camada (posição t, cabeça g em `t·kv_dim + g·hd`); `pos`: posição do token (enxerga 0..=pos);
@@ -406,7 +524,14 @@ unsafe fn attend_group_avx2(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: us
     let mut t = 0;
     if np >= 4 {
         let mut buf4 = [0f32; 4 * MAX_HEAD_DIM];
+        let pf = attn_prefetch();
         while t + 4 <= np {
+            if pf != 0 {
+                // a75: the K slices of the four positions `pf` rows ahead (a hint only: no value depends on it)
+                for r in 0..4 {
+                    prefetch_span(kc.as_ptr().wrapping_add((t + pf + r) * kv_dim + g * hd), hd * 2);
+                }
+            }
             for r in 0..4 {
                 let src = kc.as_ptr().add((t + r) * kv_dim + g * hd);
                 let mut c = 0;
@@ -513,8 +638,13 @@ unsafe fn attend_group_avx2(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: us
 unsafe fn pv_pass<const J: usize, const W: usize>(vc: &[u16], base: usize, kv_dim: usize, sc: *const f32, np: usize, o: *mut f32, hd: usize) {
     use std::arch::x86_64::*;
     let mut acc = [[_mm256_setzero_ps(); W]; J];
+    let pf = attn_prefetch();
     for t in 0..np {
         let vp = vc.as_ptr().add(t * kv_dim + base);
+        if pf != 0 {
+            // a75: the same columns of the row `pf` positions ahead (a hint only)
+            prefetch_span(vp.wrapping_add(pf * kv_dim), W * 16);
+        }
         let mut v = [_mm256_setzero_ps(); W];
         for w in 0..W {
             v[w] = _mm256_cvtph_ps(_mm_loadu_si128(vp.add(w * 8) as *const __m128i));
@@ -770,14 +900,13 @@ unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], 
     // positions per tile: a multiple of 4, at least 8 (`hd <= 512`)
     let tile = (ATTN_TILE_F32 / hd) & !3;
     let mut buf = [0f32; ATTN_TILE_F32];
+    // a75: rows ahead of the hint (the next tile), 0 = none; only while there IS a next tile
+    let pf = block_hint_rows(tile);
     // 1) scores
     let mut t0 = lo_min;
     while t0 <= hi_max {
         let t1 = (t0 + tile).min(hi_max + 1);
-        match wide {
-            Some(w) => attn512::convert_tile(w, kc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr()),
-            None => convert_tile(kc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr()),
-        }
+        convert_tile_hinted(wide, kc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr(), if t1 <= hi_max { pf } else { 0 });
         for (i, &(lo, hi)) in spans.iter().enumerate() {
             let a = lo.max(t0);
             let b = if planted == 3 { hi.min(t1) } else { (hi + 1).min(t1) };
@@ -819,10 +948,7 @@ unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], 
     let mut t0 = lo_min;
     while t0 <= hi_max {
         let t1 = (t0 + tile).min(hi_max + 1);
-        match wide {
-            Some(w) => attn512::convert_tile(w, vc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr()),
-            None => convert_tile(vc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr()),
-        }
+        convert_tile_hinted(wide, vc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr(), if t1 <= hi_max { pf } else { 0 });
         for (i, &(lo, hi)) in spans.iter().enumerate() {
             let a = lo.max(t0);
             let b = (hi + 1).min(t1);
@@ -1047,6 +1173,138 @@ mod tests {
     }
 
     /// A atenção agrupada (AVX2) coincide com a escalar, para vários grupos, posições e head_dim.
+    /// a75: the prefetch distance of the decode attention: unset or unreadable = the default, 0 = off, never above 64.
+    #[test]
+    fn a75_attn_prefetch_distance_is_read_safely() {
+        fn a75_plant() -> u32 {
+            std::env::var("BURITI_PLANT_A75_PF").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0)
+        }
+        // planted: 1 = "0" does not switch the hint off, 2 = the distance is not capped
+        let f = |v: Option<&str>| if a75_plant() == 1 && v == Some("0") { 8 } else if a75_plant() == 2 { attn_prefetch_from(v).max(65) } else { attn_prefetch_from(v) };
+        assert_eq!(f(None), ATTN_PREFETCH_DEFAULT);
+        assert_eq!(f(Some("")), ATTN_PREFETCH_DEFAULT);
+        assert_eq!(f(Some("x")), ATTN_PREFETCH_DEFAULT);
+        assert_eq!(f(Some("0")), 0, "0 switches the hint off");
+        assert_eq!(f(Some(" 4 ")), 4);
+        assert_eq!(f(Some("999")), 64, "never farther than 64 rows");
+        assert!(ATTN_PREFETCH_DEFAULT <= 64);
+    }
+
+    /// a75: the hint reaches past the end of a cache that ends exactly at the last row (the last positions ask for rows that do not
+    /// exist): the kernel must neither fault nor change a bit against the scalar code's own result on the same data.
+    #[test]
+    fn a75_attention_at_the_end_of_the_cache_equals_the_scalar_route() {
+        let mut s = 77u64;
+        let (hd, group, n_kv, np) = (128usize, 2usize, 8usize, 37usize);
+        let kv_dim = n_kv * hd;
+        // the cache ends at the last element the last position can read
+        let g = n_kv - 1;
+        let len = (np - 1) * kv_dim + (g + 1) * hd;
+        let kc: Vec<u16> = (0..len).map(|_| f32_to_f16(lcg(&mut s))).collect();
+        let vc: Vec<u16> = (0..len).map(|_| f32_to_f16(lcg(&mut s))).collect();
+        let q: Vec<f32> = (0..group * hd).map(|_| lcg(&mut s)).collect();
+        let scale = 1.0 / (hd as f32).sqrt();
+        let (mut sa, mut sb) = (vec![0f32; group * np], vec![0f32; group * np]);
+        let (mut oa, mut ob) = (vec![0f32; group * hd], vec![0f32; group * hd]);
+        attend_group_capped(&q, &kc, &vc, np - 1, g, group, hd, kv_dim, scale, 0.0, &mut sa, &mut oa);
+        attend_group_scalar(&q, &kc, &vc, np - 1, g, group, hd, kv_dim, scale, 0.0, &mut sb, &mut ob);
+        for (a, b) in oa.iter().zip(&ob) {
+            assert!((a - b).abs() <= 2e-5 * (1.0 + b.abs()), "{a} against {b}");
+        }
+        assert!(oa.iter().all(|x| x.is_finite()));
+    }
+
+    /// One block of `nt` tokens (the last one sees `0..=last`) through `attend_block` with the hint distance `pf` forced on this thread:
+    /// (outputs, rows hinted, the outputs of one `attend_group_capped` call per token, the outputs of the scalar code). Head size 128,
+    /// so a tile has 32 positions; `kc` and `vc` end exactly at the last row.
+    #[cfg(target_arch = "x86_64")]
+    #[allow(clippy::type_complexity)]
+    fn a75_block_run(pf: usize, nt: usize, last: usize, group: usize, seed: u64) -> (Vec<Vec<f32>>, usize, Vec<Vec<f32>>, Vec<Vec<f32>>) {
+        let mut s = seed;
+        let (hd, n_kv) = (128usize, 8usize);
+        let kv_dim = n_kv * hd;
+        let g = n_kv - 1;
+        // the cache ends at the last element the last position can read
+        let len = last * kv_dim + (g + 1) * hd;
+        let kc: Vec<u16> = (0..len).map(|_| f32_to_f16(lcg(&mut s))).collect();
+        let vc: Vec<u16> = (0..len).map(|_| f32_to_f16(lcg(&mut s))).collect();
+        let q_stride = group * hd;
+        let q: Vec<f32> = (0..nt * q_stride).map(|_| lcg(&mut s)).collect();
+        let spans: Vec<(usize, usize)> = (0..nt).map(|i| (0, last + 1 - nt + i)).collect();
+        let scale = 1.0 / (hd as f32).sqrt();
+        let mut got = vec![vec![7f32; group * hd]; nt];
+        let mut scores: Vec<f32> = Vec::new();
+        BLOCK_PF_TEST.with(|c| c.set(Some(pf)));
+        BLOCK_HINTS.with(|c| c.set(0));
+        {
+            let mut outs: Vec<&mut [f32]> = got.iter_mut().map(|v| v.as_mut_slice()).collect();
+            attend_block(&q, q_stride, &mut outs, &spans, &kc, &vc, g, group, hd, kv_dim, scale, 0.0, &mut scores);
+        }
+        let hints = BLOCK_HINTS.with(|c| c.get());
+        BLOCK_PF_TEST.with(|c| c.set(None));
+        // the one-token kernel and the scalar code on the same data
+        let (mut one, mut scalar) = (Vec::new(), Vec::new());
+        for (i, &(_, hi)) in spans.iter().enumerate() {
+            let (mut sc, mut o) = (vec![0f32; group * (hi + 1)], vec![9f32; group * hd]);
+            attend_group_capped(&q[i * q_stride..], &kc, &vc, hi, g, group, hd, kv_dim, scale, 0.0, &mut sc, &mut o);
+            one.push(o);
+            let (mut sc, mut o) = (vec![0f32; group * (hi + 1)], vec![9f32; group * hd]);
+            attend_group_scalar(&q[i * q_stride..], &kc, &vc, hi, g, group, hd, kv_dim, scale, 0.0, &mut sc, &mut o);
+            scalar.push(o);
+        }
+        (got, hints, one, scalar)
+    }
+
+    /// a75: the block route (the prefill) with the hint. The cache ends exactly at the last row and the last tile is short (37 positions,
+    /// tiles of 32), so the hint of the first tile asks for the rows 32..=63, of which 37..=63 do not exist: the kernel must neither
+    /// fault nor change a bit against the one-token kernel, and it stays within the usual tolerance of the scalar code.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a75_block_attention_at_the_end_of_the_cache_equals_the_one_token_route() {
+        if !block_supported(128) {
+            eprintln!("no block kernel on this CPU, skipping");
+            return;
+        }
+        let bits = |v: &[Vec<f32>]| v.iter().flatten().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for (nt, group) in [(4usize, 2usize), (1, 2), (7, 3)] {
+            let (got, hints, one, scalar) = a75_block_run(8, nt, 36, group, 79);
+            assert!(hints > 0, "the hint must have been issued (and so reached past the end), or this test proves nothing");
+            assert_eq!(bits(&got), bits(&one), "nt={nt} group={group}: the block route against one call per token");
+            for (a, b) in got.iter().flatten().zip(scalar.iter().flatten()) {
+                assert!((a - b).abs() <= 2e-5 * (1.0 + b.abs()), "nt={nt} group={group}: {a} against {b}");
+            }
+            // and the same bits without the hint
+            let (off, none, _, _) = a75_block_run(0, nt, 36, group, 79);
+            assert_eq!(none, 0);
+            assert_eq!(bits(&got), bits(&off), "nt={nt} group={group}: a hint changed a value");
+        }
+    }
+
+    /// a75: how many rows the block route asks for. With a distance: every tile that has a next one asks for the whole next tile, once
+    /// in the K pass and once in the V pass; a call that fits in one tile asks for nothing. With distance 0: nothing at all.
+    /// Planted (`BURITI_PLANT_A75_PFHINT`): 1 = the hint is issued with distance 0 too, 2 = no hint at all.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a75_block_attention_hints_the_next_tile_and_nothing_when_off() {
+        if !block_supported(128) {
+            eprintln!("no block kernel on this CPU, skipping");
+            return;
+        }
+        // 100 positions, tiles of 32: the tiles 0..32, 32..64 and 64..96 have a next one, 96..100 does not
+        for pf in [1usize, 8, 64] {
+            let (_, hints, _, _) = a75_block_run(pf, 4, 99, 2, 83);
+            assert_eq!(hints, 2 * 3 * 32, "distance {pf}: K and V, three tiles with a next one, 32 rows each");
+        }
+        let (_, hints, _, _) = a75_block_run(0, 4, 99, 2, 83);
+        assert_eq!(hints, 0, "distance 0 switches the hint off");
+        // one tile only (20 positions): there is no next tile to ask for
+        let (_, hints, _, _) = a75_block_run(8, 4, 19, 2, 83);
+        assert_eq!(hints, 0, "a call of one tile has nothing ahead");
+        // exactly two full tiles (64 positions): only the first has a next one
+        let (_, hints, _, _) = a75_block_run(8, 4, 63, 2, 83);
+        assert_eq!(hints, 2 * 32);
+    }
+
     #[test]
     fn attention_matches_scalar() {
         let mut s = 11u64;
@@ -1471,7 +1729,15 @@ mod tests {
 pub(super) fn attention_state() -> String {
     #[cfg(target_arch = "aarch64")]
     {
-        format!("NEON attention (f16 KV cache) in use: {}", if neon_attn::enabled() { "yes" } else { "no (the scalar attention runs)" })
+        // a75: the runtime check may have switched the kernel off after `enabled()` was decided; say so (the battery reads this line)
+        let s = if !neon_attn::enabled() {
+            "no (the scalar attention runs)"
+        } else if neon_attn::tripped() {
+            "no: switched off for this process by the runtime check, which found a difference from the scalar code (the scalar attention runs)"
+        } else {
+            "yes"
+        };
+        format!("NEON attention (f16 KV cache) in use: {s}")
     }
     #[cfg(not(target_arch = "aarch64"))]
     {

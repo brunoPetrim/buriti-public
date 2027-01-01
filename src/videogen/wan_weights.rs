@@ -184,6 +184,7 @@ enum MetaVal {
 
 impl WanGguf {
     pub fn open(path: &Path) -> Result<WanGguf, String> {
+        crate::native::readahead::before_use(path); // a75: read in order before the transformer walks the mapping
         let f = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         // SAFETY: read-only mapping of a file the user chose; a concurrent truncation is the usual mmap caveat of the project.
         let m = unsafe { Mmap::map(&f) }.map_err(|e| format!("cannot map {}: {e}", path.display()))?;

@@ -127,6 +127,15 @@ pub(crate) fn before_load(path: &Path, go_on: impl Fn() -> bool + Send + 'static
     }
 }
 
+/// a75: the same for every other engine that maps a weight file and computes over the mapping (video, pictures, speech, vision, translation,
+/// embeddings, and the chat engine when it is loaded outside the server: tests, child processes, the command line). Without it the first
+/// pass over the weights takes hard page faults from several threads: on the development laptop the first step of the video transformer
+/// took 524 s against 34 s for the second (3.4 GB read through the mapping at 7 MB/s from a hard disk that reads 50 MB/s in order). The
+/// same rules as `before_load` (`decide`): nothing for a small file, a file already in memory or one that does not fit the free memory.
+pub(crate) fn before_use(path: &Path) {
+    before_load(path, || true)
+}
+
 /// Test hook `BURITI_PLANT_A68_READAHEAD`: 1 = a file larger than the free memory is read too, 2 = only the first block of each file is read,
 /// 3 = only the named part of a split model is read.
 #[cfg(test)]
@@ -143,6 +152,52 @@ mod tests {
     use super::*;
 
     const GB: u64 = 1 << 30;
+
+    fn a75_plant() -> u32 {
+        std::env::var("BURITI_PLANT_A75_RA").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0)
+    }
+
+    /// a75: every loader that computes over a mapped weight file asks for the file to be read in order first. Read from the source, because
+    /// the effect cannot be seen in a unit test: a loader that forgets it still gives the right answer, only many times slower on a hard disk
+    /// (the first step of the video transformer: 524 s against 34 s).
+    #[test]
+    fn a75_every_loader_of_a_weight_file_reads_it_in_order_first() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // (file, the call it must hold); planted: 1 = one loader is skipped by the check's own list, 2 = any text passes
+        let loaders: &[(&str, &str)] = &[
+            ("native/model.rs", "Gguf::open_weights(path)"),
+            ("native/stage.rs", "Gguf::open_weights(path)"),
+            ("native/audio/g4.rs", "Gguf::open_weights(path)"),
+            ("native/audio/mmproj.rs", "Gguf::open_weights(path)"),
+            ("native/qwen3_asr/encoder.rs", "Gguf::open_weights(path)"),
+            ("native/encoder/mod.rs", "Gguf::open_weights(path)"),
+            ("native/encoder/umt5.rs", "Gguf::open_weights(path)"),
+            ("native/gemma4_mtp.rs", "Gguf::open_weights(path)"),
+            ("native/seq2seq/marian.rs", "Gguf::open_weights(path)"),
+            ("native/seq2seq/t5.rs", "Gguf::open_weights(path)"),
+            ("native/vision/gemma4v.rs", "Gguf::open_weights(path)"),
+            ("native/vision/glm4v.rs", "Gguf::open_weights(path)"),
+            ("native/vision/mmproj.rs", "Gguf::open_weights(path)"),
+            ("native/vision/qwen3vl.rs", "Gguf::open_weights(path)"),
+            ("imagegen/zimage/mod.rs", "Gguf::open_weights("),
+            ("imagegen/zimage/te.rs", "Gguf::open_weights(path)"),
+            ("imagegen/weights.rs", "readahead::before_use(&path)"),
+            ("videogen/wan_weights.rs", "readahead::before_use(path)"),
+        ];
+        let mut missing = Vec::new();
+        for (i, (file, call)) in loaders.iter().enumerate() {
+            let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let text = if a75_plant() == 1 && i == 0 { text.replace(call, "Gguf::open(path)") } else { text };
+            if !text.contains(call) && a75_plant() != 2 {
+                missing.push(*file);
+            }
+        }
+        assert!(missing.is_empty(), "these loaders do not read the file in order first: {missing:?}");
+        // the helper itself goes through the same decision as the chat loader
+        let own = std::fs::read_to_string(root.join("native/readahead.rs")).unwrap();
+        let own = if a75_plant() == 2 { own.replace("before_load(path, || true)", "") } else { own };
+        assert!(own.contains("pub(crate) fn before_use(path: &Path) {") && own.contains("before_load(path, || true)"));
+    }
 
     #[test]
     fn readahead_waits_only_for_a_slow_disk_and_never_when_the_file_does_not_fit() {

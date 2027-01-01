@@ -182,7 +182,7 @@ fn norm_of(g: &Gguf, prefix: &str, n: usize) -> Result<Norm, String> {
 
 impl QwenMmproj {
     pub fn open(path: &Path) -> Result<QwenMmproj, String> {
-        QwenMmproj::from_gguf(Gguf::open(path)?)
+        QwenMmproj::from_gguf(Gguf::open_weights(path)?)
     }
 
     pub fn from_gguf(g: Gguf) -> Result<QwenMmproj, String> {

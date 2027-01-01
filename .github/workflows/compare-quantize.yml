@@ -1,0 +1,159 @@
+# compare-quantize.yml: MANUAL ONLY (workflow_dispatch), PUBLIC REPOSITORY ONLY. It never runs on a push or a pull request.
+#
+# Buriti's own quantizer against `llama-quantize` of the pinned llama.cpp package, TENSOR BY TENSOR, on the three systems the project
+# cannot test by hand. On Windows every file type was byte-identical (310 of 310 tensors, Qwen3 0.6B, with an importance matrix made by
+# Buriti); equality on Linux and macOS was never checked. The two IQ1 types sort values with the C library's `qsort`, whose order of equal
+# values differs between systems: outside Windows Buriti uses a stable order by default, and BURITI_IQ1_QSORT=msvc|stable forces one.
+# For IQ1_S and IQ1_M this workflow runs Buriti three times (default, stable, msvc) and says which one equals THIS system's llama-quantize.
+#
+# What runs, in order (tools/ci-quantize.js):
+#   1. the pinned llama.cpp package (tools/llama-cpp-ci-manifest.txt): SHA-256 AND size checked before the archive is read, the members
+#      listed before anything is written, extracted into a new empty folder (tools/ci-llama.js)
+#   2. the source model as DATA: the F16 file of Qwen3 0.6B, SHA-256 and size of tools/ci-compare-models.json
+#   3. the importance matrix, made by Buriti's own engine (`POST /api/imatrix/start`, what `buriti imatrix` calls)
+#   4. for every type of the input: `llama-quantize --imatrix <matrix> <source> <out> <TYPE> <threads>`, then Buriti
+#      (`POST /api/quantize/start`, what `buriti quantize` calls), then the two files tensor by tensor: type, shape and bytes of every
+#      tensor (the metadata is not compared: the two programs write different keys)
+#   5. the IQ3_M and IQ2_M files Buriti wrote are loaded by the own engine and answer the three prompts of tools/fixtures/models/prompts.json
+#      (24 tokens each); the start of each answer is shown, nothing about quality is judged
+#
+# RULES (the same as the compare-llama-*.yml workflows; CLAUDE.md):
+#  - The ONLY third-party program that runs is `llama-quantize` of the pinned package. It opens no port: it reads two files and writes one.
+#    No other binary of the package is started by this workflow (tools/ci-quantize.js refuses any other name).
+#  - permissions contents: read, no secrets, no cache action, no artifact action, official actions pinned by commit hash, a timeout on
+#    the job and on every long step, public repository only. The only other download is the model file, as data, hash checked.
+# NOTHING in this workflow has run on a real runner yet.
+name: compare-quantize
+
+on:
+  workflow_dispatch:
+    inputs:
+      types:
+        description: "File types to compare, separated by commas (default: the ten IQ types, Q4_K_M and Q2_K; the word all = every type the quantizer writes)"
+        type: string
+        default: "IQ3_M,IQ3_S,IQ3_XS,IQ3_XXS,IQ2_M,IQ2_S,IQ2_XS,IQ2_XXS,IQ1_M,IQ1_S,Q4_K_M,Q2_K"
+      chunks:
+        description: "Pieces of the calibration text for the importance matrix (1 to 40; the Windows comparison used 6)"
+        type: string
+        default: "6"
+      run_x86:
+        description: "Runner: Linux x86-64. Also used when no runner box is ticked"
+        type: boolean
+        default: true
+      run_arm:
+        description: "Runner: Linux ARM64"
+        type: boolean
+        default: true
+      run_mac:
+        description: "Runner: macOS Apple Silicon (7 GB RAM)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare-quantize-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    name: Choose the runners and check the list of types
+    # same condition as ci.yml: only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Matrix from the boxes; an unknown type stops here
+        shell: bash
+        env:
+          X86: ${{ inputs.run_x86 }}
+          ARM: ${{ inputs.run_arm }}
+          MAC: ${{ inputs.run_mac }}
+          TYPES: ${{ inputs.types }}
+        run: |
+          set -euo pipefail
+          node tools/ci-quantize.js plan --types "$TYPES"
+          node tools/ci-quantize.js matrix --x86 "$X86" --arm "$ARM" --mac "$MAC"
+
+  compare:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      BURITI_CI_OUT: ${{ github.workspace }}/ci-out
+      TYPES: ${{ inputs.types }}
+      CHUNKS: ${{ inputs.chunks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Stable Rust (rustup already ships on the image)"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; node --version; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+          df -h . || true
+          node tools/ci-report.js machine-start || true
+      - name: "The manifest and the helpers (no network, nothing started)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/ci-llama.js check-manifest
+          node --test tools/ci-quantize.test.js
+          node tools/ci-quantize.js plan --types "$TYPES"
+      - name: "Build Buriti (development profile, opt-level 3)"
+        timeout-minutes: 120
+        shell: bash
+        run: node tools/ci-report.js run build -- cargo build --locked
+      # outside the checkout: the package, the model, the matrix and every output
+      - name: "llama-quantize and Buriti on every type, compared tensor by tensor"
+        if: always()
+        timeout-minutes: 200
+        shell: bash
+        run: node tools/ci-report.js run quant_run -- node tools/ci-quantize.js run --bin target/debug/buriti --dir "$RUNNER_TEMP/quantize" --types "$TYPES" --chunks "$CHUNKS"
+      - name: "Do the IQ3_M and IQ2_M files Buriti wrote load and answer? (no verdict on quality)"
+        if: always()
+        timeout-minutes: 45
+        shell: bash
+        run: node tools/ci-report.js run quant_answer -- node tools/ci-quantize.js answer --bin target/debug/buriti --dir "$RUNNER_TEMP/quantize"
+      - name: "Compare: the report block and the notices"
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js run quant_summary -- node tools/ci-quantize.js summary --dir "$RUNNER_TEMP/quantize"
+      - name: "Delete the downloaded data (llama.cpp package, model, outputs)"
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/quantize" || true
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      - name: "Fail the job if a step could not run or a default output differs from llama-quantize"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: "build,quant_run,quant_summary"
+        run: node tools/ci-report.js gate

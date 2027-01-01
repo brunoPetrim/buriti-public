@@ -1,0 +1,134 @@
+# compare-tokjson.yml: MANUAL ONLY (workflow_dispatch), PUBLIC REPOSITORY ONLY. It never runs on a push or a pull request.
+#
+# The tokenizer the own engine builds from a model's `tokenizer.json` (the generic reader of src/hfmodel/tokjson, the engine side in
+# src/native/tokenizer/json.rs) against the tokenizer of the GGUF of the same model, by TOKEN IDS, on real files. The reader was proven
+# only on hand-made folders; this is its first run on real ones. Two models of different tokenizer kinds
+# (tools/ci-tokjson-manifest.json): Qwen3 0.6B (byte-level BPE) and bge-small-en-v1.5 (WordPiece).
+#
+# What runs, in order (tools/ci-tokjson.js):
+#   1. fetch   the tokenizer files of each model from its original repository at ONE commit, and the GGUF of the catalog. A file is kept
+#              only when its size and its SHA-256 are the ones of the manifest; a small plain-git file whose SHA-256 is not in the
+#              manifest yet is kept only when its size and its git blob id are (the SHA-256 it has is printed, to be copied in)
+#   2. ours    the ignored test native::tokenizer::a75_json_real_tests::a75_tokjson_real_folder_matches_gguf, once per model: 11 fixed
+#              texts and the 19 of tools/fixtures/wordpiece-texts.json through both tokenizers; the count of equal texts and the first
+#              difference of each differing text
+# The chat prompt is NOT compared (a difference there may be the generic template path, not the tokenizer).
+#
+# Rules: NOTHING third-party is started (the files are data; the only program is this repository's own test executable). permissions
+# contents: read, no secrets, no cache action, no artifact action, official actions pinned by commit hash, a timeout on the job and on
+# every long step, public repository only.
+# NOTHING in this workflow has run on a real runner yet.
+name: compare-tokjson
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_x86:
+        description: "Runner: Linux x86-64. Also used when no runner box is ticked"
+        type: boolean
+        default: true
+      run_arm:
+        description: "Runner: Linux ARM64"
+        type: boolean
+        default: false
+      run_mac:
+        description: "Runner: macOS Apple Silicon (7 GB RAM)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare-tokjson-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    name: Choose the runners
+    # same condition as ci.yml: only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Matrix from the boxes
+        shell: bash
+        env:
+          X86: ${{ inputs.run_x86 }}
+          ARM: ${{ inputs.run_arm }}
+          MAC: ${{ inputs.run_mac }}
+        run: node tools/ci-tokjson.js matrix --x86 "$X86" --arm "$ARM" --mac "$MAC"
+
+  compare:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      BURITI_CI_OUT: ${{ github.workspace }}/ci-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Stable Rust (rustup already ships on the image)"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; node --version; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+          df -h . || true
+      - name: "The manifest and the helpers (no network, nothing started)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/ci-tokjson.js check
+          node --test tools/ci-tokjson.test.js
+      # outside the checkout
+      - name: "Fetch the tokenizer files and the GGUF of each model (every file checked before it is kept)"
+        timeout-minutes: 30
+        shell: bash
+        run: node tools/ci-report.js run tokjson_fetch -- node tools/ci-tokjson.js fetch --dir "$RUNNER_TEMP/tokjson"
+      - name: "Build Buriti's unit tests (the tokenizers are in the test program)"
+        if: always()
+        timeout-minutes: 120
+        shell: bash
+        run: node tools/ci-report.js run build_tests -- cargo test --locked --bin buriti --no-run
+      - name: "tokenizer.json against the GGUF, by token ids, one model at a time"
+        if: always()
+        timeout-minutes: 30
+        shell: bash
+        run: node tools/ci-report.js run tokjson_ours -- node tools/ci-tokjson.js ours --dir "$RUNNER_TEMP/tokjson"
+      - name: "Delete the downloaded data"
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/tokjson" || true
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      - name: "Fail the job if a step failed or a tokenizer gives other ids"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: "tokjson_fetch,build_tests,tokjson_ours"
+        run: node tools/ci-report.js gate

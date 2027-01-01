@@ -1,0 +1,31 @@
+{
+  "comment": "The four files of the catalog entry wan2.2-ti2v-5b (src/videogen/catalog.rs) that the video engine opens. Read by tools/ci-video.js (validate-video.yml). Addresses, sizes and SHA-256 are copied from the catalog; tools/ci-video.test.js fails when the two differ. The licence text of the entry is not fetched: the engine does not open it.",
+  "model": "wan2.2-ti2v-5b",
+  "source": "src/videogen/catalog.rs",
+  "files": [
+    {
+      "name": "dit.gguf",
+      "url": "https://huggingface.co/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/57437632ddd08bdcbd1508c866aa22e126ed51d2/Wan2.2-TI2V-5B-Q4_K_M.gguf",
+      "size": 3433116000,
+      "sha256": "95b19697b7f98e65b0a543640e9ca7b4dfec32e2a6e3731e8e10708be52655e2"
+    },
+    {
+      "name": "text_encoder.gguf",
+      "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+      "size": 3655145312,
+      "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40"
+    },
+    {
+      "name": "vae.safetensors",
+      "url": "https://huggingface.co/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/57437632ddd08bdcbd1508c866aa22e126ed51d2/VAE/Wan2.2_VAE.safetensors",
+      "size": 1409400960,
+      "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+    },
+    {
+      "name": "spiece.model",
+      "url": "https://huggingface.co/google/umt5-xxl/resolve/66cb9e7e85526fe440a945569e42c72fb6cbc0ad/spiece.model",
+      "size": 4548313,
+      "sha256": "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+    }
+  ]
+}

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
-use super::{clip, is_stop, median, run_settings, speed_prompt, Ctx, ENGINE_TIMEOUT};
+use super::{a75_plant, clip, is_stop, median, run_settings, speed_hooks as hooks, speed_prompt, Ctx, ENGINE_TIMEOUT};
 use crate::{
     config::Settings,
     helpme::{
@@ -89,6 +89,58 @@ pub async fn find_golden(ctx: &Ctx, m: &ModelRef) -> Option<&'static Golden> {
     golden::by_sha(&sha)
 }
 
+/// What the engine's kernels really use in THIS process, as the engine itself says it (`crate::native::kernel_state_lines`: fixed words about
+/// the NEON mode, the rearranged kernels, the NEON attention and Apple's library; never a path, a key or a name). The lines that say nothing
+/// on this computer ("not applicable") and the two the machine block already has (the switches of the environment) are left out.
+///
+/// Why this and not the engine's start lines, as the step "Fastest settings" prints them: there every measurement is a child process whose
+/// log is a file, here the model is loaded in the program itself and its lines go to the program's own error stream, which the battery cannot
+/// read. And a child started only to read its lines would not explain the numbers of this step: what the engine chooses by the clock (the
+/// number of threads on two kinds of cores, Apple's library or its own kernels) differed from one process to the next in the report of a
+/// real Apple M5, and a kernel switched off by an EARLIER model stays off in this process only.
+pub fn engine_state() -> Vec<String> {
+    kept_state(crate::native::kernel_state_lines())
+}
+
+/// At most this many lines of the engine after each model.
+const STATE_MAX: usize = 8;
+
+pub fn kept_state(lines: Vec<String>) -> Vec<String> {
+    const DROP: [&str; 4] = ["not applicable", "not on this system", "Diagnostic switches", "Experimental ARM switches"];
+    lines.into_iter().filter(|l| !DROP.iter().any(|d| l.contains(d))).map(|l| clip(&l, 240)).take(STATE_MAX).collect()
+}
+
+/// Reads the engine's lines after a model ran against the ones before it was loaded: the lines for the report and, when one of them says
+/// that a kernel is switched off, fell back or runs the scalar code (`hooks::slow_path`), the words of the finding. A line is known again by
+/// its words before the first colon.
+pub fn engine_verdict(before: &[String], after: &[String]) -> (Vec<String>, Option<String>) {
+    fn key(l: &str) -> &str {
+        l.split(':').next().unwrap_or("")
+    }
+    let mut lines = vec![];
+    let mut slow: Vec<String> = vec![];
+    for l in after {
+        let was = before.iter().find(|b| key(b.as_str()) == key(l.as_str()));
+        lines.push(match was {
+            // only a kernel that went from the fast code to the slow one (or back) is shown with its line of before: a line that holds
+            // times or a choice of this load differs from model to model by itself
+            Some(b) if hooks::slow_path(b) != hooks::slow_path(l) => format!("engine after this model ran: {l} [before it was loaded: {b}]"),
+            _ => format!("engine after this model ran: {l}"),
+        });
+        if hooks::slow_path(l) && !a75_plant(6) {
+            // off now and on before: it happened while this very model ran
+            let during = was.is_some_and(|b| !hooks::slow_path(b)) && !a75_plant(8);
+            slow.push(if during {
+                format!("{l} (it happened while THIS model ran: its first answers came from the fast code and the later ones from the slower one)")
+            } else {
+                format!("{l} (it was so before this model was loaded: an earlier model of this battery, or a switch of the environment)")
+            });
+        }
+    }
+    let finding = (!slow.is_empty()).then(|| format!("a kernel of the engine is on its slower path in this process: {}. The speed numbers of this model are those of the slower path", slow.join("; ")));
+    (lines, finding)
+}
+
 pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -> Outcome {
     let j = &ctx.job;
     let g = Some(m.name.as_str());
@@ -119,6 +171,7 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
     let s = run_settings(saved, "native", "cpu", &m.setting_model, &m.setting_path);
     let rss_before = ctx.rss_mb().await;
     let fp_before = super::memory::footprint_now_mb();
+    let engine_before = engine_state();
     let load_s = match ctx.start_model(s.clone(), ENGINE_TIMEOUT).await {
         Ok(x) => x,
         Err(e) if is_stop(&e) => {
@@ -315,6 +368,18 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
         }
     }
 
+    // ---- what the engine's kernels really use now (a75): a kernel that a runtime check switched off, or that fell back, explains a speed
+    // that nothing else in this block explains, and stays so for every model after this one
+    let (engine_lines, slow) = engine_verdict(&engine_before, &engine_state());
+    for l in &engine_lines {
+        j.line("models", &format!("{}: {l}", m.name));
+    }
+    match slow {
+        Some(d) => j.item("models", Status::Finding, "engine kernels", &d, g),
+        None if !engine_lines.is_empty() => j.item("models", Status::Pass, "engine kernels", "after this model ran the engine names no kernel that is switched off or on a slower path in this process (its lines are among the lines of this model above)", g),
+        None => {}
+    }
+
     // ---- unload and the memory check
     j.step("models", &format!("Unloading {} and checking memory", m.name));
     ctx.stop_engine().await;
@@ -331,9 +396,74 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
         return out;
     }
     let allowed = (size_mb / 10).max(200);
-    let left = rss_30.saturating_sub(rss_before);
-    let (st, d) = super::memory::after_unload(left, allowed, fp_30.zip(fp_before).map(|(now, start)| now.saturating_sub(start)), cfg!(target_os = "macos"));
+    // a finding needs growth across the unloads of this battery, not a level above what the model before this one left (a75)
+    let (st, d) = {
+        let mut lv = j.mem.lock().unwrap_or_else(|e| e.into_inner());
+        super::memory::after_unload(&mut lv, allowed, (rss_before, rss_30), fp_before.zip(fp_30), cfg!(target_os = "macos"))
+    };
     j.item("models", st, "memory after unload", &d, g);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    const MODE: &str = "NEON kernel mode in use: dotprod (sdot)";
+    const ON: &str = "NEON attention (f16 KV cache) in use: yes";
+    const OFF: &str = "NEON attention (f16 KV cache) in use: no: switched off for this process by the runtime check (the scalar attention runs)";
+
+    /// Fails with `BURITI_PLANT_A75_HM=6`.
+    #[test]
+    fn a75_hm_a_kernel_switched_off_makes_the_block_of_the_model_a_finding() {
+        let (out, finding) = engine_verdict(&lines(&[MODE, ON]), &lines(&[MODE, OFF]));
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0], format!("engine after this model ran: {MODE}"));
+        assert!(out[1].contains(OFF) && out[1].contains(&format!("[before it was loaded: {ON}]")), "{out:?}");
+        let f = finding.expect("a switch-off is a finding");
+        assert!(f.contains("switched off") && f.contains("The speed numbers of this model are those of the slower path"), "{f}");
+        // the words of the other ways a kernel can be the slow one
+        for l in ["NEON attention (f16 KV cache) in use: no (the scalar attention runs)", "Some kernel: fell back to the generic code"] {
+            assert!(engine_verdict(&[], &lines(&[l])).1.is_some(), "{l}");
+        }
+        // nothing switched off: the lines and no finding
+        let (out, finding) = engine_verdict(&lines(&[MODE, ON]), &lines(&[MODE, ON]));
+        assert!(finding.is_none() && out.len() == 2 && !out.iter().any(|l| l.contains("before it was loaded")), "{out:?}");
+        assert_eq!(engine_verdict(&[], &[]), (vec![], None));
+    }
+
+    /// Fails with `BURITI_PLANT_A75_HM=8`.
+    #[test]
+    fn a75_hm_the_model_during_which_a_kernel_went_off_is_told_from_the_ones_after_it() {
+        let f = engine_verdict(&lines(&[ON]), &lines(&[OFF])).1.unwrap();
+        assert!(f.contains("it happened while THIS model ran") && !f.contains("it was so before"), "{f}");
+        let f = engine_verdict(&lines(&[OFF]), &lines(&[OFF])).1.unwrap();
+        assert!(f.contains("it was so before this model was loaded") && !f.contains("while THIS model ran"), "{f}");
+    }
+
+    /// The report holds the engine's fixed words only: the lines that say nothing here and the switches of the environment are not repeated.
+    #[test]
+    fn a75_hm_only_the_lines_that_say_something_are_kept() {
+        let all = lines(&[
+            MODE,
+            "Repacked Q4_K/Q6_K kernels in use: sdot",
+            "Experimental ARM switches: prefetch 0 blocks",
+            ON,
+            "Prompt reading through Accelerate: chosen for each model when it loads",
+            "Diagnostic switches set in the environment: BURITI_SOMETHING=1",
+        ]);
+        assert_eq!(kept_state(all), lines(&[MODE, "Repacked Q4_K/Q6_K kernels in use: sdot", ON, "Prompt reading through Accelerate: chosen for each model when it loads"]));
+        let x86 = lines(&["NEON kernels: not applicable (this is not an ARM64 CPU)", "NEON attention: not applicable (this is not an ARM64 CPU)", "Prompt reading through Accelerate: not on this system", "Diagnostic switches set in the environment: none"]);
+        assert!(kept_state(x86).is_empty());
+        assert!(kept_state((0..20).map(|i| format!("line {i}: x")).collect()).len() <= STATE_MAX);
+        // what the engine of this very process says is short and names no switch of the environment
+        for l in engine_state() {
+            assert!(l.chars().count() <= 240 && !l.contains("BURITI_HOME") && !l.contains("Diagnostic switches"), "{l}");
+        }
+    }
 }
 

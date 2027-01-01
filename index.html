@@ -100,7 +100,7 @@
         <a class="btn primary" href="download/">Download</a>
         <a class="btn secondary" href="#build">Build from source</a>
       </div>
-      <strong class="ver" translate="no" id="site-version">v0.9.11</strong>
+      <strong class="ver" translate="no" id="site-version">v0.9.12</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="How to start, in three steps">
       <li data-i18n="47d06b58"><strong>Get it.</strong> One executable of about 45 to 50 MB: <a href="download/">download the test build for your system</a> (no Windows or Apple signature yet), or build it from the source (see <a href="#build">Build from source</a>).</li>
@@ -288,8 +288,9 @@
           <tr><td translate="no">Ternary Bonsai 8B</td><td data-i18n="8cc7ac29">Whole real file: token ids equal and the same first choice on 4 of 4 texts, quantized file only (weaker evidence)</td></tr>
           <tr><td translate="no">Mistral Small 4, Muse Glimmer 1.5, Inkling 2 Mini</td><td data-i18n="4eb24ec8">Experimental. Token ids equal and the same first choice on 4 of 4 texts, compared only as files cut to a few layers</td></tr>
           <tr><td translate="no">TinyLlama 1.1B, MobileLLaMA 1.4B / 2.7B</td><td data-i18n="87eb5c56">Token ids equal on 11 of 11 texts; F16 control on TinyLlama and MobileLLaMA 1.4B (largest log-probability difference 0.0026); MobileLLaMA 2.7B against a Q8_0 file only (weaker evidence)</td></tr>
-          <tr><td translate="no">Gemma 3 270M, Nemotron 3 Nano 4B, Gemma-SEA-LION v5 E2B</td><td data-i18n="ebb956f4">Experimental. Real files: the same first choice on 4 of 4 texts; for Nemotron and SEA-LION v5 also the same tokens and chat prompts, and SEA-LION v5 differs more in its numbers than usual for this kind of file</td></tr>
-          <tr><td translate="no">Aion 1.0 Instruct 2.3B</td><td data-i18n="f211caae">Experimental. Real file: token ids and chat ids equal and the same first choice on 4 of 4 texts, but the numbers differ more than usual for this kind of file (mean 0.13 to 0.31); quantized file only</td></tr>
+          <tr><td translate="no">Gemma 3 270M, Gemma-SEA-LION v5 E2B</td><td data-i18n="6289a6b0">Experimental. Real files: the same first choice on 4 of 4 texts; for SEA-LION v5 also the same tokens and chat prompts, and it differs more in its numbers than usual for this kind of file</td></tr>
+          <tr><td translate="no">Nemotron 3 Nano 4B, Hy-MT3 1.8B, Nanbeige4.3 3B</td><td data-i18n="d640acb9">Real files: token ids and chat ids equal and the same first choice on every text tried (4 to 6); largest log-probability difference 0.23 for Nemotron and 0.43 for Hy-MT3; Nanbeige is close on the finer file of the model (mean 0.07 to 0.12) and less close on the smaller one; quantized files only (weaker evidence)</td></tr>
+          <tr><td translate="no">Aion 1.0 Instruct 2.3B</td><td data-i18n="cf392077">Real file: token ids and chat ids equal and the same first choice on 4 of 4 texts; on the finer file of the model the two engines agree closely (mean difference 0.02 to 0.09), on the smaller one less (0.13 to 0.31); quantized files only (weaker evidence)</td></tr>
           <tr><td translate="no">TranslatePsy-AfriSLM 2B</td><td data-i18n="c65162f8">Translation only. Real file: token ids equal on 11 of 11 texts and the same first choice on 4 of 4, mean difference 0.07 to 0.13; the chat prompt with old answers needed a correction, and is equal in 3 of 3 conversations after it; quantized file only</td></tr>
           <tr><td translate="no">Mellum 2.1 12B, MiniCPM 5 15B</td><td data-i18n="6208538f">Experimental. A cut of the first 4 layers of each agrees with llama.cpp; the whole files were not run</td></tr>
           <tr><td data-i18n="6b17858c">gpt-oss 20B (experimental)</td><td data-i18n="e622af86">Real 12 GB file: same top-1 and same first 8 generated tokens on 5 texts, but one text differs by 0.31 in mean logprob; no F16 file to check against</td></tr>

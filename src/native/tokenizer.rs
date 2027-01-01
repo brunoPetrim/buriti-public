@@ -15,6 +15,8 @@ use crate::engine::ChatMsg;
 mod fim_marker_tests;
 #[cfg(test)]
 mod a74_code3_tests;
+#[cfg(test)]
+mod a75_json_real_tests;
 mod code_pretok; // the `default` and `deepseek-coder` pre-tokenizers of llama.cpp (older code models, a74)
 pub(crate) use code_pretok::plant as a74_code3_plant;
 mod json; // a folder tokenizer read through `hfmodel::tokjson` (`tokenizer.ggml.model = "buriti-json"`, ROADMAP 142, a34)

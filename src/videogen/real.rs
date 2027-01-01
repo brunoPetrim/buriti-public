@@ -46,6 +46,27 @@ pub(crate) fn glue_plant(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_A23_GLUE").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
 
+// ------------------------------------------------------------------------------------------------ step marks (diagnosis)
+
+/// a75, diagnosis only: with `BURITI_VIDEO_MARKS=<file>` (environment only) every step of the video transformer writes one line to that
+/// file and waits until the system has put it on the disk, BEFORE the step starts. The development laptop stopped dead four times at the
+/// start of this stage; a line that is on the disk says which step was running. Costs nothing when the variable is not set.
+pub(crate) fn step_mark(what: &str) {
+    use std::io::Write;
+    static FILE: std::sync::OnceLock<Option<std::sync::Mutex<(std::fs::File, std::time::Instant)>>> = std::sync::OnceLock::new();
+    let f = FILE.get_or_init(|| {
+        let p = std::env::var_os("BURITI_VIDEO_MARKS")?;
+        let f = std::fs::OpenOptions::new().create(true).append(true).open(p).ok()?;
+        Some(std::sync::Mutex::new((f, std::time::Instant::now())))
+    });
+    if let Some(m) = f {
+        let mut g = m.lock().unwrap_or_else(|p| p.into_inner());
+        let t = g.1.elapsed().as_secs_f64();
+        let _ = writeln!(g.0, "{t:9.3} s  {what}");
+        let _ = g.0.sync_all();
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ the loader
 
 /// Opens the pieces of the real engine. Stateless: every call opens the file again (the pipeline drops each piece before the next one).
@@ -70,12 +91,16 @@ impl Loader for RealLoader {
 
     fn denoiser(&self, dir: &Path) -> Result<Box<dyn Denoiser>, String> {
         let p = file_of(dir, DIT_FILE)?;
+        step_mark("denoiser: open the file (read in order first)");
         let gguf = WanGguf::open(&p).map_err(|e| format!("The video model could not be opened: {e}"))?;
+        step_mark("denoiser: file open; reading the shape of the model");
         let cfg = {
             let st = gguf.store();
             let cfg = WanConfig::infer(&st, 128)?;
+            step_mark("denoiser: shape read; reading every tensor once");
             // read every tensor once now, so a wrong file fails here with the name of the tensor and not after the text encoder's work
             WanDit::load(&st, cfg.clone())?;
+            step_mark("denoiser: every tensor read; ready");
             cfg
         };
         Ok(Box::new(RealDit { gguf, cfg, cache: RefCell::new(ContextCache::new(2)) }))
@@ -183,11 +208,16 @@ impl Denoiser for RealDit {
         }
         let t = expand_frame_t(frame_t, dims.h, dims.w)?;
         // the view of the mapped file is cheap to rebuild (a few MB of small tensors); the 377 MB of prepared text is what is kept
+        step_mark("forward: load the small tensors");
         let st = self.gguf.store();
         let dit = WanDit::load(&st, self.cfg.clone())?;
         let mut cache = self.cache.borrow_mut();
+        step_mark("forward: prepare the text (keys and values of every block), unless kept");
         let ctx = cache.get_or_make(text, || dit.prepare_context(&text.data, text.tokens))?;
-        dit.forward(latent, [dims.c, dims.f, dims.h, dims.w], &t, ctx, cancel, &|_, _| {})
+        step_mark("forward: text ready; the blocks begin");
+        let out = dit.forward(latent, [dims.c, dims.f, dims.h, dims.w], &t, ctx, cancel, &|done, total| step_mark(&format!("forward: block {done} of {total} done")));
+        step_mark("forward: done");
+        out
     }
 }
 

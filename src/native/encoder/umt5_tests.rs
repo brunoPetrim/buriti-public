@@ -336,3 +336,33 @@ fn real_file_encodes() {
     assert_eq!(h.len(), umt5::TEXT_LEN * m.cfg.n_embd);
     assert!(h[len * m.cfg.n_embd..].iter().all(|&v| v == 0.0));
 }
+
+/// a75, real file, measurement only: writes what the text encoder gives for a few prompts, so that a script can compare the token ids with
+/// `/tokenize` and the hidden rows with `/embeddings` (pooling none) of llama-server on the SAME file (llama.cpp reads `t5encoder`).
+/// `BURITI_UMT5_FILE=<gguf>`, `BURITI_UMT5_DUMP=<json out>`, `BURITI_UMT5_TEXTS=<json array of strings>` (optional), `BURITI_UMT5_REPACK=0`
+/// loads without the repacked kernels (what the video engine does).
+#[test]
+#[ignore]
+fn a75_real_umt5_dump() {
+    let (Ok(p), Ok(out)) = (std::env::var("BURITI_UMT5_FILE"), std::env::var("BURITI_UMT5_DUMP")) else { return };
+    let repack = std::env::var("BURITI_UMT5_REPACK").map_or(true, |v| v.trim() != "0");
+    let m = Umt5::load(std::path::Path::new(&p), repack).expect("loads");
+    let texts: Vec<String> = std::env::var("BURITI_UMT5_TEXTS").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| {
+        ["a red ball rolling on green grass, sunny day", "A cat walks on the beach at sunset", "Um gato anda na praia ao pôr do sol.", "colour bars of a television test pattern with a red circle in the middle", ""]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    });
+    let ne = m.cfg.n_embd;
+    let mut rows = Vec::new();
+    for t in &texts {
+        let ids = m.tokenize(t);
+        let (h, len) = m.encode(t).expect("encodes");
+        assert!(h.iter().all(|v| v.is_finite()), "values that are not finite");
+        let norms: Vec<f64> = (0..len).map(|i| h[i * ne..(i + 1) * ne].iter().map(|&v| f64::from(v) * f64::from(v)).sum::<f64>().sqrt()).collect();
+        println!("{t:?}: {} ids {ids:?}; {len} rows, norm of the first {:.3}, of the last {:.3}", ids.len(), norms.first().copied().unwrap_or(0.0), norms.last().copied().unwrap_or(0.0));
+        rows.push(serde_json::json!({ "text": t, "ids": ids, "len": len, "dim": ne, "hidden": h[..len * ne].to_vec() }));
+    }
+    std::fs::write(&out, serde_json::to_string(&serde_json::json!({ "repack": repack, "rows": rows })).unwrap()).unwrap();
+    println!("wrote {out}");
+}

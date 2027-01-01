@@ -13,7 +13,7 @@ fn plant() -> u8 {
 /// (id, repository, size, sha256, minimum memory, licence, own-engine state, layers, K+V elements per token of the full and of the sliding layers, window)
 type Row = (&'static str, &'static str, u64, &'static str, u32, &'static str, &'static str, u32, u64, u64, u32);
 const ROWS: &[Row] = &[
-    ("aion-1.0-2.3b", "Xylolabs/Aion-1.0-Instruct-2.3B-GGUF", 1_573_133_888, "4bb0c30555404517bd96e5f22ea758adf8e09a4fe02fc69a22b88de563353a97", 4, "MIT", "experimental", 28, 28 * 2 * 8 * 128, 0, 0),
+    ("aion-1.0-2.3b", "Xylolabs/Aion-1.0-Instruct-2.3B-GGUF", 1_573_133_888, "4bb0c30555404517bd96e5f22ea758adf8e09a4fe02fc69a22b88de563353a97", 4, "MIT", "verified", 28, 28 * 2 * 8 * 128, 0, 0),
 ];
 
 #[test]
@@ -24,11 +24,12 @@ fn a74_h2_rows_are_what_the_hub_said() {
         assert_eq!((e.size, hash.as_str(), e.min_ram_gb), (*size, *sha, *ram), "{id}");
         assert_eq!(e.url, format!("https://huggingface.co/{repo}/resolve/main/{}", e.file), "{id}");
         assert_eq!(e.license, *license, "{id}");
-        assert!(!e.native, "{id}: nobody ran the file");
+        // Aion left the experimental list on 2026-12-31 (owner): its Q8_0 file agrees with llama.cpp inside the usual range
+        assert!(e.native, "{id}: compared with llama.cpp on the real file");
         assert!(!e.non_commercial && !e.embedding && !e.rerank && !e.translation && !e.decision && !e.coding, "{id}");
         assert!(u64::from(e.min_ram_gb) * 1_000_000_000 > e.size && parts_for(id).is_none() && mmproj_for(id).is_none(), "{id}");
         let found = if plant() == 2 && *id == "aion-1.0-2.3b" {
-            "verified"
+            "experimental"
         } else {
             native_state(e)
         };
@@ -38,11 +39,11 @@ fn a74_h2_rows_are_what_the_hub_said() {
     }
 }
 
-/// What a person reads: the Aion text says that it is experimental. The Domyn Edge preview has no row.
+/// What a person reads: the Aion text says what was checked and who converted the file. The Domyn Edge preview has no row.
 #[test]
 fn a74_h2_rows_the_texts_say_what_was_not_done() {
     let aion = find("aion-1.0-2.3b").unwrap();
-    assert!(aion.desc.contains(if plant() == 3 { "VERIFIED" } else { "EXPERIMENTAL" }) && aion.desc.contains("Xylolabs") && aion.desc.contains("MIT"));
+    assert!(aion.desc.contains(if plant() == 3 { "EXPERIMENTAL" } else { "checked against llama.cpp on the real file" }) && !aion.desc.contains("EXPERIMENTAL") && aion.desc.contains("Xylolabs") && aion.desc.contains("MIT"));
     assert!(!aion.thinking && aion.english_best && aion.ctx_k == 32 && aion.langs == "8" && aion.provider == "Microsoft");
     assert!(find("domyn-edge-4b").is_none(), "the preview row was taken out on 2026-12-31");
 }

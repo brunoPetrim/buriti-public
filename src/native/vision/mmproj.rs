@@ -117,7 +117,7 @@ impl std::fmt::Debug for Mmproj {
 
 impl Mmproj {
     pub fn open(path: &Path) -> Result<Mmproj, String> {
-        Mmproj::from_gguf(Gguf::open(path)?)
+        Mmproj::from_gguf(Gguf::open_weights(path)?)
     }
 
     /// Bytes de uma matriz (já validados em `from_gguf`).

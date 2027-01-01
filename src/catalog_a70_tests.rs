@@ -16,8 +16,10 @@ fn a70_rows_are_what_the_hub_said() {
         let e = find(id).unwrap_or_else(|| panic!("{id} is not in the catalog"));
         assert_eq!((e.size, e.sha256, e.min_ram_gb), (*size, *sha, *ram), "{id}");
         assert_eq!(e.url, format!("https://huggingface.co/{repo}/resolve/main/{}", e.file), "{id}");
-        // only the 2507 passed the whole comparison (D531); of the others the pictures or the translations were not judged
-        let proven = *id == "qwen3-4b-2507";
+        // the 2507 passed the whole comparison (D531); Hy-MT3 left the experimental list on 2026-12-31 by the owner's word (same tokens and
+        // chat prompt as llama.cpp, same first choice on 6 of 6 texts; its text still says nobody judged a translation); of the others the
+        // pictures were not judged
+        let proven = *id == "qwen3-4b-2507" || *id == "hy-mt3-1.8b";
         assert_eq!((e.native, native_state(e)), (proven, if proven { "verified" } else { "experimental" }), "{id}");
         assert_eq!(e.desc.contains("EXPERIMENTAL"), !proven, "{id}: the text says so");
         assert!(e.license == "Apache 2.0" && !e.non_commercial && !e.thinking && !e.coding && !e.embedding && !e.rerank && !e.decision, "{id}");

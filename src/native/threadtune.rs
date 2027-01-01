@@ -4,7 +4,19 @@
 //! 2. Two kinds of cores (`settle`, A68): the work is split in equal parts, so the slow cores can hold the fast ones back, or help; it depends on
 //!    the processor. Nothing is guessed: right after the load the model computes a few tokens with every logical processor and with the
 //!    performance cores only, and the faster way stays. Only on such processors (well under a second for a small model); the result is kept for
-//!    the next load of the same model size. `BURITI_AUTOTUNE_THREADS=0` turns this off. NEVER RUN on a real processor of this kind.
+//!    the next load of the same model size. `BURITI_AUTOTUNE_THREADS=0` turns this off.
+//!    The rule (`perf_only_wins`, a75). The first real processor of this kind that reported (an Apple M5, 4 + 6 cores, version 0.9.11, Gemma 3
+//!    270M Q8_0, on battery) showed the older rule wrong: its line was "10 threads decode in 5.8 ms and read 32 tokens in 17 ms, 4 threads in
+//!    5.3 ms and 20 ms; using 4", and then the real prompt of 464 tokens was read 1.48 times faster with 10 threads (998.6 against 673.4
+//!    tokens a second) while the answer was the same (67.8 against 66.7, inside the 3% noise of that report). So the 9% of the decode was
+//!    not there, and a third of the prompt speed was given away for it. (In that process the NEON attention had been switched off by a false
+//!    alarm of its check, so both rows ran the scalar attention: how much of the 1.48 stays after that fix is NOT known.) Now:
+//!      * the decode time is the MEDIAN of 8 single tokens after 4 that are not counted (it was the fastest of 4: one lucky token decided);
+//!      * the fast cores alone must write the answer at least 10% faster (it was 5%);
+//!      * that gain, in percent, must be at least twice what the prompt loses, and the prompt may never lose 25% or more.
+//!    With the numbers of that M5 line the rule keeps the 10 threads. Cost: 12 single tokens instead of 4, for each of the two pools,
+//!    twice: 32 more tokens of an answer per load (about 0.18 s on that Mac and model, by arithmetic, not measured).
+//!    NOT DONE: one number of threads for the prompt and another for the answer (the engine has one pool for both).
 //! 3. `BURITI_AUTOTUNE_THREADS=1`: the older experiment below.
 //!
 //! The experiment (roadmap P22, round a55), OFF BY DEFAULT:
@@ -163,11 +175,50 @@ pub(crate) struct Times {
     pub prefill: f64,
 }
 
-/// Are the performance cores alone the better choice? They must win where the person waits the longest, the writing of the answer, by more than
-/// the noise, without making the reading of the prompt much slower.
+/// The fast cores alone must write a token of the answer this many times faster. On the one real processor seen (see the head of the file) a
+/// measured 9% was nothing in the real answer, whose noise was 3%.
+const DECODE_GAIN: f64 = 1.10;
+/// The gain of the answer, in percent, must be this many times what the prompt loses: on that processor the short measurement showed the
+/// answer better than it was and the prompt better than it was (a loss of 1.18 times here, 1.48 times with the real prompt).
+const WEIGH: f64 = 2.0;
+/// The prompt never loses this much, whatever the answer gains.
+const PREFILL_CAP: f64 = 1.25;
+/// Single tokens timed after a batch, and how many of the first ones are not counted.
+const DECODES: usize = 12;
+const DECODES_SKIPPED: usize = 4;
+
+/// The time of one token of an answer from the times of several: their median (the mean of the two middle ones of an even count). The
+/// fastest one says what a token CAN take, the answer is written at what a token usually takes. Nothing measured: `f64::MAX`.
+pub(crate) fn typical(xs: &[f64]) -> f64 {
+    if xs.is_empty() || xs.iter().any(|x| !x.is_finite()) {
+        return f64::MAX;
+    }
+    let mut v = xs.to_vec();
+    v.sort_by(|a, b| a.total_cmp(b));
+    if plant75() == 3 {
+        return v[0]; // planted: the fastest token, as before a75
+    }
+    let m = v.len() / 2;
+    if v.len() % 2 == 1 {
+        v[m]
+    } else {
+        v[m - 1] / 2.0 + v[m] / 2.0
+    }
+}
+
+/// Are the performance cores alone the better choice? They must win where the person waits the longest, the writing of the answer, clearly
+/// (`DECODE_GAIN`), and by at least `WEIGH` times what the reading of the prompt loses, which is never `PREFILL_CAP` or more. A time that
+/// is not a positive finite number keeps every thread.
 pub(crate) fn perf_only_wins(all: Times, perf: Times) -> bool {
-    let faster = perf.decode * 1.05 < all.decode || plant68(2);
-    faster && perf.prefill < all.prefill * 1.25
+    if ![all.decode, all.prefill, perf.decode, perf.prefill].iter().all(|x| x.is_finite() && *x > 0.0) {
+        return false;
+    }
+    let gain = all.decode / perf.decode;
+    let loss = perf.prefill / all.prefill;
+    let need = if plant75() == 1 { 1.05 } else { DECODE_GAIN };
+    let faster = gain >= need || plant68(2);
+    let worth = plant75() == 2 || gain - 1.0 >= WEIGH * (loss - 1.0);
+    faster && worth && loss < PREFILL_CAP
 }
 
 /// On a processor with two kinds of cores: the pool and the number of threads to use, measured with the loaded model. Else what came in.
@@ -188,28 +239,32 @@ pub(crate) fn settle(model: &super::model::Model, pool: rayon::ThreadPool, threa
         all = Times { decode: all.decode.min(again.0.decode), prefill: all.prefill.min(again.0.prefill) };
         few = Times { decode: few.decode.min(again.1.decode), prefill: few.prefill.min(again.1.prefill) };
         let n = if perf_only_wins(all, few) { perf } else { threads };
-        eprintln!("[native] two kinds of cores: {threads} threads decode in {:.1} ms and read 32 tokens in {:.0} ms, {perf} threads in {:.1} ms and {:.0} ms; using {n}", all.decode * 1e3, all.prefill * 1e3, few.decode * 1e3, few.prefill * 1e3);
+        let line = format!("two kinds of cores: {threads} threads decode in {:.1} ms and read 32 tokens in {:.0} ms, {perf} threads in {:.1} ms and {:.0} ms; using {n}", all.decode * 1e3, all.prefill * 1e3, few.decode * 1e3, few.prefill * 1e3);
+        eprintln!("[native] {line}");
+        // a75: kept for the "Help us" battery, which prints it after each model (`report_line`)
+        *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some(line);
         KNOWN.lock().unwrap_or_else(|e| e.into_inner()).push((key, n));
         n
     });
     if n == perf { (small, perf) } else { (pool, threads) }
 }
 
-/// One batch of 32 tokens and 4 single ones in a cache of their own (nothing of a conversation is touched).
+/// One batch of 32 tokens and `DECODES` single ones in a cache of their own (nothing of a conversation is touched): the seconds of the batch
+/// and of a typical single token (`typical` of the ones that count).
 fn measure(model: &super::model::Model, pool: &rayon::ThreadPool) -> Times {
-    let mut s = model.new_session(64);
+    let mut s = model.new_session(64); // 32 + DECODES positions are used
     let toks: Vec<u32> = (0..32u32).map(|i| (i * 37 + 11) % model.cfg.n_vocab.max(1) as u32).collect();
     pool.install(|| {
         let t = std::time::Instant::now();
         model.forward_batch(&mut s, &toks, 0, true);
         let prefill = t.elapsed().as_secs_f64();
-        let mut decode = f64::MAX;
-        for i in 0..4 {
+        let mut each = [0f64; DECODES];
+        for (i, e) in each.iter_mut().enumerate() {
             let t = std::time::Instant::now();
-            model.forward(&mut s, toks[i], 32 + i, true);
-            decode = decode.min(t.elapsed().as_secs_f64());
+            model.forward(&mut s, toks[i % toks.len()], 32 + i, true);
+            *e = t.elapsed().as_secs_f64();
         }
-        Times { decode, prefill }
+        Times { decode: typical(&each[DECODES_SKIPPED..]), prefill }
     })
 }
 
@@ -221,6 +276,21 @@ fn plant68(n: u32) -> bool {
 #[cfg(not(test))]
 fn plant68(_n: u32) -> bool {
     false
+}
+
+/// Planted bugs of round a75 (`BURITI_PLANT_A75_THREADS=<n>`, test builds only, read once per process): 1 = the fast cores win with a
+/// decode 5% faster (the rule before a75), 2 = the loss of the prompt is not weighed against the gain of the answer, 3 = the time of a
+/// token is the fastest one, not the median.
+#[cfg(test)]
+fn plant75() -> u32 {
+    static V: OnceLock<u32> = OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A75_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+fn plant75() -> u32 {
+    0
 }
 
 /// The topology of this machine (read once).
@@ -361,6 +431,59 @@ mod tests {
         assert!(!perf_only_wins(t(0.10, 0.5), t(0.08, 0.7)), "the prompt would take much longer");
     }
 
+    /// The line of the real Apple M5 (0.9.11, Gemma 3 270M Q8_0): "10 threads decode in 5.8 ms and read 32 tokens in 17 ms, 4 threads in
+    /// 5.3 ms and 20 ms; using 4". With the real prompt the 10 threads read 1.48 times faster and the answer was the same: the rule must keep
+    /// them. The other cases are SYNTHETIC. Fails with `BURITI_PLANT_A75_THREADS=1` (5% is enough) and with `=2` (the prompt is not weighed).
+    #[test]
+    fn a75_threads_the_numbers_of_the_real_m5_keep_every_thread() {
+        let t = |decode, prefill| Times { decode, prefill };
+        let (all, few) = (t(0.0058, 0.017), t(0.0053, 0.020));
+        assert!(!perf_only_wins(all, few), "9% of a short decode measurement is not a clear gain, and the prompt loses 18%");
+        // even with a prompt that loses nothing, 9% is not enough (synthetic)
+        assert!(!perf_only_wins(all, t(0.0053, 0.017)));
+        // 7% faster, the prompt the same: the rule before a75 took the fast cores (synthetic)
+        assert!(!perf_only_wins(t(0.107, 0.5), t(0.100, 0.5)));
+        // a clear gain of the answer whose prompt loses more than half of it in percent: 17.6% against 20% (synthetic)
+        assert!(!perf_only_wins(t(0.100, 0.5), t(0.085, 0.6)));
+        // a clear gain that costs the prompt little, or nothing, or that helps it too (synthetic)
+        assert!(perf_only_wins(t(0.100, 0.5), t(0.085, 0.53)));
+        assert!(perf_only_wins(t(0.100, 0.5), t(0.090, 0.5)));
+        assert!(perf_only_wins(t(0.100, 0.5), t(0.080, 0.4)));
+        // a large gain does not buy a prompt 25% slower (synthetic)
+        assert!(!perf_only_wins(t(0.100, 0.5), t(0.050, 0.63)));
+        assert!(perf_only_wins(t(0.100, 0.5), t(0.050, 0.62)));
+        // a time that is not a positive number keeps every thread
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX * 2.0] {
+            assert!(!perf_only_wins(t(bad, 0.5), t(0.05, 0.5)) && !perf_only_wins(t(0.1, bad), t(0.05, 0.5)), "{bad}");
+            assert!(!perf_only_wins(t(0.1, 0.5), t(bad, 0.5)) && !perf_only_wins(t(0.1, 0.5), t(0.05, bad)), "{bad}");
+        }
+    }
+
+    /// The time of a token is what a token usually takes. SYNTHETIC times in the shape of the M5 finding: with every thread one token of
+    /// eight is fast (5.3 ms) and the others take 5.8; the fast cores alone take 5.7 every time. By the fastest token the fast cores look 7%
+    /// SLOWER and by the usual one they are 2% faster; neither is a reason to change. Fails with `BURITI_PLANT_A75_THREADS=3`.
+    #[test]
+    fn a75_threads_the_time_of_a_token_is_the_median_not_the_fastest() {
+        assert_eq!(typical(&[3.0, 1.0, 2.0]), 2.0);
+        assert_eq!(typical(&[4.0, 1.0, 3.0, 2.0]), 2.5);
+        assert_eq!(typical(&[7.0]), 7.0);
+        assert_eq!(typical(&[]), f64::MAX);
+        assert_eq!(typical(&[1.0, f64::NAN, 2.0]), f64::MAX);
+        let all = [0.0058, 0.0058, 0.0053, 0.0058, 0.0058, 0.0058, 0.0058, 0.0058];
+        let few = [0.0057; 8];
+        assert_eq!(typical(&all), 0.0058);
+        assert_eq!(typical(&few), 0.0057);
+        // one slow token (something else ran) changes nothing
+        let mut odd = all;
+        odd[6] = 0.050;
+        assert_eq!(typical(&odd), 0.0058);
+        // the other way round: the fast cores alone have one lucky token in eight, which by the fastest token would have been a gain of 16%
+        let lucky = [0.0058, 0.0050, 0.0058, 0.0058, 0.0058, 0.0058, 0.0058, 0.0058];
+        let t = |decode: f64| Times { decode, prefill: 0.017 };
+        assert!(!perf_only_wins(t(typical(&all)), t(typical(&lucky))), "one lucky token is not a faster answer");
+        assert!(DECODES - DECODES_SKIPPED >= 8 && 32 + DECODES <= 64, "the trial times at least 8 tokens and stays inside its cache");
+    }
+
     #[test]
     fn threadtune_the_live_topology_is_sane_and_the_switch_is_off_by_default() {
         let t = topology();
@@ -375,4 +498,12 @@ mod tests {
             assert_eq!(auto_threads(), std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2));
         }
     }
+}
+
+/// a75: the last choice made on a processor with two kinds of cores, in the words of the log (`None`: no such choice was made in this process).
+static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The line of the last thread choice, for the report of the "Help us" battery.
+pub(crate) fn report_line() -> Option<String> {
+    LAST.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }

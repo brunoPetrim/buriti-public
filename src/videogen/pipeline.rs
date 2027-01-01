@@ -198,6 +198,23 @@ impl<L: Loader> VideoBackend for Pipeline<L> {
         }
         cancelled(cancel)?;
 
+        // a75, diagnosis only (BURITI_DIAG): the latent the decoder receives. The decoder was trained on latents with a mean near 0 and a
+        // spread near 1 per channel; numbers far from that point at the transformer or at the number of steps, not at the decoder.
+        if std::env::var_os("BURITI_DIAG").is_some() && dims.c > 0 {
+            let per = dims.len() / dims.c;
+            let stat = |v: &[f32]| {
+                let n = v.len().max(1) as f64;
+                let m = v.iter().map(|&a| f64::from(a)).sum::<f64>() / n;
+                let s = (v.iter().map(|&a| (f64::from(a) - m).powi(2)).sum::<f64>() / n).sqrt();
+                (m, s)
+            };
+            let (m, s) = stat(&x);
+            let chans: Vec<(f64, f64)> = (0..dims.c).map(|c| stat(&x[c * per..(c + 1) * per])).collect();
+            let worst_m = chans.iter().map(|c| c.0.abs()).fold(0.0, f64::max);
+            let (lo_s, hi_s) = chans.iter().fold((f64::MAX, 0.0f64), |a, c| (a.0.min(c.1), a.1.max(c.1)));
+            eprintln!("[video] diag latent before the decoder: {} values, mean {m:.3}, spread {s:.3}; per channel: largest |mean| {worst_m:.3}, spread {lo_s:.3} to {hi_s:.3}", x.len());
+        }
+
         // 4. the VAE decodes the latent, frame by frame
         let vae = self.loader.vae(dir)?;
         progress(Progress { stage: "vae", step: 0, steps: dims.f as u32 });

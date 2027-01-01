@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{child, gpu, is_stop, model::ModelRef, speed, speed_hooks as hooks, speed_prompt, Ctx};
+use super::{a75_plant, child, gpu, is_stop, model::ModelRef, speed, speed_hooks as hooks, speed_prompt, Ctx};
 use crate::{config::Settings, helpme::report::Status};
 
 pub const CYCLES: usize = 3;
@@ -60,23 +60,85 @@ pub fn footprint_now_mb() -> Option<u64> {
     None
 }
 
-/// The verdict of "memory after unload" of the model and MLX steps. `left` = resident MB above the level before the load, 30 s after the unload;
-/// `footprint_left` = the same for `phys_footprint`, when the system gives it. On macOS the resident size still counts pages the program gave back
-/// and the system has not taken yet (reusable): a real Apple M5 reported 206 to 450 MB "above the start" from it while the footprint was 12 to 54 MB
-/// (report of 2026-12-30). So on macOS the footprint is the judge when it is known; everywhere else, and without it, the resident size is.
-pub fn after_unload(left: u64, allowed: u64, footprint_left: Option<u64>, macos: bool) -> (Status, String) {
-    if let Some(fp) = footprint_left.filter(|_| macos && !plant(15)) {
-        return if fp <= allowed {
-            (Status::Pass, format!("footprint (phys_footprint, what the program really holds) {fp} MB above the starting level (allowed: {allowed} MB); the resident size is {left} MB above it, but on macOS that still counts pages the system can take back (reusable)"))
+/// The levels of the program's memory in one battery, in MB: before the first model of a series and 30 s after each unload. The model step and
+/// the MLX step load their models in this very process, one after the other, so they share one list (`Job::mem`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Levels {
+    /// what the levels are: `phys_footprint` (macOS) or the resident size; another kind starts a new series
+    footprint: bool,
+    /// before the first load of the series
+    pub start: Option<u64>,
+    /// 30 s after each unload, in the order of the models
+    pub after: Vec<u64>,
+}
+
+/// When the level before a load is this far from the level after the last unload, something else worked in the program between the two models
+/// (pictures, speech, another step): the earlier levels say nothing about this model, and a new series begins.
+const SERIES_GAP_MB: u64 = 50;
+
+/// Is the level after this unload evidence that memory GROWS? `before` and `now` are the levels before the load and 30 s after the unload;
+/// `lv` holds the earlier ones of the series. The rule (a75):
+///   * the first unload of a series is never a finding. One level cannot show growth: a program that has never loaded a model has no allocator
+///     arenas and no thread pools yet, and what it keeps once is not a leak (the same reading as `judge` above);
+///   * a level within `allowed` of the LOWEST level after an earlier unload is a PASS;
+///   * a level further above it, but not above a level the program already had after an earlier unload, is a PASS: held by the allocator;
+///   * a level further above it AND higher than after every earlier unload is a FINDING: the level grows.
+/// Why: a real Apple M5 (0.9.11, report of 2026-12-31) got six findings from the old rule (`now - before > allowed`) while its footprint after
+/// the unloads went 619, 276, 247, 235, 193, 210, 454, 374, 385, 458, 223, 604, 55, 286, 463, 564 MB, up and down, and the three cycles of the
+/// step "memory" showed no growth: that rule compared every model with whatever the model before it had left. Not seen by this rule: growth
+/// that stays under a high level an earlier unload left.
+pub fn growth(lv: &Levels, what: &str, before: u64, now: u64, allowed: u64) -> (Status, String) {
+    let start = lv.start.unwrap_or(before);
+    let above_start = now.saturating_sub(start);
+    if a75_plant(4) {
+        // planted: the old rule
+        let left = now.saturating_sub(before);
+        return if left <= allowed { (Status::Pass, format!("{left} MB above the level before the load")) } else { (Status::Finding, format!("{left} MB above the level before the load")) };
+    }
+    let (Some(&low), Some(&high)) = (lv.after.iter().min(), lv.after.iter().max()) else {
+        let first = "the first unload of a series of models, so there is no earlier one to compare with";
+        return if above_start <= allowed {
+            (Status::Pass, format!("{what} {now} MB 30 s after the unload, {above_start} MB above the starting level of {start} MB (allowed: {allowed} MB); {first}"))
         } else {
-            (Status::Finding, format!("footprint (phys_footprint) {fp} MB above the starting level 30 s after unloading (allowed: {allowed} MB; resident size {left} MB above it): memory may not be returned to the system"))
+            (Status::Pass, format!("{what} {now} MB 30 s after the unload, {above_start} MB above the starting level of {start} MB (more than the {allowed} MB allowed for growth); {first}: one level cannot show growth, and a program that has loaded its first model keeps memory it did not have before (allocator, thread pools). The next unloads are compared with this level; a leak shows as a level that keeps rising"))
         };
-    }
-    if left <= allowed {
-        (Status::Pass, format!("{left} MB above the starting level (allowed: {allowed} MB)"))
+    };
+    let above_low = now.saturating_sub(low);
+    let both = format!("{what} {now} MB 30 s after the unload: {above_low} MB above the lowest level after an earlier unload of this battery ({low} MB) and {above_start} MB above the starting level ({start} MB)");
+    if above_low <= allowed {
+        (Status::Pass, format!("{both}; allowed: {allowed} MB"))
+    } else if now <= high {
+        (Status::Pass, format!("{both}; that is more than the {allowed} MB allowed, but not above the {high} MB the program already had after an earlier unload: held by the allocator, no growth"))
+    } else if a75_plant(5) {
+        (Status::Pass, format!("{both}; allowed: {allowed} MB"))
     } else {
-        (Status::Finding, format!("{left} MB above the starting level 30 s after unloading (allowed: {allowed} MB): memory may not be returned to the system"))
+        (Status::Finding, format!("{both}; that is more than the {allowed} MB allowed AND higher than after every earlier unload (the highest was {high} MB): the level GROWS, memory may not be returned to the system"))
     }
+}
+
+/// The verdict of "memory after unload" of the model and MLX steps, and the new level put in `lv`. `rss` = the resident size before the load
+/// and 30 s after the unload, `fp` = the same for `phys_footprint`, when the system gives it. On macOS the resident size still counts pages the
+/// program gave back and the system has not taken yet (reusable): a real Apple M5 reported 206 to 450 MB "above the start" from it while the
+/// footprint was 12 to 54 MB (report of 2026-12-30). So on macOS the footprint is the judge when it is known; everywhere else, and without it,
+/// the resident size is. Whether a level is a finding: `growth`.
+pub fn after_unload(lv: &mut Levels, allowed: u64, rss: (u64, u64), fp: Option<(u64, u64)>, macos: bool) -> (Status, String) {
+    let fp = fp.filter(|_| macos && !plant(15));
+    let (what, before, now) = match fp {
+        Some((b, n)) => ("footprint (phys_footprint, what the program really holds)", b, n),
+        None => ("resident size", rss.0, rss.1),
+    };
+    // another kind of number, or other work in the program since the last unload: a new series
+    if lv.footprint != fp.is_some() || lv.after.last().is_some_and(|&last| before.abs_diff(last) > SERIES_GAP_MB) {
+        *lv = Levels::default();
+    }
+    lv.footprint = fp.is_some();
+    let (st, mut d) = growth(lv, what, before, now, allowed);
+    if fp.is_some() {
+        d.push_str(&format!(". The resident size is {} MB above its level before the load, but on macOS that still counts pages the system can take back (reusable)", rss.1.saturating_sub(rss.0)));
+    }
+    lv.start.get_or_insert(before);
+    lv.after.push(now);
+    (st, d)
 }
 
 async fn rss_of(pid: Option<u32>) -> u64 {
@@ -193,22 +255,104 @@ mod tests {
         assert_eq!(footprint_of("something else"), None);
     }
 
-    /// Fails with plant 15. The line is the one a real Apple M5 wrote (report of 2026-12-30): the old rule called its 228 MB a finding.
+    /// Fails with plant 15. The second line is the one a real Apple M5 wrote (report of 2026-12-30): the resident size called its 228 MB a finding
+    /// while the footprint was 49 MB.
     #[test]
     fn a73_on_macos_the_footprint_judges_the_memory_after_an_unload() {
         let l = "[native] memory 25 s after unload: macOS vm: resident 228 MiB, reusable 163 MiB, phys_footprint 49 MiB, malloc in use 9 MiB of 120 MiB held";
-        let (resident, allowed) = (228, 200);
-        let (st, d) = after_unload(resident, allowed, footprint_of(l), true);
+        let allowed = 200;
+        // two models: the first unload of a series is never a finding, so the second one is the one that tells the two numbers apart
+        let two = |macos: bool, fp: bool| {
+            let mut lv = Levels::default();
+            after_unload(&mut lv, allowed, (500, 510), fp.then_some((100, 105)), macos);
+            let r = after_unload(&mut lv, allowed, (510, 510 + 228), fp.then(|| (105, 105 + footprint_of(l).unwrap())), macos);
+            assert_eq!(lv.after.len(), 2, "one series");
+            r
+        };
+        let (st, d) = two(true, true);
         assert_eq!(st, Status::Pass, "{d}");
-        assert!(d.contains("49 MB") && d.contains("228 MB") && d.contains("allowed: 200 MB"), "both numbers are said: {d}");
-        // a footprint that stays is still a finding, with both numbers
-        let (st, d) = after_unload(resident, allowed, Some(450), true);
+        assert!(d.contains("footprint (phys_footprint") && d.contains("49 MB above the lowest level") && d.contains("resident size is 228 MB above") && d.contains("allowed: 200 MB"), "both numbers are said: {d}");
+        // the resident size judges on the other systems, and on macOS when the footprint is not known
+        let (st, d) = two(false, true);
         assert_eq!(st, Status::Finding, "{d}");
-        assert!(d.contains("450 MB") && d.contains("228 MB"), "{d}");
-        // the old rule: other systems, and macOS when the footprint is not known
-        assert_eq!(after_unload(resident, allowed, footprint_of(l), false).0, Status::Finding);
-        assert_eq!(after_unload(resident, allowed, None, true).0, Status::Finding);
-        assert_eq!(after_unload(150, allowed, None, false), (Status::Pass, "150 MB above the starting level (allowed: 200 MB)".to_string()));
-        assert!(after_unload(resident, allowed, None, false).1.starts_with("228 MB above the starting level 30 s after unloading (allowed: 200 MB)"));
+        assert!(d.starts_with("resident size 738 MB") && d.contains("228 MB above the lowest level"), "{d}");
+        assert_eq!(two(true, false).0, Status::Finding);
+        assert_eq!(two(false, false).0, Status::Finding);
+    }
+
+    /// The footprints of a real Apple M5 30 s after each unload (0.9.11, report of 2026-12-31): the old rule made findings of the levels that
+    /// were more than 200 MB above what the model BEFORE had left. Fails with `BURITI_PLANT_A75_HM=4`.
+    #[test]
+    fn a75_hm_levels_that_go_up_and_down_are_held_by_the_allocator_not_a_leak() {
+        let seen = [619u64, 276, 247, 235, 193, 210, 454, 374, 385, 458, 223, 604, 55, 286, 463, 564];
+        let (mut lv, mut before, mut held) = (Levels::default(), 164u64, vec![]);
+        for (k, now) in seen.into_iter().enumerate() {
+            let (st, d) = after_unload(&mut lv, 200, (before + 10, now + 10), Some((before, now)), true);
+            assert_eq!(st, Status::Pass, "unload {} ({now} MB): {d}", k + 1);
+            if d.contains("held by the allocator, no growth") {
+                held.push(now);
+            }
+            if k == 0 {
+                assert!(d.contains("455 MB above the starting level of 164 MB") && d.contains("the first unload of a series"), "{d}");
+            }
+            before = now;
+        }
+        assert_eq!(held, [454, 458, 604, 286, 463, 564], "the levels the old rule would have reported or that are far above the lowest one");
+        assert_eq!((lv.start, lv.after.len()), (Some(164), 16));
+        // both numbers are in the line: against the lowest earlier unload and against the start
+        let (st, d) = growth(&lv, "footprint", 564, 600, 200);
+        assert_eq!(st, Status::Pass);
+        assert!(d.contains("545 MB above the lowest level after an earlier unload of this battery (55 MB)") && d.contains("436 MB above the starting level (164 MB)") && d.contains("not above the 619 MB"), "{d}");
+        // a level within the margin of the lowest one needs no explanation
+        let (st, d) = growth(&lv, "footprint", 564, 120, 200);
+        assert!(st == Status::Pass && d.ends_with("allowed: 200 MB") && !d.contains("allocator"), "{d}");
+    }
+
+    /// Fails with `BURITI_PLANT_A75_HM=5`.
+    #[test]
+    fn a75_hm_a_level_that_keeps_rising_is_still_a_finding() {
+        let mut lv = Levels::default();
+        let mut got = vec![];
+        let mut before = 150u64;
+        for now in [300u64, 700, 1100, 1500] {
+            let (st, d) = after_unload(&mut lv, 200, (before, now), None, false);
+            got.push(st);
+            if st == Status::Finding {
+                assert!(d.contains("the level GROWS") && d.contains("higher than after every earlier unload"), "{d}");
+            }
+            before = now;
+        }
+        assert_eq!(got, [Status::Pass, Status::Finding, Status::Finding, Status::Finding], "the first unload sets the level, every rise after it is growth");
+        // a slow leak: 60 MB more after every model passes the margin at the fifth unload
+        let (mut lv, mut before, mut got) = (Levels::default(), 200u64, vec![]);
+        for now in [250u64, 310, 370, 430, 490, 550] {
+            got.push(after_unload(&mut lv, 200, (before, now), None, false).0);
+            before = now;
+        }
+        assert_eq!(got, [Status::Pass, Status::Pass, Status::Pass, Status::Pass, Status::Finding, Status::Finding]);
+        // a new highest level after levels that went up and down is growth too, with both numbers
+        let lv = Levels { footprint: false, start: Some(164), after: vec![619, 276, 193] };
+        let (st, d) = growth(&lv, "resident size", 193, 900, 200);
+        assert_eq!(st, Status::Finding, "{d}");
+        assert!(d.contains("707 MB above the lowest level") && d.contains("(193 MB)") && d.contains("736 MB above the starting level (164 MB)") && d.contains("the highest was 619 MB"), "{d}");
+    }
+
+    /// Other work in the program between two models (pictures, speech) starts a new series: its first unload is compared with nothing.
+    #[test]
+    fn a75_hm_a_level_moved_by_other_work_starts_a_new_series() {
+        let mut lv = Levels::default();
+        after_unload(&mut lv, 200, (200, 300), None, false);
+        after_unload(&mut lv, 200, (300, 320), None, false);
+        assert_eq!(lv.after, [300, 320]);
+        // the level before this load is 580 MB above the last unload: not this model's doing
+        let (st, d) = after_unload(&mut lv, 200, (900, 1150), None, false);
+        assert_eq!(st, Status::Pass, "{d}");
+        assert!(d.contains("the first unload of a series") && d.contains("250 MB above the starting level of 900 MB"), "{d}");
+        assert_eq!((lv.start, lv.after.clone()), (Some(900), vec![1150]));
+        // the same model again right after it: now there is a level to compare with
+        assert_eq!(after_unload(&mut lv, 200, (1150, 1500), None, false).0, Status::Finding);
+        // another kind of number is a new series as well
+        assert_eq!(after_unload(&mut lv, 200, (1500, 1900), Some((700, 1100)), true).0, Status::Pass);
+        assert_eq!((lv.start, lv.after.clone()), (Some(700), vec![1100]));
     }
 }

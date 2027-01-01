@@ -1561,6 +1561,16 @@ impl Model {
         }
     }
 
+    /// The logits of the normalized hidden row in `s.xn`, into `s.logits`: the output matrix by one activation, through the transform of a
+    /// rotated model when the file has one (`mm35`). Used by the per-row logits of a verified draft (`Model::logits_from_hidden`).
+    pub(super) fn output_logits(&self, s: &mut Session) {
+        if crate::native::hadamard::plant() == 15 {
+            self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default()); // planted 15: the row logits without the transform
+        } else {
+            self.mm35(&self.output, &s.xn, 1, &mut s.logits, &mut ActCache::default());
+        }
+    }
+
     /// `out[i] = W xs[i]` for the `n` rows of `xs`: `matvec` for one, `matmat` for a batch.
     /// A rotated weight (`Q35::had`) gets the transformed input, computed once per `ac.clear()` and shared by the products over the same `xs`.
     fn mm35(&self, t: &Tensor, xs: &[f32], n: usize, out: &mut [f32], ac: &mut ActCache) {

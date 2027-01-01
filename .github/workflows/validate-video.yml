@@ -1,0 +1,223 @@
+# validate-video.yml: MANUAL ONLY (workflow_dispatch), PUBLIC REPOSITORY ONLY. It never runs on a push or a pull request.
+#
+# Buriti's own video engine (src/videogen, Wan 2.2 TI2V-5B, experimental) on the REAL weights. The honest state: the engine has NEVER
+# produced a checked picture on real weights. The development laptop stops dead in the transformer stage, so this workflow is how the
+# question gets decided: it runs the stages on a GitHub machine, prints the numbers and uploads the clips so that a person can LOOK.
+# Only our own code runs here: the model files are data, and no program of anybody else is downloaded, built or started.
+#
+# What runs, in order (tools/ci-video.js; one phase of the report each):
+#   1. fetch       the four files the engine opens (dit.gguf, text_encoder.gguf, vae.safetensors, spiece.model; about 8.5 GB) with curl,
+#                  outside the checkout; each is kept only when its size and SHA-256 are the ones of tools/ci-video-manifest.json, which
+#                  a test keeps equal to the catalog (src/videogen/catalog.rs). Refused when the disk has under 12 GB free.
+#   2. build_tests `cargo test --locked --no-run`, once
+#   3. denoise     the ignored test a75_real_wan_denoise_check: ONE forward of the transformer on a latent whose clean value is known;
+#                  a correct model brings the estimate closer to it and points along noise - clean
+#   4. clip_small  the ignored test a72_real_wan_clip at 160x96, 5 frames, 2 steps, guidance 1: the condition that ran on the laptop
+#   5. clip_bars   the same tiny clip started from a known picture: frame 0 is that picture through the VAE alone (the laptop measured a
+#                  mean difference of 2.5 of 255). Informative.
+#   6. clip        the same test at the condition of the inputs (default 480x256, 9 frames, 30 steps, guidance 5). Informative: it may
+#                  not fit in the time of the job; what it wrote until then is still reported and uploaded.
+#   7. summary     seconds by stage, the numbers of the checks, and bytes, frame count (read from the container) and SHA-256 of each clip
+# Every test runs with BURITI_VIDEO_MARKS (one line written through to the disk before every step of the transformer) and BURITI_DIAG=1
+# (the statistics of the latent before the decoder).
+#
+# How to read it: a wrong tiny clip at 160x96 does NOT prove a defect. That size gives the transformer 30 video tokens, against about
+# 27 thousand at the default of the reference implementation; the model was never trained near it. The numbers of `denoise` and the
+# clip at the input condition are what count, and nothing here is compared with the reference implementation.
+#
+# Runners: Linux x86-64 by default, Linux ARM64 by a box. No Mac: the Mac runner has 7 GB of memory, too little for these files.
+#
+# Rules: permissions contents: read, no secrets, no actions/cache, official actions pinned by commit hash, a timeout on the job and on
+# every long step, public repository only. The clip folder IS uploaded as an artifact (7 days): this workflow runs no third-party
+# program, which is the case the no-artifact rule of the other manual workflows protects against.
+# NOTHING in this workflow has run on a real runner yet.
+name: validate-video
+
+on:
+  workflow_dispatch:
+    inputs:
+      size:
+        description: "Clip size WxH, both multiples of 32 (the model offers 480x256, 640x352, 832x480)"
+        type: string
+        default: "480x256"
+      frames:
+        description: "Frames, 4k+1 up to 81 (9 = a third of a second)"
+        type: string
+        default: "9"
+      steps:
+        description: "Sampling steps, 1 to 50"
+        type: string
+        default: "30"
+      guidance:
+        description: "Guidance, 0 to 20 (above 1 = two forwards per step and the default negative prompt)"
+        type: string
+        default: "5"
+      prompt:
+        description: "Prompt: printable ASCII, at most 200 characters, no quotes, no backslash"
+        type: string
+        default: "a red ball rolling on green grass, sunny day"
+      clip_minutes:
+        description: "Time limit of the clip step in minutes, 10 to 300 (the job ends at 355 whatever is set)"
+        type: string
+        default: "300"
+      run_x86:
+        description: "Runner: Linux x86-64 (ubuntu-latest). Also used when no runner box is ticked"
+        type: boolean
+        default: true
+      run_arm:
+        description: "Runner: Linux ARM64 (ubuntu-24.04-arm)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-video-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    name: Choose the runners and check the inputs
+    # same condition as ci.yml: only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # before anything is downloaded: a refused input is printed in a safe form and stops the run here
+      - name: "The inputs (refused ones are shown, nothing is repaired)"
+        shell: bash
+        env:
+          IN_SIZE: ${{ inputs.size }}
+          IN_FRAMES: ${{ inputs.frames }}
+          IN_STEPS: ${{ inputs.steps }}
+          IN_GUIDANCE: ${{ inputs.guidance }}
+          IN_PROMPT: ${{ inputs.prompt }}
+          IN_MINUTES: ${{ inputs.clip_minutes }}
+        run: node tools/ci-video.js inputs --size "$IN_SIZE" --frames "$IN_FRAMES" --steps "$IN_STEPS" --guidance "$IN_GUIDANCE" --prompt "$IN_PROMPT" --minutes "$IN_MINUTES"
+      - id: plan
+        name: Matrix from the boxes
+        shell: bash
+        env:
+          X86: ${{ inputs.run_x86 }}
+          ARM: ${{ inputs.run_arm }}
+        run: node tools/ci-video.js matrix --x86 "$X86" --arm "$ARM"
+
+  video:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    # GitHub stops a job of a standard machine at 360 minutes
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      BURITI_CI_OUT: ${{ github.workspace }}/ci-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Stable Rust (rustup already ships on the image)"
+        shell: bash
+        run: |
+          mkdir -p ci-out/video
+          date +%s > ci-out/job-start.txt
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          { rustc --version; cargo --version; rustc -vV; node --version; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+          nproc || true
+          free -m || true
+      - name: "The manifest and the helpers (no network, nothing started)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/ci-video.js check
+          node --test tools/ci-video.test.js
+      # outside the checkout; the helper refuses when the disk has under 12 GB free
+      - name: "Fetch the four model files (about 8.5 GB; size and SHA-256 of every file checked)"
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          df -h "$RUNNER_TEMP" . || true
+          node tools/ci-report.js run fetch -- node tools/ci-video.js fetch --dir "$RUNNER_TEMP/wan"
+          df -h "$RUNNER_TEMP" . || true
+          ls -l "$RUNNER_TEMP/wan" || true
+      - name: "Build Buriti's tests (the video engine is in the test program)"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 120
+        shell: bash
+        run: |
+          node tools/ci-report.js run build_tests -- cargo test --locked --no-run
+          df -h . || true
+      - name: "denoise: one forward of the transformer on a latent whose clean value is known"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        shell: bash
+        run: node tools/ci-report.js run denoise -- node tools/ci-video.js denoise --dir "$RUNNER_TEMP/wan" --out "$BURITI_CI_OUT/video"
+      - name: "clip_small: 160x96, 5 frames, 2 steps, guidance 1 (the condition that ran on the laptop)"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        shell: bash
+        run: node tools/ci-report.js run clip_small -- node tools/ci-video.js clip_small --dir "$RUNNER_TEMP/wan" --out "$BURITI_CI_OUT/video"
+      - name: "clip_bars: the same tiny clip from a known first picture (informative)"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        shell: bash
+        run: node tools/ci-report.js run clip_bars -- node tools/ci-video.js clip_bars --dir "$RUNNER_TEMP/wan" --out "$BURITI_CI_OUT/video"
+      # informative: the helper stops the test itself before this limit and before the end of the job, so that the next steps still run
+      - name: "clip: the condition of the inputs (informative; it may not fit in the time)"
+        if: ${{ !cancelled() }}
+        timeout-minutes: ${{ fromJSON(inputs.clip_minutes) }}
+        shell: bash
+        env:
+          IN_SIZE: ${{ inputs.size }}
+          IN_FRAMES: ${{ inputs.frames }}
+          IN_STEPS: ${{ inputs.steps }}
+          IN_GUIDANCE: ${{ inputs.guidance }}
+          IN_PROMPT: ${{ inputs.prompt }}
+          IN_MINUTES: ${{ inputs.clip_minutes }}
+        run: node tools/ci-report.js run clip -- node tools/ci-video.js clip --dir "$RUNNER_TEMP/wan" --out "$BURITI_CI_OUT/video" --job-start "$BURITI_CI_OUT/job-start.txt" --size "$IN_SIZE" --frames "$IN_FRAMES" --steps "$IN_STEPS" --guidance "$IN_GUIDANCE" --prompt "$IN_PROMPT" --minutes "$IN_MINUTES"
+      - name: "Summary: seconds by stage, the numbers of the checks, the clip files"
+        if: always()
+        shell: bash
+        run: |
+          node tools/ci-report.js run summary -- node tools/ci-video.js summary --out "$BURITI_CI_OUT/video"
+          ls -lR ci-out/video || true
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # the clips, the marks and what every test printed: for a person to look at. No third-party program ran in this job.
+      - name: "Upload the clips for a person to look at (7 days)"
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: validate-video-${{ matrix.id }}
+          path: |
+            ci-out/video
+            ci-out/report.txt
+            ci-out/report.md
+          if-no-files-found: warn
+          retention-days: 7
+      - name: "Fail the job if the fetch, the build, the denoise check or the tiny clip failed (clip_bars and clip are informative)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: "fetch,build_tests,denoise,clip_small"
+        run: node tools/ci-report.js gate

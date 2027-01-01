@@ -28,9 +28,13 @@ fn a71_catrows_are_what_the_hub_said() {
         assert_eq!((e.size, hash.as_str(), e.min_ram_gb), (*size, *sha, *ram), "{id}");
         assert_eq!(e.url, format!("https://huggingface.co/{repo}/resolve/main/{}", e.file), "{id}");
         assert_eq!(e.license, *license, "{id}");
-        let state = if plant() == 2 { "verified" } else { native_state(e) };
-        assert_eq!((e.native, state), (false, "experimental"), "{id}: nobody ran the file");
-        assert!(e.desc.contains(if plant() == 3 { "VERIFIED" } else { "EXPERIMENTAL" }), "{id}: the text says so");
+        // Nemotron 3 Nano 4B left the experimental list on 2026-12-31 (owner): compared with llama.cpp on the real file, largest difference 0.234
+        let proved = *id == "nemotron-3-nano-4b";
+        let state = if plant() == 2 { if proved { "experimental" } else { "verified" } } else { native_state(e) };
+        assert_eq!((e.native, state), if proved { (true, "verified") } else { (false, "experimental") }, "{id}: the state the runs allow");
+        let word = if proved { "checked against llama.cpp on the real file" } else { "EXPERIMENTAL" };
+        assert!(e.desc.contains(if plant() == 3 { "VERIFIED" } else { word }), "{id}: the text says so");
+        assert!(proved != e.desc.contains("EXPERIMENTAL"), "{id}: only an experimental row says EXPERIMENTAL");
         assert!(!e.non_commercial && !e.embedding && !e.rerank && !e.translation && !e.decision, "{id}");
         assert!(u64::from(e.min_ram_gb) * 1_000_000_000 > e.size && parts_for(id).is_none() && mmproj_for(id).is_none(), "{id}");
         let a = crate::fit_data::row_for(id).unwrap_or_else(|| panic!("{id}: no layout row"));

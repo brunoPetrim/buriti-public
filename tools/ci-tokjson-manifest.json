@@ -1,0 +1,91 @@
+{
+ "schema": "buriti-ci-tokjson/1",
+ "note": "Files of the workflow compare-tokjson (tools/ci-tokjson.js): for each model the tokenizer files of its ORIGINAL repository at one commit, and the GGUF of the same model as the catalog has it (src/catalog/data.json; tools/ci-tokjson.test.js compares). Everything is DATA: JSON read by our own Rust code, and a GGUF whose header is read. A file with a `sha256` is accepted only with that SHA-256 and size. Every file carries its SHA-256 (the small plain git files were hashed on 2026-12-31 from the bytes of the pinned commit, after their size and git blob id matched the headers).",
+ "models": [
+  {
+   "id": "qwen3-0.6b",
+   "tokenizer_kind": "BPE, byte level (tokenizer.ggml.model gpt2 in the GGUF)",
+   "repo": "mlx-community/Qwen3-0.6B-bf16",
+   "revision": "42096995f6402fde107068cf530136fe64b604f8",
+   "files": [
+    {
+     "name": "tokenizer.json",
+     "size": 11422654,
+     "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+     "source": "X-Linked-ETag and X-Linked-Size of the pinned commit; the same hash as tools/mlx-bf16-manifest.txt"
+    },
+    {
+     "name": "tokenizer_config.json",
+     "size": 9706,
+     "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0",
+     "git_blob_sha1": "7345216a0785dc7086e8c245b2a9d3896ce2b756",
+     "source": "SHA-256 of tools/mlx-bf16-manifest.txt; size and git blob id from the headers of the pinned commit"
+    },
+    {
+     "name": "config.json",
+     "size": 784,
+     "sha256": "332d56de2e5cde28245ac8b1776639bf9f7ed55fc911dfd2399ae8872acee2a9",
+     "git_blob_sha1": "ee621e8a2ff179a741ef955f2b0582501fb2bac4",
+     "source": "SHA-256 of tools/mlx-bf16-manifest.txt; size and git blob id from the headers of the pinned commit"
+    },
+    {
+     "name": "special_tokens_map.json",
+     "size": 613,
+     "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+     "git_blob_sha1": "ac23c0aaa2434523c494330aeb79c58395378103",
+     "source": "size and git blob id from the headers of the pinned commit; SHA-256 computed on 2026-12-31 from the bytes of the pinned commit, after the size and the git blob id matched"
+    }
+   ],
+   "gguf": {
+    "catalog_id": "qwen3-0.6b",
+    "file": "Qwen3-0.6B-Q4_K_M.gguf",
+    "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+    "bytes": 396705472,
+    "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a"
+   }
+  },
+  {
+   "id": "bge-small-en-v1.5",
+   "tokenizer_kind": "WordPiece (tokenizer.ggml.model bert in the GGUF)",
+   "repo": "BAAI/bge-small-en-v1.5",
+   "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+   "files": [
+    {
+     "name": "tokenizer.json",
+     "size": 711396,
+     "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+     "git_blob_sha1": "688882a79f44442ddc1f60d70334a7ff5df0fb47",
+     "source": "size and git blob id from the headers of the pinned commit; SHA-256 computed on 2026-12-31 from the bytes of the pinned commit, after the size and the git blob id matched"
+    },
+    {
+     "name": "tokenizer_config.json",
+     "size": 366,
+     "sha256": "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3",
+     "git_blob_sha1": "37fca74771bc76a8e01178ce3a6055a0995f8093",
+     "source": "size and git blob id from the headers of the pinned commit; SHA-256 computed on 2026-12-31 from the bytes of the pinned commit, after the size and the git blob id matched"
+    },
+    {
+     "name": "special_tokens_map.json",
+     "size": 125,
+     "sha256": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
+     "git_blob_sha1": "a8b3208c2884c4efb86e49300fdd3dc877220cdf",
+     "source": "size and git blob id from the headers of the pinned commit; SHA-256 computed on 2026-12-31 from the bytes of the pinned commit, after the size and the git blob id matched"
+    },
+    {
+     "name": "config.json",
+     "size": 743,
+     "sha256": "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750",
+     "git_blob_sha1": "3992bf890728a92476c700e6e657fd696eb94160",
+     "source": "size and git blob id from the headers of the pinned commit; SHA-256 computed on 2026-12-31 from the bytes of the pinned commit, after the size and the git blob id matched"
+    }
+   ],
+   "gguf": {
+    "catalog_id": "bge-small-en-v1.5",
+    "file": "bge-small-en-v1.5-q8_0.gguf",
+    "url": "https://huggingface.co/CompendiumLabs/bge-small-en-v1.5-gguf/resolve/main/bge-small-en-v1.5-q8_0.gguf",
+    "bytes": 36806944,
+    "sha256": "ec38e8da142596baa913124ae50550de284b6916bf59577ef2f0cb9660c2f514"
+   }
+  }
+ ]
+}

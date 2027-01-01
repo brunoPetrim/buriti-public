@@ -41,7 +41,7 @@ const FAMILIES = [
   { id: "gemma3-1b", family: "Gemma 3", def: true },
   { id: "starcoder2-3b", family: "StarCoder2", def: true },
   { id: "phi-4-mini", family: "Phi-4-mini", def: true },
-  { id: "aion-1.0-2.3b", family: "Aion 1.0 Instruct 2.3B (aion: the Qwen3 layer with sliding and full layers; experimental, no golden yet)", def: false },
+  { id: "aion-1.0-2.3b", family: "Aion 1.0 Instruct 2.3B (aion: the Qwen3 layer with sliding and full layers)", def: false },
   { id: "granite-3.1-3b-moe", family: "Granite-MoE", def: true },
   { id: "olmoe-1b-7b", family: "OLMoE (4.2 GB: fits the disk; tight on the 7 GB macOS machine)", def: false },
   { id: "phi-3.5-mini", family: "Phi-3.5 mini", def: false },

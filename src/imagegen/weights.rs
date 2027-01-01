@@ -186,6 +186,7 @@ impl Weights {
             }
             path = files.remove(0);
         }
+        crate::native::readahead::before_use(&path); // a75: read in order before the engine walks the mapping
         let file = File::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let len = file.metadata().map(|m| m.len()).unwrap_or(0);
         if len < 8 {

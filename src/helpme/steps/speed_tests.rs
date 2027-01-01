@@ -60,7 +60,7 @@ fn a68_each_computer_gets_its_own_configurations() {
     let (v, _) = configs(&plain_facts());
     assert!(v[0].env.is_empty() && v[0].threads == 0 && v[0].place == Place::Cpu && v[0].speculative == "auto", "the first one changes nothing");
     assert!(!v.iter().any(|c| c.on_gpu() || c.is_llama() || c.draft));
-    assert!(!v.iter().any(|c| c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NO_NEON_ATTN, hooks::NO_VNNI, hooks::NO_AVX512].contains(k))));
+    assert!(!v.iter().any(|c| c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NO_NEON_ATTN, hooks::NEON_ATTN, hooks::NO_VNNI, hooks::NO_AVX512].contains(k))));
     assert!(v.iter().any(|c| c.speculative == "off"));
     let batches = |v: &[Config], accelerate: bool| -> Vec<String> {
         let mut b: Vec<String> = v.iter().filter(|c| c.env.iter().any(|(k, _)| *k == hooks::ACCELERATE) == accelerate).filter_map(|c| c.env.iter().find(|(k, _)| *k == hooks::PREFILL_BATCH).map(|(_, v)| v.clone())).collect();
@@ -72,7 +72,7 @@ fn a68_each_computer_gets_its_own_configurations() {
     let (v, _) = configs(&facts_all());
     assert_eq!(batches(&v, true), ["128", "512"], "256 is what Accelerate uses by itself");
     assert_eq!(v.iter().filter(|c| c.env.iter().any(|(k, _)| *k == hooks::ACCELERATE)).count(), 3);
-    for var in [hooks::NO_NEON_ATTN, hooks::NO_VNNI, hooks::NO_AVX512] {
+    for var in [hooks::NO_NEON_ATTN, hooks::NEON_ATTN, hooks::NO_VNNI, hooks::NO_AVX512] {
         assert_eq!(v.iter().filter(|c| c.env.iter().any(|(k, _)| *k == var)).count(), 1, "{var}");
     }
     for p in [Place::Gpu, Place::Split(12), Place::Llama(0), Place::Llama(99)] {
@@ -84,7 +84,7 @@ fn a68_each_computer_gets_its_own_configurations() {
     labels.dedup();
     assert_eq!(labels.len(), v.len(), "labels are unique");
     // sums in another order or another engine: rounding is allowed there, and only there
-    assert!(v.iter().all(|c| c.same_bits != (c.on_gpu() || c.is_llama() || c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NO_MAC_TRIAL, hooks::NO_NEON_ATTN, hooks::NO_REPACK, hooks::ARM_REPACK_ALL].contains(k)))));
+    assert!(v.iter().all(|c| c.same_bits != (c.on_gpu() || c.is_llama() || c.env.iter().any(|(k, _)| [hooks::ACCELERATE, hooks::NO_MAC_TRIAL, hooks::NO_NEON_ATTN, hooks::NEON_ATTN, hooks::NO_REPACK, hooks::ARM_REPACK_ALL].contains(k)))));
 
     let mut f = facts_all();
     f.layers = None;
@@ -437,4 +437,149 @@ fn a68_the_page_gets_the_numbers_for_its_estimate() {
     assert_eq!(plan_json(true, false)["available"], false);
     assert!(v["llama_configs"].as_u64().unwrap() >= 1 && v["seconds_per_run"].as_u64().unwrap() > 0);
     assert_eq!((v["rounds"].as_u64(), v["max_minutes"].as_u64()), (Some(2), Some(25)));
+}
+
+// ------------------------------------------------------------------------------------------------ a75: what the report of a real Apple M5 changed
+
+/// The engine lines of that report (version 0.9.11, the plain configuration of "Fastest settings").
+const M5_FOUR: &str = "two kinds of cores: 10 threads decode in 5.8 ms and read 32 tokens in 17 ms, 4 threads in 5.3 ms and 20 ms; using 4";
+const M5_TEN: &str = "two kinds of cores: 10 threads decode in 4.9 ms and read 32 tokens in 44 ms, 4 threads in 4.9 ms and 35 ms; using 10";
+const M5_OFF: &str = "NEON attention switched off for this process: the runtime check found a difference from the scalar code (head size 256, group 4, positions 5, kv_dim 256, cap 0): relative difference 0.00002111969 is above 0.00002";
+const M5_ON: &str = "NEON attention (f16 KV cache): on (self-test passed; runtime check against the scalar code on the first calls of every shape)";
+const M5_OWN: &str = "prompt on this Mac: the engine's own kernels (trial, medians of 3: own kernels 32 tokens in 20 ms; Accelerate 32 in 38, 128 in 98 ms; answer 5.4 and 5.4 ms a token; Accelerate 0.9x, 1.3x needed)";
+
+fn noted(notes: &[&str]) -> Sample {
+    let mut s = sample(10.0, 10.0);
+    s.notes = notes.iter().map(|n| n.to_string()).collect();
+    s
+}
+
+/// Fails with `BURITI_PLANT_A75_HM=3`.
+#[test]
+fn a75_hm_the_attention_without_its_check_is_a_row_of_macos_only() {
+    let (v, _) = configs(&facts_all());
+    let rows: Vec<&Config> = v.iter().filter(|c| c.env.iter().any(|(k, _)| *k == hooks::NEON_ATTN)).collect();
+    assert_eq!(rows.len(), 1, "one row keeps the NEON attention without its check");
+    assert_eq!(rows[0].env, [(hooks::NEON_ATTN, "1".to_string())], "that variable alone");
+    assert!(!rows[0].same_bits && rows[0].how.contains("BURITI_NEON_ATTN=1"), "the order of the sums changes with it: rounding is allowed");
+    let at = |var: &str| v.iter().position(|c| c.env.iter().any(|(k, _)| *k == var));
+    assert_eq!(at(hooks::NEON_ATTN), at(hooks::NO_NEON_ATTN).map(|i| i + 1), "next to the row that switches the attention off");
+    assert!(!configs(&plain_facts()).0.iter().any(|c| c.env.iter().any(|(k, _)| *k == hooks::NEON_ATTN)), "macOS only");
+    // the variable is one the engine really reads, with the value this row sets (the file is the engine's, not this step's)
+    assert_eq!(hooks::NEON_ATTN, "BURITI_NEON_ATTN");
+    let engine = include_str!("../../native/neon_attn.rs");
+    assert!(engine.contains("var(\"BURITI_NEON_ATTN\")"), "neon_attn.rs no longer reads the variable BURITI_NEON_ATTN: adjust the hook and this row");
+    assert!(engine.contains("BURITI_NO_NEON_ATTN"));
+}
+
+/// Three rows of that report printed ONE digest (the one of their first run) next to "differs at token 13", "18" and "1" (their worst run).
+/// Fails with `BURITI_PLANT_A75_HM=1`.
+#[test]
+fn a75_hm_the_digest_and_the_comparison_come_from_the_same_run() {
+    let mut odd = sample(20.0, 20.0);
+    odd.tokens = text("z", 2.0);
+    let d = driven(vec![(0, sample(10.0, 10.0)), (1, sample(20.0, 20.0)), (0, sample(10.0, 10.0)), (1, odd.clone()), (0, sample(10.0, 10.0))], 2);
+    let t = analyze(&two(Config::new("b").floats()), &d).unwrap();
+    let r = &t.rows[1];
+    assert_eq!(r.from_run, 1, "the second run is the one that differs");
+    assert!(matches!(r.answer, Some(Answer::Differs { at: 2, .. })), "{:?}", r.answer);
+    assert_eq!(r.digest, golden::digest_of(&odd.tokens), "the digest of the run the comparison describes");
+    assert_ne!(r.digest, t.rows[0].digest, "the digest of the default next to 'differs at token' is the contradiction of that report");
+    assert_eq!(r.seen.len(), 2);
+    assert!(matches!(r.seen[0].1, Some(Answer::Same(_))) && r.seen[0].0 == t.rows[0].digest);
+    let w = answer_words(r);
+    assert!(w.contains(&format!("answer digest {}", r.digest)) && w.contains("differs at token 2") && w.contains("run 2 of 2"), "{w}");
+}
+
+/// Fails with `BURITI_PLANT_A75_HM=2`.
+#[test]
+fn a75_hm_runs_that_do_not_agree_are_a_finding_of_their_own() {
+    let c = two(Config::new("b").floats());
+    let plain = || sample(10.0, 10.0);
+    // one run answers like the default, the other one at a near-tie
+    let mut tie = sample(20.0, 20.0);
+    tie.tokens = text("d", 0.01);
+    let t = analyze(&c, &driven(vec![(0, plain()), (1, sample(20.0, 20.0)), (0, plain()), (1, tie), (0, plain())], 2)).unwrap();
+    let r = &t.rows[1];
+    assert!(!r.agree);
+    assert!(answer_words(r).starts_with("the runs of this setting did not agree with each other"), "{}", answer_words(r));
+    let dis = disagreement(r).expect("an item of its own");
+    assert!(dis.contains(&format!("run 1: digest {}, same", r.seen[0].0)) && dis.contains(&format!("run 2: digest {}, near-tie at token 2", r.seen[1].0)), "{dis}");
+    assert_ne!(r.seen[0].0, r.seen[1].0);
+    // one run gave no answer at all: the other one alone would be a clean PASS
+    let mut none = sample(20.0, 20.0);
+    none.tokens.clear();
+    let t = analyze(&c, &driven(vec![(0, plain()), (1, sample(20.0, 20.0)), (0, plain()), (1, none), (0, plain())], 2)).unwrap();
+    let r = &t.rows[1];
+    assert!(matches!(r.answer, Some(Answer::Same(_))) && !r.agree);
+    assert_eq!(r.status, Status::Finding, "{}", r.verdict);
+    assert!(disagreement(r).is_some_and(|d| d.contains("run 2: digest") && d.contains("no answer")));
+    // runs that agree: one digest, nothing else
+    let t = analyze(&c, &against([10.0; 4], sample(20.0, 20.0))).unwrap();
+    assert!(t.rows[1].agree && t.rows[1].status == Status::Pass && disagreement(&t.rows[1]).is_none());
+    assert!(answer_words(&t.rows[1]).starts_with("answer digest ") && answer_words(&t.rows[0]) == format!("answer digest {}", t.rows[0].digest));
+    // llama.cpp is another program: its runs are shown and not judged
+    let mut other = sample(20.0, 20.0);
+    other.tokens = text("d", 0.01);
+    let t = analyze(&two(Config::new("llama.cpp").at(Place::Llama(0))), &driven(vec![(0, plain()), (1, sample(20.0, 20.0)), (0, plain()), (1, other), (0, plain())], 2)).unwrap();
+    assert_eq!(t.rows[1].status, Status::Pass);
+}
+
+/// "without a setting: 10" stood in that report while the engine of the same run wrote "using 4". Fails with `BURITI_PLANT_A75_HM=7`.
+#[test]
+fn a75_hm_the_threads_without_a_setting_are_the_ones_the_engine_says_it_used() {
+    let (four, ten) = (noted(&[M5_FOUR, "model loaded in 1.0s (10 threads)"]), noted(&[M5_TEN]));
+    assert_eq!(hooks::threads_chosen(M5_FOUR), Some(4));
+    assert_eq!(hooks::threads_chosen(M5_TEN), Some(10));
+    assert_eq!(hooks::threads_chosen("model loaded in 1.0s (10 threads)"), None, "the load line is not the choice");
+    assert_eq!(hooks::threads_chosen("two kinds of cores: nothing after it"), None);
+    let l = threads_line(10, &[&four, &four]);
+    assert!(l.starts_with("Threads without a setting: 4 in every run of the default that said so (2 of 2)"), "{l}");
+    let l = threads_line(10, &[&four, &ten, &four]);
+    assert!(l.contains("NOT the same in every run of the default (4, 10, 4"), "{l}");
+    assert!(threads_line(4, &[&sample(1.0, 1.0)]).starts_with("Threads without a setting: 4 ("), "no line of the engine: the number the program computes");
+    // the line of the plan that was wrong: with two kinds of cores there is no single number to print
+    let mut f = facts_all();
+    f.physical = Some(8);
+    let (_, skipped) = configs(&f);
+    let s = skipped.iter().find(|s| s.contains("one per physical core")).expect("8 was measured already");
+    assert!(!s.contains("without a setting: 8") && s.contains("times 8 and 4 threads"), "{s}");
+}
+
+#[test]
+fn a75_hm_the_engine_lines_are_those_of_the_run_of_the_comparison_and_choices_that_differ_are_named() {
+    let a = noted(&[M5_ON, M5_OFF, M5_FOUR, M5_OWN]);
+    let lib = format!("{}, 512 tokens per pass from 160 (trial, medians of 3: own kernels 32 tokens in 17 ms)", hooks::MAC_LIBRARY_MARK);
+    let b = noted(&[M5_ON, M5_TEN, lib.as_str()]);
+    assert_eq!(choices(&a).as_deref(), Some("4 threads chosen, own kernels for the prompt, a kernel switched off by its runtime check"));
+    assert_eq!(choices(&b).as_deref(), Some("10 threads chosen, Apple's library for the prompt"));
+    assert_eq!(choices(&sample(1.0, 1.0)), None);
+    // the lines of run 2, the one the digest and the comparison come from, and one line that names what differed
+    let v = engine_lines("x", &[&a, &b], 1);
+    assert_eq!(v.iter().filter(|l| l.starts_with("engine, x (run 2 of 2): ")).count(), 3, "{v:?}");
+    assert!(!v.iter().any(|l| l.contains("(run 1 of 2)")), "{v:?}");
+    let last = v.last().unwrap();
+    assert!(last.contains("did NOT make the same choices") && last.contains("run 1: 4 threads chosen") && last.contains("run 2: 10 threads chosen"), "{last}");
+    // the same choices: nothing to add
+    assert_eq!(engine_lines("x", &[&a, &a], 0).len(), 4);
+    // the run of the comparison left no line: the last run that has some, named
+    let v = engine_lines("x", &[&a, &sample(1.0, 1.0)], 1);
+    assert!(v[0].starts_with("engine, x (run 1 of 2): ") && v.last().unwrap().contains("run 2: nothing named"), "{v:?}");
+    assert_eq!(engine_lines("x", &[&a], 0)[0], format!("engine, x: {M5_ON}"));
+    assert!(engine_lines("x", &[], 0).is_empty());
+}
+
+#[test]
+fn a75_hm_a_switch_off_is_among_the_lines_kept_of_a_child_and_is_known_as_the_slower_path() {
+    let log = format!("[native] NEON kernels: dotprod (sdot) (dotprod detected, self-test passed)\n[native] ARM64 repacked Q4_K/Q6_K kernels: smmla (i8mm detected, self-tests passed: smmla for 2 or more activations, sdot for one)\n[native] {M5_ON}\n[native] {M5_OFF}\n[native] {M5_FOUR}\n[native] {M5_OWN}\n[native] model loaded in 1.0s (10 threads)\n[native] speculative: 7 drafts, 34 tokens proposed, 10 accepted (29%)\n");
+    let n = pick_notes(&log);
+    assert_eq!(n.len(), 8, "{n:?}");
+    assert_eq!(n.iter().filter(|l| hooks::slow_path(l)).count(), 1, "{n:?}");
+    assert!(n.iter().any(|l| hooks::threads_chosen(l) == Some(4)) && n.iter().any(|l| l.starts_with("model loaded in")));
+    for slow in ["NEON attention (f16 KV cache): off (BURITI_NO_NEON_ATTN=1, the scalar attention runs)", "warning: the NEON attention failed the self-test; using the scalar attention (slower)", "NEON attention (f16 KV cache) in use: no (the scalar attention runs)", "the kernel Fell Back to the generic code"] {
+        assert!(hooks::slow_path(slow), "{slow}");
+    }
+    for fast in [M5_ON, "NEON kernels: dotprod (sdot) (dotprod detected, self-test passed)", "NEON attention (f16 KV cache) in use: yes", "NEON attention: not applicable (this is not an ARM64 CPU)", M5_OWN] {
+        assert!(!hooks::slow_path(fast), "{fast}");
+    }
 }

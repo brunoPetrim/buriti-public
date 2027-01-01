@@ -46,6 +46,64 @@ fn plant(_n: u8) -> bool {
     false
 }
 
+// a75: the cache hint of the strided reads. A token reads one head (`hd` f16) of EVERY position, slices `kv_dim` u16 apart; the kernel asks
+// for the slices `BURITI_ATTN_PREFETCH` positions ahead (the switch and the default of the x86 kernel: `vmath::attn_prefetch`, 0 = off),
+// in the K loop and in the V loop. A hint changes no value: every bit-for-bit test of this file runs with it. The instruction is the `prfm`
+// of `armperf.rs` (a no-op off ARM64, so the emulated tests run the same code path without it). Nothing here ran on ARM hardware.
+#[cfg(test)]
+thread_local! {
+    /// Tests: the distance on this thread (`None` = the environment).
+    static PF_OVERRIDE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Tests: rows that the kernel asked for on this thread (one `hint_span` each), K and V together.
+    static HINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test hook (tests only, id read once from `BURITI_PLANT_A75_PFHINT`): 3 = the hint is issued even with distance 0, 4 = no hint at all
+/// (1 and 2 are the same two in the block route of `vmath.rs`). Compiles to `false`.
+#[allow(unused_variables)]
+#[inline(always)]
+fn pf_plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A75_PFHINT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// Positions ahead of the hint; 0 = none.
+#[inline(always)]
+fn hint_distance() -> usize {
+    #[cfg(test)]
+    let d = PF_OVERRIDE.with(|c| c.get()).unwrap_or_else(super::attn_prefetch);
+    #[cfg(not(test))]
+    let d = super::attn_prefetch();
+    if pf_plant(4) {
+        0
+    } else if d == 0 && pf_plant(3) {
+        8
+    } else {
+        d
+    }
+}
+
+/// Tests: counts `n` hinted rows. Nothing outside the tests.
+#[inline(always)]
+fn count_hints(_n: usize) {
+    #[cfg(test)]
+    HINTS.with(|c| c.set(c.get() + _n));
+}
+
+/// Asks for the cache lines that hold `bytes` bytes from `p` on (one hint per 64 bytes, and the line of the last byte: a slice that does
+/// not start on a line boundary ends on one more line). Only a hint: the address may lie past the end of the cache, it is never read.
+#[inline(always)]
+fn hint_span(p: *const u16, bytes: usize) {
+    let p = p as *const u8;
+    crate::native::armperf::prefetch_block(p, bytes);
+    crate::native::armperf::prefetch_read(p.wrapping_add(bytes.saturating_sub(1)));
+}
+
 /// 8 f16 (the 16 bytes at `p`) as two f32 vectors: `fcvtl` and `fcvtl2` on ARM64 (inline assembly: the intrinsic needs the unstable
 /// `float16x4_t`), the project's conversion elsewhere (emulation for the tests).
 #[cfg(target_arch = "aarch64")]
@@ -136,8 +194,16 @@ pub(super) unsafe fn score_lanes_x4(q: *const f32, k: *const f32, hd: usize) -> 
 #[allow(clippy::too_many_arguments)]
 unsafe fn pv_pass<const J: usize, const W: usize>(vc: *const u16, base: usize, kv_dim: usize, sc: *const f32, np: usize, o: *mut f32, hd: usize) {
     let mut acc = [[vdupq_n_f32(0.0); W]; J];
+    let pf = hint_distance();
+    if pf != 0 {
+        count_hints(np);
+    }
     for t in 0..np {
         let vp = vc.add(t * kv_dim + base);
+        if pf != 0 {
+            // a75: the same columns (`W * 4` f16) of the row `pf` positions ahead (a hint only)
+            hint_span(vp.wrapping_add(pf * kv_dim), W * 8);
+        }
         let mut v = [vdupq_n_f32(0.0); W];
         for w2 in 0..W / 2 {
             let (lo, hi) = cvt8(vp.add(w2 * 8));
@@ -209,7 +275,15 @@ pub unsafe fn attend_group_neon(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g
     }
     if np >= 4 && t == 0 {
         let mut buf4 = [0f32; 4 * MAX_HEAD_DIM];
+        let pf = hint_distance();
         while t + 4 <= np {
+            if pf != 0 {
+                // a75: the K slices of the four positions `pf` rows ahead (a hint only: no value depends on it)
+                for r in 0..4 {
+                    hint_span(kc.as_ptr().wrapping_add((t + pf + r) * kv_dim + g * hd), hd * 2);
+                }
+                count_hints(4);
+            }
             for r in 0..4 {
                 convert_row(kc.as_ptr().add((t + r) * kv_dim + g * hd), buf4.as_mut_ptr().add(r * MAX_HEAD_DIM), hd);
             }
@@ -550,15 +624,18 @@ pub(crate) fn needs_check(macos: bool, force_on: bool, diag: bool) -> bool {
 const MAX_KEYS: usize = 128;
 /// Calls of every shape key checked against the scalar code (at least; a new position class is a new key, so its first calls are checked too).
 const CHECKS_PER_KEY: u32 = 4;
-/// The tolerance of the self-test: relative to `1 + |scalar|`.
-const CHECK_TOL: f32 = 2e-5;
+/// The tolerance of the RUNTIME check for a head of up to 256 values, relative to `1 + |scalar|`. It is five times the self-test's
+/// (a75): the self-test runs on fixed data, the runtime check on whatever the model computes, and a correct kernel went past 2e-5 twice
+/// on real processors: heads of 512 gave 2.94e-5 and 2.98e-5 on an Apple M1 (CI of 0.9.8) and heads of 256 gave 2.03e-5 and 2.11e-5 on an
+/// Apple M5 (a "Help us" report of 0.9.11: Gemma 3 270M ran every default process with the scalar attention, about half the speed). A
+/// wrong kernel is far outside either value (the planted ones differ by about 1e-2).
+const RUNTIME_TOL: f32 = 1e-4;
 
 /// The tolerance of the runtime check for one head size. The rounding of a dot product grows with its number of terms, so heads longer than 256
-/// get proportionally more: heads of 512 gave 2.94e-5 and 2.98e-5 on an Apple M1 with a correct kernel (CI of 0.9.8), which switched the NEON
-/// attention off for nothing. A wrong kernel is far outside (the planted ones differ by about 1e-2).
+/// get proportionally more.
 fn check_tol(hd: usize) -> f32 {
     let long = if chk_plant(8) { 1.0 } else { (hd as f32 / 256.0).max(1.0) };
-    CHECK_TOL * long
+    RUNTIME_TOL * long
 }
 
 /// What distinguishes a call for the check: head size, group size, kv width, soft capping on/off and a coarse class of the number of positions
@@ -677,7 +754,7 @@ impl Guard {
                 neon(scores, out);
                 let (mut s2, mut o2) = (vec![0f32; c.group * np], vec![0f32; c.group * c.hd]);
                 scalar(&mut s2, &mut o2);
-                let tol = if chk_plant(3) { CHECK_TOL * 1e6 } else { check_tol(c.hd) };
+                let tol = if chk_plant(3) { RUNTIME_TOL * 1e6 } else { check_tol(c.hd) };
                 let mut worst = 0f32;
                 let mut bad = false;
                 for (a, b) in out[..c.group * c.hd].iter().zip(&o2) {
@@ -725,6 +802,12 @@ static GUARD: Guard = Guard::new();
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 #[cfg(test)]
 static GUARD: Guard = Guard::observer();
+
+/// Has the runtime check switched the NEON attention off for the rest of this process? The "Help us" battery asks after each model (a75).
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub fn tripped() -> bool {
+    GUARD.is_tripped()
+}
 
 /// Is the runtime check on in this process (read once)? See `needs_check`.
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
@@ -964,10 +1047,11 @@ mod tests {
         assert!(o.iter().all(|x| x.is_finite()), "the scalar result replaced the NaN");
     }
 
-    /// The rounding seen on an M1 with heads of 512 (2.98e-5) is accepted there, not with heads of 256; twice that is refused with both.
+    /// The rounding seen with a correct kernel is accepted (2.11e-5 with heads of 256 on an M5, 2.98e-5 with heads of 512 on an M1); a
+    /// difference above the limit of the head size is refused, and a longer head gets proportionally more, never a shorter one.
     #[test]
     fn a72_neonchk_the_tolerance_follows_the_length_of_the_head() {
-        for (hd, err, want) in [(256usize, 1.5e-5f32, true), (256, 2.98e-5, false), (512, 2.98e-5, true), (512, 6e-5, false), (64, 2.98e-5, false)] {
+        for (hd, err, want) in [(256usize, 1.5e-5f32, true), (256, 2.11e-5, true), (256, 9e-5, true), (256, 1.5e-4, false), (512, 2.98e-5, true), (512, 1.5e-4, true), (512, 3e-4, false), (64, 1.5e-4, false)] {
             let g = Guard::new();
             let d = data(2, hd, 8, 1, 0.0);
             let c = Call { q: &d.q, kc: &d.kc, vc: &d.vc, pos: d.pos, g: 0, group: d.group, hd: d.hd, kv_dim: d.kv_dim, scale: 0.0625, cap: 0.0 };
@@ -1060,6 +1144,54 @@ mod tests {
         unsafe { attend_group_neon(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, cap, &mut s1, &mut o1) };
         attend_group_reference_lanes(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, cap, &mut s2, &mut o2);
         (s1.iter().zip(&s2).all(|(a, b)| a.to_bits() == b.to_bits()), o1.iter().zip(&o2).all(|(a, b)| a.to_bits() == b.to_bits()))
+    }
+
+    /// Runs `f` with the hint distance `d` on this thread; returns its result and the rows it hinted.
+    fn with_pf<R>(d: usize, f: impl FnOnce() -> R) -> (R, usize) {
+        PF_OVERRIDE.with(|c| c.set(Some(d)));
+        HINTS.with(|c| c.set(0));
+        let r = f();
+        PF_OVERRIDE.with(|c| c.set(None));
+        (r, HINTS.with(|c| c.get()))
+    }
+
+    /// a75: the cache hint of the K and V loops. The cache ends exactly at the last element the last position reads, so the hints of the
+    /// last positions ask for rows that do not exist (an address only): the kernel gives, bit for bit, the lane reference with the hint
+    /// on and off, stays within the tolerance of the scalar code, and the number of rows asked for is the expected one: with a distance,
+    /// four per 4-position pass of the scores and one per position in every pass of the weighted sum; with distance 0, none.
+    /// Planted (`BURITI_PLANT_A75_PFHINT`): 3 = the hint is issued with distance 0 too, 4 = no hint at all.
+    #[test]
+    fn a75_neon_attention_hints_ahead_and_changes_no_bit() {
+        let (group, hd, pos, n_kv) = (2usize, 128usize, 36usize, 2usize);
+        let (g, kv_dim, np) = (n_kv - 1, n_kv * hd, pos + 1);
+        let (q, mut kc, mut vc) = sample(group, hd, pos, n_kv, 0xA75);
+        kc.truncate(pos * kv_dim + (g + 1) * hd);
+        vc.truncate(pos * kv_dim + (g + 1) * hd);
+        let scale = 1.0 / (hd as f32).sqrt();
+        let run = |d: usize| {
+            with_pf(d, || {
+                let (mut s, mut o) = (vec![0f32; group * np], vec![0f32; group * hd]);
+                unsafe { attend_group_neon(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut s, &mut o) };
+                (s, o)
+            })
+        };
+        let (mut sr, mut or) = (vec![0f32; group * np], vec![0f32; group * hd]);
+        attend_group_reference_lanes(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut sr, &mut or);
+        let (mut ss, mut os) = (vec![0f32; group * np], vec![0f32; group * hd]);
+        super::super::attend_group_scalar(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut ss, &mut os);
+        // two heads and 32 dimensions per pass of the weighted sum: one pair of heads times 128 / 32 passes
+        let v_passes = group.div_ceil(2) * (hd / 32);
+        for d in [1usize, 8, 64] {
+            let ((s, o), hints) = run(d);
+            assert_eq!(bits(&s), bits(&sr), "distance {d}: scores");
+            assert_eq!(bits(&o), bits(&or), "distance {d}: output");
+            assert!(o.iter().zip(&os).all(|(a, b)| (a - b).abs() <= 2e-5 * (1.0 + b.abs())), "distance {d}: against the scalar code");
+            assert_eq!(hints, 4 * (np / 4) + np * v_passes, "distance {d}: rows asked for (K + V)");
+        }
+        let ((s, o), hints) = run(0);
+        assert_eq!(hints, 0, "distance 0 switches the hint off");
+        assert_eq!(bits(&s), bits(&sr));
+        assert_eq!(bits(&o), bits(&or));
     }
 
     /// The core claim: the NEON kernel (emulated off ARM64) gives, bit for bit, the reference of the same arithmetic order, for head groups

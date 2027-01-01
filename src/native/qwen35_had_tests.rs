@@ -182,6 +182,36 @@ fn a70_had_a_rotated_model_gives_the_logits_of_the_plain_weights() {
     }
 }
 
+/// a75: the logits taken from ONE normalized hidden row (`logits_from_hidden`, what speculative decoding uses for every token of a
+/// verified draft) are the bits of the logits the forward pass itself gives for that row. On the real Ternary Bonsai 2 the row logits
+/// skipped the transform of the rotated output matrix: a nearly flat distribution, and a stray token wherever a draft was tried.
+#[test]
+fn a75_had_the_logits_of_a_hidden_row_are_the_logits_of_the_forward_pass() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let tk = toks(14, 70);
+    for (version, block) in [(2u32, 32u32), (1, 128)] {
+        let what = format!("version {version}, block {block}");
+        let w = plain(version);
+        let mt = meta(&w, version, block);
+        let m = load(&fold(&w, &mt), &mt, None, HAD).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let mut s = m.new_session(64);
+        s.all_hidden = Some(Vec::new());
+        m.forward_batch(&mut s, &tk, 0, true);
+        let ne = m.cfg.n_embd;
+        let rows = s.all_hidden.take().expect("the hidden rows of every position");
+        assert_eq!(rows.len(), tk.len() * ne, "{what}");
+        let direct = s.logits.clone();
+        let last = rows[(tk.len() - 1) * ne..].to_vec();
+        m.logits_from_hidden(&mut s, &last);
+        assert!(direct.iter().zip(&s.logits).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: the row logits differ from the forward pass");
+        // and an earlier row gives the logits of the prompt cut there
+        let mut c = m.new_session(64);
+        m.forward_batch(&mut c, &tk[..9], 0, true);
+        m.logits_from_hidden(&mut s, &rows[8 * ne..9 * ne]);
+        assert!(c.logits.iter().zip(&s.logits).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: row 8 against the prompt of 9 tokens");
+    }
+}
+
 /// The ternary formats of the real files: the same rows in Q2_0 or PQ2_0 and as F32 with the dequantized values. Only the int8 activation differs, so
 /// the logits are close (not equal: the low-bit path really ran), and the batches are strictly equal to token by token.
 #[test]

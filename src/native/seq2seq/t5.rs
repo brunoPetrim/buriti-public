@@ -120,7 +120,7 @@ pub fn supports(g: &Gguf) -> bool {
 
 impl T5 {
     pub fn load(path: &std::path::Path) -> Result<T5, String> {
-        T5::from_gguf(Gguf::open(path)?, true)
+        T5::from_gguf(Gguf::open_weights(path)?, true)
     }
 
     pub fn from_gguf(g: Gguf, repack: bool) -> Result<T5, String> {

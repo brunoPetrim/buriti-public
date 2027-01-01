@@ -5,7 +5,7 @@
 //! É experimental e mais lento que o llama.cpp.
 
 mod audio;
-mod readahead; // the model file is read in order before the load (a68)
+pub(crate) mod readahead; // the model file is read in order before the load (a68); a75: before every use of a weight file
 pub(crate) mod threadtune; // autotuned thread count behind BURITI_AUTOTUNE_THREADS=1, off by default (P22, a55)
 mod armperf; // ARM64 performance candidates behind default-off switches (a37, docs/CI.md perf-arm)
 pub(crate) mod f16;
@@ -817,8 +817,9 @@ impl Engine for NativeEngine {
                 Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft, identity, adapters: Default::default(), expert_split, _trim: Default::default() })
             })();
             if epoch.load(Ordering::SeqCst) == my_epoch {
-                if res.is_ok() {
-                    eprintln!("[native] model loaded in {:.1}s ({threads} threads)", t0.elapsed().as_secs_f32());
+                // a75: the number of threads the loaded model really has (the choice on two kinds of cores is made during the load)
+                if let Ok(l) = &res {
+                    eprintln!("[native] model loaded in {:.1}s ({} threads)", t0.elapsed().as_secs_f32(), l.pool.current_num_threads());
                 }
                 match res {
                     Ok(l) => {
@@ -1190,6 +1191,7 @@ pub(crate) fn kernel_state_lines() -> Vec<String> {
     let mut v = kernels::state_lines();
     v.push(vmath::attention_state());
     v.push(model::blas::state_line());
+    v.extend(threadtune::report_line()); // a75: the thread choice on two kinds of cores, when one was made
     // the diagnostic switches that are set (names and short values only; never a path, a key or a folder)
     let mut set: Vec<String> = std::env::vars()
         .filter(|(k, _)| k.starts_with("BURITI_") && !["KEY", "HOME", "ENGINE", "DIR", "PATH", "TOKEN", "FILE", "PORT", "TEST", "PLANT", "HF_BASE"].iter().any(|w| k.contains(w)))

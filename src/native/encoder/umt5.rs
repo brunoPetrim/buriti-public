@@ -100,7 +100,7 @@ pub fn supports(g: &Gguf) -> bool {
 
 impl Umt5 {
     pub fn load(path: &std::path::Path, repack: bool) -> Result<Umt5, String> {
-        Umt5::from_gguf(Gguf::open(path)?, repack)
+        Umt5::from_gguf(Gguf::open_weights(path)?, repack)
     }
 
     pub fn from_gguf(g: Gguf, repack: bool) -> Result<Umt5, String> {
@@ -327,6 +327,10 @@ pub(crate) fn attention(q: &[f32], k: &[f32], v: &[f32], n: usize, valid: usize,
         if i >= valid {
             return;
         }
+        // planted 9 (measurement switch of the real-file dump, a75): a ONE-WAY mask, the query sees the keys up to itself only. Not a T5
+        // encoder: it is what llama-server b13683 returns from `/embedding` for a `t5encoder` file (its row 0 of a whole prompt equals our
+        // encoder on the first token alone, cosine 0.996 to 0.999), so this is the only way to compare the attention with it.
+        let kmax = if planted(9) { kmax.min(i + 1) } else { kmax };
         let mut sc = vec![0f32; kmax];
         for h in 0..n_head {
             let qi = &q[i * inner + h * hd..i * inner + (h + 1) * hd];

@@ -342,6 +342,29 @@ fn a72_real_wan_clip() {
     let size = var("BURITI_TEST_WAN_SIZE").unwrap_or_else(|| "160x96".into());
     let (w, h) = size.split_once('x').map(|(a, b)| (a.parse::<u32>().unwrap(), b.parse::<u32>().unwrap())).expect("WxH");
     let guidance = var("BURITI_TEST_WAN_GUIDANCE").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+    // a75: `BURITI_TEST_WAN_FIRST=bars` starts from a known picture (colour bars, a grey ramp and a red disc). The decoder is causal and
+    // the first latent frame is put back after every step, so frame 0 of the clip is that picture encoded and decoded by the VAE alone:
+    // a recognisable frame 0 proves the VAE, its latent scale and the byte order on the real weights, whatever the transformer does.
+    let first: Option<Vec<u8>> = (var("BURITI_TEST_WAN_FIRST").as_deref() == Some("bars")).then(|| {
+        let bars: [[u8; 3]; 8] = [[235, 235, 235], [235, 235, 16], [16, 235, 235], [16, 235, 16], [235, 16, 235], [235, 16, 16], [16, 16, 235], [16, 16, 16]];
+        let (cx, cy, rad) = (w as f32 * 0.5, h as f32 * 0.4, h as f32 * 0.22);
+        let mut p = Vec::with_capacity((w * h * 3) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
+                let px = if d < rad {
+                    [220, 30, 30]
+                } else if y * 3 < h * 2 {
+                    bars[(x * 8 / w) as usize]
+                } else {
+                    let g = (x * 255 / w.max(1)) as u8;
+                    [g, g, g]
+                };
+                p.extend_from_slice(&px);
+            }
+        }
+        p
+    });
     let req = GenRequest {
         prompt: var("BURITI_TEST_WAN_PROMPT").unwrap_or_else(|| "a red ball rolling on green grass, sunny day".into()),
         negative_prompt: (guidance > 1.0).then(|| super::catalog::WAN_DEFAULT_NEGATIVE.to_string()),
@@ -353,7 +376,7 @@ fn a72_real_wan_clip() {
         guidance,
         shift: 5.0,
         fps: 24,
-        first_frame: None,
+        first_frame: first.clone(),
         sampler: Default::default(),
     };
     let marks = out.join("wan-stages.txt");
@@ -391,6 +414,16 @@ fn a72_real_wan_clip() {
             flat += 1;
         }
     }
+    if let Some(p) = &first {
+        // the round trip of the known picture through the VAE: mean absolute difference per byte, and per colour channel
+        let n = p.len() as f64;
+        let mad = p.iter().zip(&r.frames[0]).map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs()).sum::<f64>() / n;
+        let chd = |c: usize| p.iter().skip(c).step_by(3).zip(r.frames[0].iter().skip(c).step_by(3)).map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs()).sum::<f64>() / (n / 3.0);
+        println!("round trip of the known picture (frame 0 against the input): mean absolute difference {mad:.1} of 255 (red {:.1}, green {:.1}, blue {:.1})", chd(0), chd(1), chd(2));
+        let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+        ppm.extend_from_slice(p);
+        std::fs::write(out.join("wan-input.ppm"), ppm).unwrap();
+    }
     for fmt in ["webp", "apng"] {
         let (bytes, ct) = real::RealOut.write(&r.frames, r.width, r.height, r.fps, fmt).expect("the writer");
         let p = out.join(format!("wan-{w}x{h}-{}f-{}s.{}", req.frames, req.steps, real::extension_of_mime(ct)));
@@ -402,4 +435,89 @@ fn a72_real_wan_clip() {
     ppm.extend_from_slice(&r.frames[0]);
     std::fs::write(out.join("wan-frame0.ppm"), ppm).unwrap();
     assert_eq!(flat, 0, "{flat} frame(s) of one colour: the clip is empty");
+}
+
+/// a75, real weights (`BURITI_TEST_WAN_DIR`), measurement only: ONE forward of the transformer on a latent whose clean value is known.
+/// A known picture is encoded by the VAE (proved on the real weights by the round trip of `a72_real_wan_clip`: 2.5 of 255) to `z`; then
+/// `x = (1 - sigma) z + sigma noise` is what the sampler would hold at that noise level, and a correct flow model answers the velocity
+/// `v = noise - z`. So `x - sigma v` must come much closer to `z` than `x` is, and `v` must point along `noise - z`. A wrong sign, a wrong
+/// timestep, a wrong patch order or a wrong reading of the weights shows here in one forward, with no reference implementation.
+#[test]
+#[ignore]
+fn a75_real_wan_denoise_check() {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let Some(dir) = var("BURITI_TEST_WAN_DIR") else {
+        println!("BURITI_TEST_WAN_DIR must be set: nothing to do");
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let (w, h) = (160u32, 96u32);
+    let dims = super::pipeline::PipeSpec::WAN22_5B.dims(w, h, 1);
+    let cancel = AtomicBool::new(false);
+    // the same known picture as `BURITI_TEST_WAN_FIRST=bars`
+    let bars: [[u8; 3]; 8] = [[235, 235, 235], [235, 235, 16], [16, 235, 235], [16, 235, 16], [235, 16, 235], [235, 16, 16], [16, 16, 235], [16, 16, 16]];
+    let (cx, cy, rad) = (w as f32 * 0.5, h as f32 * 0.4, h as f32 * 0.22);
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
+            let px = if d < rad {
+                [220, 30, 30]
+            } else if y * 3 < h * 2 {
+                bars[(x * 8 / w) as usize]
+            } else {
+                let g = (x * 255 / w.max(1)) as u8;
+                [g, g, g]
+            };
+            rgb.extend_from_slice(&px);
+        }
+    }
+    let l = RealLoader;
+    let z = {
+        let vae = l.vae(&dir).expect("the video decoder");
+        vae.encode_image(&rgb, w, h, dims, &cancel).expect("the picture encoded")
+    };
+    assert_eq!(z.len(), dims.len());
+    let rms = |v: &[f32]| (v.iter().map(|&a| f64::from(a) * f64::from(a)).sum::<f64>() / v.len().max(1) as f64).sqrt();
+    println!("latent of the known picture: {} values ({} channels, {} x {}), rms {:.3}", z.len(), dims.c, dims.h, dims.w, rms(&z));
+    let prompt = var("BURITI_TEST_WAN_PROMPT").unwrap_or_else(|| "colour bars of a television test pattern with a red circle in the middle".into());
+    let text = {
+        let te = l.text_encoder(&dir).expect("the text encoder");
+        te.encode(&prompt, &cancel).expect("the prompt encoded")
+    };
+    println!("text: {} tokens of {} values", text.tokens, text.dim);
+    let noise = super::sampler::initial_noise(42, dims);
+    let dit = l.denoiser(&dir).expect("the video model");
+    for sigma in [0.3f32, 0.7] {
+        let x: Vec<f32> = z.iter().zip(&noise).map(|(a, n)| (1.0 - sigma) * a + sigma * n).collect();
+        let t = super::sampler::timestep_of(sigma);
+        let ft = super::sampler::frame_timesteps(dims.f, t, false);
+        let v = dit.forward(&x, dims, &ft, &text, &cancel).expect("one forward");
+        assert_eq!(v.len(), x.len());
+        assert!(v.iter().all(|a| a.is_finite()), "the velocity has values that are not finite");
+        let want: Vec<f32> = noise.iter().zip(&z).map(|(n, a)| n - a).collect();
+        let before: Vec<f32> = x.iter().zip(&z).map(|(a, b)| a - b).collect();
+        let after: Vec<f32> = x.iter().zip(&v).zip(&z).map(|((a, vi), b)| a - sigma * vi - b).collect();
+        let flipped: Vec<f32> = x.iter().zip(&v).zip(&z).map(|((a, vi), b)| a + sigma * vi - b).collect();
+        let dot: f64 = v.iter().zip(&want).map(|(a, b)| f64::from(*a) * f64::from(*b)).sum::<f64>();
+        let cos = dot / (rms(&v) * rms(&want) * v.len() as f64).max(1e-30);
+        println!(
+            "sigma {sigma} (timestep {t}): distance to the clean latent before {:.3}, after one estimate {:.3} (with the sign flipped {:.3}); velocity rms {:.3}, wanted {:.3}, cosine between them {cos:.3}",
+            rms(&before),
+            rms(&after),
+            rms(&flipped),
+            rms(&v),
+            rms(&want)
+        );
+        // per channel: the cosine of the velocity with the wanted one, lowest and highest (a wrong channel order shows as cosines near 0)
+        let per = dims.len() / dims.c;
+        let cs: Vec<f64> = (0..dims.c)
+            .map(|c| {
+                let (a, b) = (&v[c * per..(c + 1) * per], &want[c * per..(c + 1) * per]);
+                a.iter().zip(b).map(|(p, q)| f64::from(*p) * f64::from(*q)).sum::<f64>() / (rms(a) * rms(b) * per as f64).max(1e-30)
+            })
+            .collect();
+        let (lo, hi) = cs.iter().fold((f64::MAX, f64::MIN), |m, c| (m.0.min(*c), m.1.max(*c)));
+        println!("  per channel: cosine {lo:.3} to {hi:.3}; channels below 0.5: {}", cs.iter().filter(|c| **c < 0.5).count());
+    }
 }

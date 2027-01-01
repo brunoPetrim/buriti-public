@@ -66,5 +66,15 @@
   ["225affe3",-0.0004,[["225affe3",-0.0004],["e80d04d7",-8.0815],["0aa0076a",-9.9738],["e51f2133",-11.1017],["bb0347a4",-11.1054]]],
   ["8a8de823",-0.0187,[["8a8de823",-0.0187],["ea69786e",-4.6731],["c514d734",-4.9931],["ce773b87",-7.0354],["50c7b0f3",-8.2283]]]
  ]}
+ ],
+ "alternatives": [
+ {"family": "Apple M5",
+  "machines": "one real Apple M5 (macOS 27.0.1; NEON sdot with i8mm smmla, NEON attention on); the scalar kernels on the same machine differ at the same token",
+  "source": "a Help us battery report of a real Apple M5, 2026-12-31 17:42 UTC, Buriti 0.9.11 (a report file sent to the project, not a CI run); the repeat run of the battery was identical",
+  "threshold": 0.1,
+  "note": "prompt code leaves the main answer at token 2: the main answer puts its own choice 0.0868 above the token this machine chose, and the run put its choice 0.0663 above the main token; largest log-probability drift before that token 0.0311; capital and pt are unchanged (drift up to 0.0056 and 0.0715); one machine, one report",
+  "prompts": [
+ {"id": "code", "tokens": ["1770c1b8","bb7208bc","7ac865d0","edc00d4d","7de598b3","b8e26396","52d1fa15","5278bc4f","2a52cea1","fe0663fd","ac5b2b82","0762d36f","0557e855","57f6cb13","c87fa1a0","719a0adf","5e6de547","fc7dfed6","c7bb4763","f1b90184","11a4a60b","01ba4719","cb8379ac","5b39965a"]}
+ ]}
  ]
 }

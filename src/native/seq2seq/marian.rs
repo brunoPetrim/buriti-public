@@ -135,7 +135,7 @@ pub(crate) fn positions(n: usize, d: usize) -> Vec<f32> {
 
 impl Marian {
     pub fn load(path: &std::path::Path) -> Result<Marian, String> {
-        Marian::from_gguf(Gguf::open(path)?, true)
+        Marian::from_gguf(Gguf::open_weights(path)?, true)
     }
 
     pub fn from_gguf(g: Gguf, repack: bool) -> Result<Marian, String> {

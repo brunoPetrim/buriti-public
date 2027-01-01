@@ -88,7 +88,11 @@ fn bench_prefill_real() {
                     .filter(|&d| MV_NS[d].load(Relaxed) > 0)
                     .map(|d| format!("{}:{:.3}", Dtype::NAMES[d], MV_NS[d].load(Relaxed) as f64 / 1e9))
                     .collect();
+                // a75: the decode phases too (attention grows with the context; the multiplications do not)
+                let mul: f64 = MV_NS.iter().map(|c| c.load(Relaxed) as f64 / 1e9).sum();
+                let att = PH_NS[1].load(Relaxed) as f64 / 1e9;
                 println!("GEN round={round} tokens={n_gen} secs={secs:.3} tok_s={:.2} logits={:016x}", n_gen as f64 / secs, hash(&s.logits));
+                println!("GENPH context={n_tok} mul_s={mul:.3} attention_s={att:.3} rest_s={:.3} prefetch={}", secs - mul - att, super::vmath::attn_prefetch());
                 println!("GENMUL by_format=[{}]", by_format.join(","));
             }
         }

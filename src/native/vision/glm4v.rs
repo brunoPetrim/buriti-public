@@ -169,7 +169,7 @@ fn linear_opt(g: &Gguf, prefix: &str, rows: usize, cols: usize) -> Result<Linear
 
 impl GlmMmproj {
     pub fn open(path: &Path) -> Result<GlmMmproj, String> {
-        GlmMmproj::from_gguf(Gguf::open(path)?)
+        GlmMmproj::from_gguf(Gguf::open_weights(path)?)
     }
 
     pub fn from_gguf(g: Gguf) -> Result<GlmMmproj, String> {

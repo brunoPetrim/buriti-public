@@ -378,7 +378,7 @@ fn clip_of(g: &Gguf, base: &str) -> Result<Option<[f32; 4]>, String> {
 
 impl G4Mmproj {
     pub fn open(path: &Path) -> Result<G4Mmproj, String> {
-        G4Mmproj::from_gguf(Gguf::open(path)?)
+        G4Mmproj::from_gguf(Gguf::open_weights(path)?)
     }
 
     /// Bytes of a matrix (range already checked in `from_gguf`).

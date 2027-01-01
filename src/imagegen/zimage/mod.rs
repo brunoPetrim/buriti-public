@@ -112,7 +112,7 @@ pub(crate) fn run(dir: &Path, req: &GenRequest, cancel: &AtomicBool, progress: &
     let t1 = Instant::now();
     let (mut x, channels) = {
         let loading = super::loadclock::span();
-        let g = Gguf::open(&dir.join(DIT_FILE))?;
+        let g = Gguf::open_weights(&dir.join(DIT_FILE))?;
         let model = dit::Dit::load(&g, dit::DitConfig::z_image())?;
         drop(loading);
         let channels = model.channels();

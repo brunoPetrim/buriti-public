@@ -911,7 +911,7 @@ impl Model {
         // P26: with BURITI_DIAG=1 the peak memory of the load is logged
         let meter = std::env::var_os("BURITI_DIAG").map(|_| crate::native::loadmem::LoadMeter::start());
         // a model folder (Hugging Face / MLX) becomes a GGUF held in memory; a file is mapped as always
-        let g = if path.is_dir() { crate::hfmodel::open_dir(path)? } else { Gguf::open(path)? };
+        let g = if path.is_dir() { crate::hfmodel::open_dir(path)? } else { Gguf::open_weights(path)? };
         let model = Self::from_gguf(g, repack);
         if let Some(p) = meter.and_then(|m| m.finish()) {
             eprintln!("[native] {}", p.line());
@@ -4433,7 +4433,11 @@ impl Model {
     /// by ONE activation, then the scale/softcap), so the numbers are bit-identical to the token-by-token path.
     pub(crate) fn logits_from_hidden(&self, s: &mut Session, row: &[f32]) {
         s.xn.copy_from_slice(row);
-        self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
+        // a75: a model with ROTATED weights (Ternary Bonsai 2, `hadamard.rs`) needs the transform of the input of its output matrix here
+        // too, as the last-token logits of its own forward pass do. Without it every token taken from a verified draft (speculative
+        // decoding) came from a nearly flat distribution: a stray token in the middle of a sentence, which llama.cpp does not write.
+        // For every other model this is the plain product, the same bits as before.
+        self.output_logits(s);
         self.scale_logits(&mut s.logits);
     }
 }

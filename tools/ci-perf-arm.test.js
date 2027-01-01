@@ -287,7 +287,7 @@ test("the diagnostic candidates run only when named, are judged like the others,
 // ------------------------------------------------------------------ a47: the model input and the named-only switch candidates
 test("switch candidates: named only, every variable is in SWITCH_VARS and exists in the Rust source, bit-changing ones are informational", () => {
   const ids = P.SWITCH_CANDIDATES.map((c) => c.id);
-  assert.deepStrictEqual(ids, ["repack_all", "repack_off", "no_repack", "no_neon_attn", "neon_attn_on", "no_q41_blocked", "no_iq_wide", "no_repack_iq4nl", "prefill_batch1", "accelerate", "accelerate_b128", "accelerate_b512", "no_mac_trial", "no_neon_batch", "plain_decode", "threads_minus1", "threads_half"]);
+  assert.deepStrictEqual(ids, ["repack_all", "repack_off", "no_repack", "no_neon_attn", "neon_attn_on", "no_q41_blocked", "no_iq_wide", "no_repack_iq4nl", "prefill_batch1", "accelerate", "accelerate_b128", "accelerate_b512", "no_mac_trial", "attn_pf0", "no_neon_batch", "plain_decode", "threads_minus1", "threads_half"]);
   for (const id of ids) assert.ok(!P.pickCandidates("all").some((c) => c.id === id), id + " must not run with candidates=all");
   assert.deepStrictEqual(P.planConfigs(P.pickCandidates("prefill_batch1,no_iq_wide")).map((c) => c.id), ["baseline", "baseline_b", "no_iq_wide", "prefill_batch1"]);
   const bases = new Set(P.BASELINES.map((b) => b.id));

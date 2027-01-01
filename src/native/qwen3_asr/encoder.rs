@@ -109,7 +109,7 @@ fn hparams(g: &Gguf) -> Result<Hparams, String> {
 
 impl Projector {
     pub fn open(path: &Path) -> Result<Projector, String> {
-        Projector::from_gguf(Gguf::open(path)?)
+        Projector::from_gguf(Gguf::open_weights(path)?)
     }
 
     pub fn from_gguf(g: Gguf) -> Result<Projector, String> {

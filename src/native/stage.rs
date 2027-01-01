@@ -184,7 +184,7 @@ pub struct Stage {
 impl Stage {
     /// Loads the layers `[lo, hi)` of the GGUF file (or model folder) at `path`; `repack` as for `Model::load_with`.
     pub fn load(path: &Path, lo: usize, hi: usize, repack: bool) -> Result<Stage, String> {
-        let g = if path.is_dir() { crate::hfmodel::open_dir(path)? } else { Gguf::open(path)? };
+        let g = if path.is_dir() { crate::hfmodel::open_dir(path)? } else { Gguf::open_weights(path)? };
         Self::from_gguf(g, lo, hi, repack)
     }
 

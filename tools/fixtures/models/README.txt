@@ -133,3 +133,19 @@ How to add one from a report: a run that differs prints `keys of this run` (vali
          --note "<why>" --threshold <n> --prompt <id> --keys <k1,k2,...>            (prints the token and the gap; add --write to change the file)
 The command reads the gap from the main answer's own list of choices, refuses what the rules refuse, leaves every byte before the alternate
 as it is and parses the file again before writing. This is the one edit of an existing golden that is allowed: the main answer is not touched.
+
+THE ALTERNATES OF 2026-12-31 (round a75), ALL WRITTEN WITH `ci-models.js alt` FROM THE KEYS OF A REPORT
+  golden-aion-1.0-2.3b      'macOS ARM64 (Apple M1)': prompt code, token 11; gap 0.1444 on the main answer's side and 0.0422 on the run's side;
+                            drift before it 0.0414; threshold 0.15. From validate-models #35 (run 53006331468), seen again in validate-helpme #9.
+  golden-qwen2.5-0.5b       'Apple M5': prompt code, token 2; gap 0.0868 / 0.0663; drift before it 0.0311; threshold 0.1. From ONE Help us report
+                            of a real Apple M5 (Buriti 0.9.11), not a CI run.
+  golden-tinyllama-1.1b     'Apple M5': prompt pt, token 0 (the FIRST token: the whole answer is another one, 22 tokens instead of 10);
+                            gap 0.1566 / 0.1063; threshold 0.2. Same report.
+  With keys only the tool reads the gap on the main answer's side (the first number), so the threshold is above it.
+NOT WRITTEN, AND WHY (the rule was not bent):
+  - A SAMPLER DECISION (one side emitted a token that is not the top of its own raw list, so the smaller gap is negative) is refused by the
+    rule: AfriSLM 2B on Linux x86-64 and ARM64 (pt, token 7: +1.3105 on the main side, -0.8444 and -0.9731 on the run's), Nemotron 3 Nano 4B
+    on Linux ARM64 (pt, token 3: -1.1915), and on the Apple M5 MiniCPM5 1B (capital, 17: -1.2986), Gemma 3 1B (code, 16: -1.3161) and
+    Gemma 2 2B (code, 17: -0.8767). The raw gap is not the gap the sampler saw (repeat penalty 1.05).
+  - Gemma 3 270M Q8_0 on Linux ARM64 (pt, token 6, gap 0.2726) qualifies by its numbers, but the public report line was cut after 5 of its
+    tokens: the next validate-helpme run of that model prints them and the alternate can be written then.

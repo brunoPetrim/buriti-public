@@ -23,6 +23,30 @@ pub const NO_REPACK: &str = "BURITI_NO_REPACK";
 pub const ARM_REPACK_ALL: &str = "BURITI_ARM_REPACK_ALL";
 /// macOS: the NEON attention, off there by default (`src/native/neon_attn.rs`).
 pub const NO_NEON_ATTN: &str = "BURITI_NO_NEON_ATTN";
+/// macOS: `=1` keeps the NEON attention and takes away its runtime check against the scalar code (`check_enabled` in `src/native/neon_attn.rs`;
+/// the check is what can switch the attention off in the middle of a process, a75).
+pub const NEON_ATTN: &str = "BURITI_NEON_ATTN";
+/// How the engine's line starts (after `[native]`) when it timed two numbers of threads at the load of a model (`settle` in
+/// `src/native/threadtune.rs`); the line ends with `; using <n>`.
+pub const TWO_KINDS_MARK: &str = "two kinds of cores";
+/// Words of an engine line that says a kernel is not the fast one any more (`Guard::attend` and `enabled` in `src/native/neon_attn.rs`,
+/// `attention_state` in `src/native/vmath.rs`, the self-tests of the kernels). Compared without regard to case.
+pub const SLOW_MARKS: [&str; 5] = ["switched off", "fell back", "the scalar attention runs", "failed the self-test", "self-test failed"];
+
+/// Does this engine line say that a slower path runs?
+pub fn slow_path(line: &str) -> bool {
+    let l = line.to_lowercase();
+    SLOW_MARKS.iter().any(|m| l.contains(m))
+}
+
+/// The number of threads the engine says it chose, from its line `two kinds of cores: ...; using <n>`.
+pub fn threads_chosen(line: &str) -> Option<u32> {
+    if !line.contains(TWO_KINDS_MARK) {
+        return None;
+    }
+    let rest = &line[line.rfind("; using ")? + "; using ".len()..];
+    rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
 /// The engine's own default of PREFILL_BATCH (without Accelerate).
 pub const DEFAULT_BATCH: u32 = 32;
 

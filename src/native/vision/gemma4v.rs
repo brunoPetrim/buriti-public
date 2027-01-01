@@ -203,7 +203,7 @@ fn clinear(g: &Gguf, prefix: &str, rows: usize, cols: usize) -> Result<CLinear, 
 
 impl G4Mmproj {
     pub fn open(path: &Path) -> Result<G4Mmproj, String> {
-        G4Mmproj::from_gguf(Gguf::open(path)?)
+        G4Mmproj::from_gguf(Gguf::open_weights(path)?)
     }
 
     pub fn from_gguf(g: Gguf) -> Result<G4Mmproj, String> {

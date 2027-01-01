@@ -81,7 +81,7 @@ impl std::fmt::Debug for AudioMmproj {
 
 impl AudioMmproj {
     pub fn open(path: &Path) -> Result<AudioMmproj, String> {
-        AudioMmproj::from_gguf(Gguf::open(path)?)
+        AudioMmproj::from_gguf(Gguf::open_weights(path)?)
     }
 
     /// Bytes of a matrix (range already checked in `from_gguf`).

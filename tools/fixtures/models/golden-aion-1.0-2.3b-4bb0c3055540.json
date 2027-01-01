@@ -82,5 +82,15 @@
   ["c514d734",-1.2404,[["8a8de823",-0.3421],["c514d734",-1.2404],["50c7b0f3",-8.6169],["0c10a14f",-9.5944],["ea91ecc2",-10.9261]]],
   ["8a8de823",-0.0003,[["8a8de823",-0.0003],["50c7b0f3",-9.1067],["0184d329",-10.1215],["0c10a14f",-10.2815],["ce773b87",-10.711]]]
  ]}
+ ],
+ "alternatives": [
+ {"family": "macOS ARM64 (Apple M1)",
+  "machines": "macOS Apple Silicon (Apple M1 Virtual, the GitHub runner; NEON sdot, no i8mm, NEON attention on); Linux ARM64 and Linux x86-64 of the same run equal the main answer",
+  "source": "validate-models #35, run 53006331468, job 164125003586 (Buriti 0.9.11, commit 494249a, 2026-12-31); the same difference in validate-helpme #9, run 53015714882, job 164156279627",
+  "threshold": 0.15,
+  "note": "prompt code leaves the main answer at token 11: the main answer puts its own choice 0.1444 above the token this machine chose, and the run put its choice 0.0422 above the main token; largest log-probability drift before that token 0.0414; capital and pt are unchanged (drift up to 0.0773 and 0.2825); one run of each workflow, and with the NEON attention off the Mac gives the main answer (validate-helpme #9)",
+  "prompts": [
+ {"id": "code", "tokens": ["372a30bd","7de598b3","b8e26396","52d1fa15","5278bc4f","d406acc5","fe0663fd","ac5b2b82","0762d36f","0557e855","57f6cb13","c7bb4763","f1b90184","11a4a60b","01ba4719","cb8379ac","5b39965a","6d82900f","840ae7de","0aad7da7","b57224da","0aad7da7","00bcf657","fe0663fd"]}
+ ]}
  ]
 }

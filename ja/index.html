@@ -97,7 +97,7 @@
     <p data-i18n="dc3f72fb" class="sub">約 45〜50 MB の実行ファイル 1 つだけです。チャットは暗号化されてお使いのコンピューターに保存されます。テレメトリーはありません。ネットワークを使うのは、ダウンロードをクリックしたときだけです。</p>
     <div class="btns-row">
       <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub リポジトリ</a> <a class="btn primary" href="download/">ダウンロード</a> <a class="btn secondary" href="#build">ソースからビルド</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.9.11</strong>
+      <strong class="ver" translate="no" id="site-version">v0.9.12</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="はじめ方、3つのステップ">
       <li data-i18n="47d06b58"><strong>入手方法。</strong>約 45〜50 MB の実行ファイル 1 つです。<a href="download/">お使いのシステム向けのテスト版をダウンロード</a>するか（Windows や Apple の署名はまだありません）、ソースからビルドしてください（<a href="#build">ソースからビルド</a>を参照）。</li>
@@ -285,8 +285,9 @@
           <tr><td translate="no">Ternary Bonsai 8B</td><td data-i18n="8cc7ac29">実際のファイル全体: 4 つのテキストのうち 4 つでトークン ID が等しく、最初の選択も同じ。量子化ファイルのみ（弱い証拠）</td></tr>
           <tr><td translate="no">Mistral Small 4, Muse Glimmer 1.5, Inkling 2 Mini</td><td data-i18n="4eb24ec8">実験的。4 つのテキストのうち 4 つでトークン ID が等しく、最初の選択も同じ。数レイヤーに切り詰めたファイルとしてのみ比較</td></tr>
           <tr><td translate="no">TinyLlama 1.1B, MobileLLaMA 1.4B / 2.7B</td><td data-i18n="87eb5c56">11 のテキストのうち 11 でトークン ID が等しい。TinyLlama と MobileLLaMA 1.4B では F16 で照合（対数確率の最大差 0.0026）。MobileLLaMA 2.7B は Q8_0 ファイルとの比較のみ（弱い証拠）</td></tr>
-          <tr><td translate="no">Gemma 3 270M, Nemotron 3 Nano 4B, Gemma-SEA-LION v5 E2B</td><td data-i18n="ebb956f4">実験的。実際のファイル: 4 つのテキストのうち 4 つで最初の選択が同じ。Nemotron と SEA-LION v5 ではトークンとチャットプロンプトも同じで、SEA-LION v5 はこの種のファイルとしては通常より数値の差が大きい</td></tr>
-          <tr><td translate="no">Aion 1.0 Instruct 2.3B</td><td data-i18n="f211caae">実験的。実際のファイル: 4 つのテキストのうち 4 つでトークン ID とチャットの ID が等しく、最初の選択も同じ。ただし、この種のファイルとしては通常より数値の差が大きい（平均 0.13 から 0.31）。量子化ファイルのみ</td></tr>
+          <tr><td translate="no">Gemma 3 270M, Gemma-SEA-LION v5 E2B</td><td data-i18n="6289a6b0">実験的。実際のファイル: 4 つのテキストのうち 4 つで最初の選択が同じ。SEA-LION v5 ではトークンとチャットプロンプトも同じで、この種のファイルとしては通常より数値の差が大きい</td></tr>
+          <tr><td translate="no">Nemotron 3 Nano 4B, Hy-MT3 1.8B, Nanbeige4.3 3B</td><td data-i18n="d640acb9">実際のファイル: 試したすべてのテキスト（4 から 6）でトークン ID とチャットの ID が等しく、最初の選択も同じ。対数確率の最大差は Nemotron で 0.23、Hy-MT3 で 0.43。Nanbeige はモデルのより精細なファイルでは近く（平均 0.07 から 0.12）、より小さいファイルではそれほど近くない。量子化ファイルのみ（より弱い証拠）</td></tr>
+          <tr><td translate="no">Aion 1.0 Instruct 2.3B</td><td data-i18n="cf392077">実際のファイル: 4 つのテキストのうち 4 つでトークン ID とチャットの ID が等しく、最初の選択も同じ。モデルのより精細なファイルでは両方のエンジンがよく一致し（平均差 0.02 から 0.09）、より小さいファイルでは一致が弱い（0.13 から 0.31）。量子化ファイルのみ（より弱い証拠）</td></tr>
           <tr><td translate="no">TranslatePsy-AfriSLM 2B</td><td data-i18n="c65162f8">翻訳のみ。実際のファイル: 11 のテキストのうち 11 でトークン ID が等しく、4 つのうち 4 つで最初の選択が同じ、差の平均は 0.07 から 0.13。過去の回答を含むチャットプロンプトには修正が必要で、修正後は 3 つの会話のうち 3 つで等しい。量子化ファイルのみ</td></tr>
           <tr><td translate="no">Mellum 2.1 12B, MiniCPM 5 15B</td><td data-i18n="6208538f">実験的。それぞれの最初の 4 レイヤーを切り出したものは llama.cpp と一致。ファイル全体は実行していません</td></tr>
           <tr><td data-i18n="6b17858c">gpt-oss 20B(実験的)</td><td data-i18n="e622af86">実際の 12 GB ファイル: 5 つのテキストで top-1 と最初の 8 つの生成トークンが同じでしたが、1 つのテキストは平均 logprob が 0.31 異なります。比較用の F16 ファイルはありません</td></tr>

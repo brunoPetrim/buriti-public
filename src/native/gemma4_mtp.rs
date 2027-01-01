@@ -284,7 +284,7 @@ impl Mtp {
     /// Loads the assistant of `target` (a Gemma 4 text model). Errors are plain English text.
     pub(crate) fn load(path: &Path, target: &Model) -> Result<Mtp, String> {
         let g4 = target.g4.as_ref().ok_or_else(|| "a Gemma 4 assistant model needs a Gemma 4 chat model on the own engine".to_string())?;
-        let g = Gguf::open(path)?;
+        let g = Gguf::open_weights(path)?;
         Self::from_gguf(g, target, g4.cache_geometry(), g4.window_len())
     }
 

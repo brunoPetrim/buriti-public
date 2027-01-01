@@ -214,7 +214,7 @@ pub fn supports(g: &Gguf) -> Result<&'static str, String> {
 
 impl Encoder {
     pub fn load(path: &std::path::Path, repack: bool) -> Result<Encoder, String> {
-        let g = Gguf::open(path)?;
+        let g = Gguf::open_weights(path)?;
         let mut e = Encoder::from_gguf(g, repack)?;
         e.source_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         Ok(e)

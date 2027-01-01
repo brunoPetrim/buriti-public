@@ -90,6 +90,8 @@ pub struct Job {
     pub inner: Mutex<Inner>,
     /// where the report is kept while it is written (`saved.rs`). Locked before `inner`, never the other way round.
     disk: Mutex<Option<Disk>>,
+    /// the memory of the program after each unload of this battery (`steps/memory.rs`, "memory after unload"). Never held together with another lock.
+    pub mem: Mutex<super::steps::memory::Levels>,
 }
 
 struct Disk {
@@ -163,6 +165,7 @@ impl Job {
             notify: Notify::new(),
             inner: Mutex::new(Inner { state: "running", step_id: String::new(), step_title: String::new(), done: 0, total: 0, models: vec![], log: vec![], report: Report::new(), finished: None }),
             disk: Mutex::new(None),
+            mem: Mutex::new(Default::default()),
         })
     }
 

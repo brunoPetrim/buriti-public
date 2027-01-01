@@ -356,8 +356,10 @@ fn typed_turn_marks_stay_text_and_tools_are_refused() {
 
 #[test]
 fn the_catalog_entry_is_experimental() {
+    // the name of the test is the old state: the row left the experimental list on 2026-12-31 (owner), after the token check on the build of
+    // the day (11 of 11 texts, chat ids 3 of 3) joined the logits of D437 (Q8_0 mean 0.07 to 0.12 against llama.cpp)
     let e = crate::catalog::find("nanbeige4.3-3b").expect("catalog row");
-    assert!(!e.native, "not compared with llama.cpp yet");
-    assert_eq!(crate::catalog::native_state(e), "experimental");
+    assert!(e.native, "compared with llama.cpp on the real file");
+    assert_eq!(crate::catalog::native_state(e), "verified");
     assert!(e.url.ends_with(e.file) && e.sha256.len() == 64 && e.size < 5_000_000_000);
 }
