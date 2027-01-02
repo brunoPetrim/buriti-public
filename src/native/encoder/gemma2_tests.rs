@@ -422,6 +422,7 @@ fn same_bits(a: &[f32], b: &[f32]) -> bool {
 
 #[test]
 fn a76_embg2_f32_matches_the_f64_reference() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let g = build(1, false);
     assert_eq!(supports(&g), Ok(ARCH));
     let e = Encoder::from_gguf(build(1, false), false).unwrap();
@@ -444,6 +445,7 @@ fn a76_embg2_f32_matches_the_f64_reference() {
 
 #[test]
 fn a76_embg2_q8_is_close_to_the_f64_reference() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let g = build(2, true);
     let e = Encoder::from_gguf(build(2, true), false).unwrap();
     let ids = sample_ids();
@@ -454,6 +456,7 @@ fn a76_embg2_q8_is_close_to_the_f64_reference() {
 /// Not a test of the engine: it shows that the reference (and so the comparison above) can tell each feature apart.
 #[test]
 fn a76_embg2_the_reference_sees_every_feature() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let g = build(3, false);
     let ids = sample_ids();
     let base = flat(&ref_states(&g, &ids, REAL));
@@ -477,6 +480,7 @@ fn a76_embg2_the_reference_sees_every_feature() {
 
 #[test]
 fn a76_embg2_the_number_of_tokens_per_call_never_changes_a_bit() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     for (q8, repack) in [(false, false), (true, false), (true, true)] {
         let e = Encoder::from_gguf(build(4, q8), repack).unwrap();
         let ids = sample_ids();
@@ -491,6 +495,7 @@ fn a76_embg2_the_number_of_tokens_per_call_never_changes_a_bit() {
 /// time in four threads (each with its own number of tokens per call) give the bits of the texts embedded one after the other.
 #[test]
 fn a76_embg2_texts_do_not_depend_on_each_other_and_threads_agree() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let e = std::sync::Arc::new(Encoder::from_gguf(build(5, true), false).unwrap());
     let sets: Vec<Vec<u32>> = vec![vec![BOS, T_AB, EOS], sample_ids(), vec![BOS, T_CD, T_SP_A, T_A + 5, T_SPACE, T_AB, EOS], vec![BOS, T_A, T_A, T_A, T_A, T_A, T_A, T_A, T_A + 1, EOS]];
     let want: Vec<Vec<f32>> = sets.iter().map(|s| e.embed_ids(s, DEFAULT_CHUNK).unwrap()).collect();
@@ -514,6 +519,7 @@ fn a76_embg2_texts_do_not_depend_on_each_other_and_threads_agree() {
 
 #[test]
 fn a76_embg2_repacked_weights_stay_close() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let plain = Encoder::from_gguf(build(6, true), false).unwrap();
     let packed = Encoder::from_gguf(build(6, true), true).unwrap();
     let ids = sample_ids();
@@ -524,6 +530,7 @@ fn a76_embg2_repacked_weights_stay_close() {
 
 #[test]
 fn a76_embg2_tokens_get_the_bos_always_and_the_eos_when_the_file_asks() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     // the file says add_bos_token = false: llama.cpp b13683 adds the BOS for the Gemma 4 tokenizer anyway
     let e = Encoder::from_gguf(build(7, false), false).unwrap();
     assert_eq!(e.encode("ab a"), vec![BOS, T_AB, T_SP_A, EOS]);
@@ -538,6 +545,7 @@ fn a76_embg2_tokens_get_the_bos_always_and_the_eos_when_the_file_asks() {
 
 #[test]
 fn a76_embg2_a_vocabulary_without_chat_tokens_still_loads() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let e = Encoder::from_gguf(build_opts(8, false, false, true, |_| {}), false).unwrap();
     assert_eq!(e.encode("ab"), vec![BOS, T_AB, EOS]);
     let g = build_opts(8, false, false, true, |_| {});
@@ -548,6 +556,7 @@ fn a76_embg2_a_vocabulary_without_chat_tokens_still_loads() {
 
 #[test]
 fn a76_embg2_the_vector_has_the_output_width_and_long_inputs_are_refused() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let e = Encoder::from_gguf(build(9, false), false).unwrap();
     assert_eq!(e.out_dim(), NOUT);
     // x, xn, o, the kept input (4 x 32), q and ctx (2 x 4 x 16), k and v (2 x 16), gate and up (2 x 64), the per-layer pair (2 x 64), the output row (48)
@@ -564,6 +573,7 @@ fn a76_embg2_the_vector_has_the_output_width_and_long_inputs_are_refused() {
 
 #[test]
 fn a76_embg2_files_of_another_shape_are_refused_with_the_reason() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let a = ARCH;
     let load = |tweak: &dyn Fn(&mut Build)| Encoder::from_gguf(build_opts(10, false, true, true, |b| tweak(b)), false).err().unwrap_or_else(|| "LOADED".to_string());
     let cases: Vec<(&str, Box<dyn Fn(&mut Build)>, &str)> = vec![
@@ -591,6 +601,7 @@ fn a76_embg2_files_of_another_shape_are_refused_with_the_reason() {
 /// The layer kinds may come as a number (`il % p < p - 1`) or be absent (6, as llama.cpp `load_swa_pattern(ml, 6)`): same model.
 #[test]
 fn a76_embg2_the_layer_kinds_follow_a_pattern_number_too() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let a = ARCH;
     let ids = sample_ids();
     let want = Encoder::from_gguf(build(11, false), false).unwrap().forward(&ids, DEFAULT_CHUNK).unwrap();
@@ -621,6 +632,7 @@ fn mark(step: &str) {
 #[test]
 #[ignore]
 fn a76_embg2_real_file() {
+    let _serial = super::super::tests::serial(); // `Encoder::mm` honours the process-wide planted defects of `encoder/tests.rs`
     let path = std::env::var("BURITI_TEST_EMBG2").expect("set BURITI_TEST_EMBG2 to the GGUF file");
     mark("open");
     let e = Encoder::load(std::path::Path::new(&path), false).expect("load the model");
