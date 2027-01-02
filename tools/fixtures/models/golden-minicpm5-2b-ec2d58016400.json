@@ -8,14 +8,14 @@
   "catalog_id": "minicpm5-2b"
  },
  "recorded": {
-  "date": "2026-12-16",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "Recorded 2026-12-16 on the owner's Windows 10 x86-64 development machine (Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz), CPU only (processor forced to cpu by the tool), with a COPY of the dev-profile executable (opt-level 3, no debug information) built from the 0.8.4 working tree on top of commit 3d7935cbc65ee42230e6e9edf89077cdf4a98ee2 (uncommitted changes); executable SHA-256 ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1; rustc 1.100.0 (0ef1bc386 2026-11-09); no BURITI_* variable set (the AVX2 path and the default repack, as the program picks them); recorded twice, the two files identical.",
-  "source": null,
-  "executable_sha256": "ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1",
-  "executable_bytes": 53765509,
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
   "buriti_env": {},
   "host": {
    "node": "v26.13.0",
@@ -23,16 +23,23 @@
    "os_release": "10.0.19045",
    "arch": "x64"
   },
-  "model_sha256_argument": "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd",
-  "command": "node tools/models-run.js --bin <bin> --file <file> --label minicpm5-2b --sha256 ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd --kind family --id minicpm5-2b --out <out> --golden-dir <golden-dir> --record --how <how>",
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label minicpm5-2b --id minicpm5-2b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 24, "finish_reason": "length", "excerpt_40": "First, I need to make sure that I answer", "digest": "3dd60b49df160f0e", "tokens": [
   ["a151ceb1",-0.008,[["a151ceb1",-0.008],["f3fe997b",-5.1017],["5436f9db",-6.6934],["16584052",-7.749],["b344d80e",-8.7588]]],
@@ -86,7 +93,7 @@
   ["cdb4ee2a",-0.6257,[["cdb4ee2a",-0.6257],["e7ac0786",-1.1968],["84d0f765",-2.4912],["a3fa3964",-3.0239],["eb4bd64f",-4.0165]]],
   ["5446cbae",-1.2066,[["5446cbae",-1.2066],["2c16f3ca",-1.3095],["ce05160d",-2.2423],["1949d4a2",-2.6086],["7060382a",-2.8011]]]
  ]},
- {"id": "pt", "prompt_tokens": 26, "finish_reason": "length", "excerpt_40": "We need to translate \"bom dia, como vai ", "digest": "4b30328c61acee8c", "tokens": [
+ {"id": "pt", "prompt_tokens": 26, "finish_reason": "length", "excerpt_40": "We need to translate \"bom dia, como vai ", "digest": "09c2dd9e93359167", "tokens": [
   ["f3fe997b",-0.0139,[["f3fe997b",-0.0139],["a20d12c5",-4.7652],["a151ceb1",-6.7455],["5436f9db",-7.0619],["03272755",-7.1954]]],
   ["c10bdee0",-0.04,[["c10bdee0",-0.04],["2cd01b8b",-3.2437],["3f0d5db6",-9.1114],["4e662cea",-10.7773],["d8873cb9",-11.4392]]],
   ["84d0f765",0,[["84d0f765",0],["eedcca1b",-12.0461],["31c62394",-13.1883],["54e84c28",-14.03],["c6f57b5f",-14.0476]]],
@@ -109,8 +116,8 @@
   ["d852ff83",-0.6788,[["d852ff83",-0.6788],["16357692",-1.0419],["8922a727",-2.9773],["197c3071",-3.5501],["563b4eab",-3.8504]]],
   ["a8bdfde1",-0.0492,[["a8bdfde1",-0.0492],["0c2e4902",-3.2576],["ba35771d",-5.0948],["e75b34ef",-7.1635],["e7ac0786",-7.4758]]],
   ["0c2e4902",-0.2849,[["0c2e4902",-0.2849],["7de598b3",-1.9326],["e7ac0786",-2.8183],["f88ce9e4",-4.3371],["6035e85c",-4.9618]]],
-  ["770e6076",-1.3253,[["3e23e816",-0.7637],["770e6076",-1.3253],["c939327c",-1.5024],["df7e70e5",-3.239],["c23b31a0",-6.9781]]],
-  ["3fc780d5",-0.1917,[["3fc780d5",-0.1917],["4b6a5d3d",-1.7992],["09c25b51",-4.8633],["41de7678",-7.1928],["b49f425a",-8.405]]]
+  ["3e23e816",-0.7637,[["3e23e816",-0.7637],["770e6076",-1.3253],["c939327c",-1.5024],["df7e70e5",-3.239],["c23b31a0",-6.9781]]],
+  ["2e23f8b8",-0.0001,[["2e23f8b8",-0.0001],["84a47f61",-9.9854],["42a9011e",-13.5275],["4f996e14",-14.2455],["7469366c",-14.8688]]]
  ]}
  ]
 }

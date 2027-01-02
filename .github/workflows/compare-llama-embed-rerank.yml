@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "Jobs to run, comma separated (default: qwen3-embedding-0.6b only; or: all): qwen3-embedding-0.6b, bge-small-en-v1.5, all-minilm-l6-v2, mxbai-embed-large-v1, qwen3-reranker-0.6b, bge-reranker-v2-m3, convert-qwen3-0.6b"
+        description: "Jobs to run, comma separated (default: qwen3-embedding-0.6b only; or: all): qwen3-embedding-0.6b, bge-small-en-v1.5, all-minilm-l6-v2, mxbai-embed-large-v1, embeddinggemma-2, qwen3-reranker-0.6b, bge-reranker-v2-m3, convert-qwen3-0.6b"
         type: string
         default: "qwen3-embedding-0.6b"
       run_x86:

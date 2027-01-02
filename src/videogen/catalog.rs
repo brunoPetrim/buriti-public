@@ -80,6 +80,12 @@ pub struct VidEntry {
     /// the sizes ("WxH") the model accepts, smallest first; every side is a multiple of `arch.token_stride`
     pub sizes: &'static [&'static str],
     pub default_size: &'static str,
+    /// the smallest size ("WxH") at which the model gives a recognisable picture. Below it (either side smaller, see `below_min_size`)
+    /// a clip is only repeated tiles: nothing is refused, the page and the routes WARN (owner, 2027-01-01)
+    pub min_size: &'static str,
+    /// sizes below `min_size` that are accepted all the same, smallest first (fast clips that test the engine, with the warning);
+    /// never in `sizes`, so the Compare screen and the "Help us" battery do not pick them
+    pub sizes_small: &'static [&'static str],
     /// a plain sentence about how long a clip is (English)
     pub seconds_note: &'static str,
     /// the container the page asks the writer for (`mp4`, `webp`, `apng`)
@@ -123,9 +129,12 @@ pub static CATALOG: &[VidEntry] = &[
         shift: 5.0,
         sizes: &["480x256", "640x352", "832x480"],
         default_size: "480x256",
+        // measured on the real weights (2026-12-31 and 2027-01-01, one run each): 160x96 and 320x192 gave repeated tiles, 480x256 a picture
+        min_size: "480x256",
+        sizes_small: &["160x96", "320x192"],
         seconds_note: "9 frames at 24 per second are about a third of a second; 81 frames are about 3.4 seconds. Frame counts must be 4k+1 (9, 13, 17, ... 81).",
         format: "mp4",
-        speed_note: "very slow on a laptop processor: tiny clips take tens of minutes and larger ones many hours or days (arithmetic from the model's size, not measured); the page shows the estimate for your computer before you start",
+        speed_note: "very slow on a processor: the smallest clip that gives a picture (480x256, 9 frames, 30 steps) took 75 minutes on an old 2-core laptop and 23 minutes on a 4-core server processor (one run each); larger and longer clips take many hours or days; sizes below 480x256 are faster but give only repeated tiles, not a picture; the page shows the estimate for your computer before you start",
         experimental: true,
     },
     // DATA ROW (not downloadable): the two 14B experts of the A14B models. The HighNoise Q4_K_M hash is known (study VIDEO-WAN22 section 2.2),
@@ -150,6 +159,8 @@ pub static CATALOG: &[VidEntry] = &[
         shift: 12.0,
         sizes: &["416x240", "832x480"],
         default_size: "416x240",
+        min_size: "416x240",
+        sizes_small: &[],
         seconds_note: "16 frames per second, up to 81 frames (about 5 seconds).",
         format: "mp4",
         speed_note: "hopeless on a laptop processor (days or weeks); meant for big machines",
@@ -176,6 +187,8 @@ pub static CATALOG: &[VidEntry] = &[
         shift: 1.0,
         sizes: &["480x848"],
         default_size: "480x848",
+        min_size: "480x848",
+        sizes_small: &[],
         seconds_note: "30 frames per second.",
         format: "mp4",
         speed_note: "not available",
@@ -207,6 +220,8 @@ pub static TEST_ENTRY: VidEntry = VidEntry {
     shift: 5.0,
     sizes: &["64x32", "96x64"],
     default_size: "64x32",
+    min_size: "64x32",
+    sizes_small: &["32x32"],
     seconds_note: "Test.",
     format: "mp4",
     speed_note: "Test estimate.",
@@ -235,6 +250,8 @@ pub static TEST_HUGE: VidEntry = VidEntry {
     shift: 5.0,
     sizes: &["64x32"],
     default_size: "64x32",
+    min_size: "64x32",
+    sizes_small: &[],
     seconds_note: "Test.",
     format: "mp4",
     speed_note: "Test estimate.",
@@ -263,6 +280,8 @@ pub static TEST_UNCONFIRMED: VidEntry = VidEntry {
     shift: 5.0,
     sizes: &["64x32"],
     default_size: "64x32",
+    min_size: "64x32",
+    sizes_small: &[],
     seconds_note: "Test.",
     format: "mp4",
     speed_note: "Test estimate.",
@@ -334,4 +353,119 @@ pub fn parse_size(s: &str) -> Option<(u32, u32)> {
 pub fn frames_ok(frames: u32, frames_per_latent: u32) -> bool {
     let n = frames_per_latent.max(1);
     frames >= 1 && (frames - 1) % n == 0
+}
+
+// ------------------------------------------------------------------------------------------------ the smallest size that gives a picture
+
+/// Test-only: `BURITI_PLANT_A76_VIDSIZE=<n>` plants defect `n` in the minimum-size warning (read once per process). 1 = no size is ever
+/// below the minimum, 2 = a size counts as small only when BOTH sides are smaller, 3 = the job status forgets the warning, 4 = the
+/// `/v1/videos` object forgets it, 5 = the small sizes are refused instead of accepted with the warning, 6 = the catalog does not mark
+/// the small sizes, 7 = the estimate route forgets the warning. Never true outside tests.
+pub(crate) fn size_plant(n: u32) -> bool {
+    static P: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    cfg!(test) && *P.get_or_init(|| std::env::var("BURITI_PLANT_A76_VIDSIZE").ok().and_then(|v| v.parse::<u32>().ok())) == Some(n)
+}
+
+/// THE rule of the minimum size (the only place it is written): a clip is below the minimum when EITHER side is smaller than the
+/// same side of `min`. Measured on the real Wan 2.2 TI2V-5B weights, one run each: 160x96 and 320x192 gave repeated tiles, 480x256 gave
+/// a recognisable picture. This is not a defect of the engine: the model never saw frames that small. Nothing is refused because of it.
+pub fn below_min_size(min: (u32, u32), width: u32, height: u32) -> bool {
+    if size_plant(1) {
+        return false;
+    }
+    if size_plant(2) {
+        return width < min.0 && height < min.1;
+    }
+    width < min.0 || height < min.1
+}
+
+/// The rule for an entry and a size; an entry whose `min_size` cannot be read has no minimum.
+pub fn is_small(e: &VidEntry, width: u32, height: u32) -> bool {
+    parse_size(e.min_size).is_some_and(|m| below_min_size(m, width, height))
+}
+
+/// A size the routes accept for this model: one of its sizes, or one of the small ones (accepted with the warning, never refused).
+pub fn size_accepted(e: &VidEntry, size: &str) -> bool {
+    e.sizes.contains(&size) || (!size_plant(5) && e.sizes_small.contains(&size))
+}
+
+/// The English words of the warning (the `/v1/videos` object carries them as they are).
+pub fn small_size_english(e: &VidEntry, width: u32, height: u32) -> String {
+    format!("Below {} this model does not give a recognisable picture: a clip of {width}x{height} is only repeated tiles. It still runs, and faster; use it to test, not to see a result.", e.min_size)
+}
+
+/// The warning of a clip below the minimum size, as a coded message the page translates (`err_vid_small_size`, arguments: the size
+/// asked for and the minimum), the same shape as the words of the time verdict and the reason of the memory verdict. `None` = no warning.
+pub fn size_warning(e: &VidEntry, width: u32, height: u32) -> Option<String> {
+    if !is_small(e, width, height) {
+        return None;
+    }
+    Some(crate::errcode::coded_owned("err_vid_small_size", vec![format!("{width}x{height}"), e.min_size.to_string()], small_size_english(e, width, height)))
+}
+
+/// Every size the routes accept, smallest first, with the tokens of one latent frame and the mark of the rule (the page marks the
+/// small ones in its list): `[{ "size": "160x96", "tokens_per_frame": 15, "below_min": true }, ...]`.
+pub fn size_marks(e: &VidEntry) -> serde_json::Value {
+    let stride = e.arch.token_stride.max(1);
+    let mut all: Vec<(u64, &str, u32, u32)> = e.sizes_small.iter().chain(e.sizes.iter()).filter_map(|s| parse_size(s).map(|(w, h)| (u64::from(w) * u64::from(h), *s, w, h))).collect();
+    all.sort_by_key(|a| a.0);
+    serde_json::Value::Array(all.into_iter().map(|(_, s, w, h)| serde_json::json!({ "size": s, "tokens_per_frame": (w / stride) * (h / stride), "below_min": is_small(e, w, h) && !size_plant(6) })).collect())
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    /// Fails with `BURITI_PLANT_A76_VIDSIZE=1` (never small) and `=2` (both sides needed).
+    #[test]
+    fn a76_a_size_is_small_when_either_side_is_below_the_minimum() {
+        let min = (480, 256);
+        for (w, h) in [(160u32, 96u32), (320, 192), (448, 256), (480, 224), (832, 224), (320, 480)] {
+            assert!(below_min_size(min, w, h), "{w}x{h} is below 480x256");
+        }
+        for (w, h) in [(480u32, 256u32), (640, 352), (832, 480), (480, 832), (512, 256)] {
+            assert!(!below_min_size(min, w, h), "{w}x{h} is not below 480x256");
+        }
+    }
+
+    /// The real entry: the measured sizes. Fails with `=1`, `=5` (the small sizes are refused) and `=6` (not marked).
+    #[test]
+    fn a76_the_wan_5b_warns_below_480x256_accepts_the_small_sizes_and_marks_them() {
+        let e = find("wan2.2-ti2v-5b").unwrap();
+        assert_eq!((e.min_size, e.default_size), ("480x256", "480x256"), "the default is the smallest size that gives a picture");
+        for (s, small) in [("160x96", true), ("320x192", true), ("480x256", false), ("640x352", false), ("832x480", false)] {
+            let (w, h) = parse_size(s).unwrap();
+            assert!(size_accepted(e, s), "{s} is accepted: nothing is refused for being small");
+            assert_eq!(is_small(e, w, h), small, "{s}");
+            assert_eq!(size_warning(e, w, h).is_some(), small, "{s}");
+        }
+        assert!(!size_accepted(e, "512x288") && !size_accepted(e, "96x96"), "a size the model does not list is still refused");
+        let w = size_warning(e, 160, 96).unwrap();
+        assert_eq!(crate::errcode::code_of(&w).as_deref(), Some("err_vid_small_size"));
+        let (_, args, en) = crate::errcode::parse(&w).unwrap();
+        assert_eq!(args, vec!["160x96".to_string(), "480x256".to_string()]);
+        assert!(en.contains("480x256") && en.contains("160x96") && en.contains("repeated tiles"), "{en}");
+        let marks = size_marks(e);
+        let got: Vec<(String, u64, bool)> = marks.as_array().unwrap().iter().map(|m| (m["size"].as_str().unwrap().to_string(), m["tokens_per_frame"].as_u64().unwrap(), m["below_min"].as_bool().unwrap())).collect();
+        assert_eq!(got, vec![("160x96".to_string(), 15, true), ("320x192".to_string(), 60, true), ("480x256".to_string(), 120, false), ("640x352".to_string(), 220, false), ("832x480".to_string(), 390, false)]);
+    }
+
+    /// The lists and the rule cannot disagree, for every entry: a small size is below the minimum, a normal one is not, the minimum is a
+    /// normal size, and every size is a multiple of the token stride. Fails with `=1` and `=2` (the test entry's 32x32 has one side equal).
+    #[test]
+    fn a76_the_small_sizes_and_the_rule_agree_for_every_entry() {
+        for e in all() {
+            assert!(e.sizes.contains(&e.min_size), "{}: the minimum is one of the sizes", e.id);
+            for s in e.sizes {
+                let (w, h) = parse_size(s).unwrap();
+                assert!(!is_small(e, w, h), "{}: {s} is a normal size", e.id);
+            }
+            for s in e.sizes_small {
+                let (w, h) = parse_size(s).unwrap();
+                assert!(is_small(e, w, h), "{}: {s} is listed as small", e.id);
+                assert!(!e.sizes.contains(s), "{}: {s} is in both lists", e.id);
+                assert_eq!((w % e.arch.token_stride, h % e.arch.token_stride), (0, 0), "{}: {s}", e.id);
+            }
+        }
+    }
 }

@@ -62,6 +62,8 @@ const LIC_BY_ID = [
   [/^minicpm5/, ["lic_minicpm"]],
   [/^wan/, ["lic_wan"]],
   [/^sea-lion-v4/, ["lic_sealion", "lic_gemma"]],
+  // EmbeddingGemma 2: Apache 2.0, and its card says deployments must adhere to the Gemma Prohibited Use Policy (read 2027-01-01)
+  [/^embeddinggemma-2/, ["lic_gemma"]],
 ];
 
 function licenceNotices(license, id) {

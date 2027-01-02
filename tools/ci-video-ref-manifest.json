@@ -1,0 +1,55 @@
+{
+  "about": [
+    "What .github/workflows/compare-video-ref.yml may download, and nothing else (tools/ci-video-ref.js refuses a file whose size or SHA-256 differs, and refuses a group that still has a FILL-IN).",
+    "The engine's own files (text_encoder.gguf, dit.gguf) are NOT listed here: they are read from tools/ci-video-manifest.json, which a test keeps equal to the catalog.",
+    "text_ref: the text encoder of the official Diffusers repository of the same model (umT5-XXL encoder in the format of the transformers library, stored in bfloat16, 11.36 GB). Sizes and SHA-256 (the LFS oid) were read on 2027-01-01 from https://huggingface.co/api/models/Wan-AI/Wan2.2-TI2V-5B-Diffusers/tree/main/text_encoder through a web reading tool: nothing was downloaded, so a wrong character here shows as a refused file on the runner, never as a wrong file accepted.",
+    "text_q8: the Q8_0 file of the same repository and commit as the engine's Q4_K_M text encoder (only to separate rounding of the weights from a defect). Read the same way from https://huggingface.co/api/models/city96/umt5-xxl-encoder-gguf/tree/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7",
+    "dit_ref: the official float weights of the transformer (Wan-AI/Wan2.2-TI2V-5B, safetensors, about 20 GB in float32). Read the same way from https://huggingface.co/api/models/Wan-AI/Wan2.2-TI2V-5B/tree/main",
+    "dit_src: the two source files of the official code the reference forward needs (Wan-Video/Wan2.2 at one commit; its licence file says Apache-2.0: NOT re-read in this round). size and git_blob_sha1 were read from https://api.github.com/repos/Wan-Video/Wan2.2/contents/wan/modules?ref=1ea34ff48f87168174e12956e200b1d908b1c5ff ; the SHA-256 is FILL-IN until the `lock` run of the workflow prints it (the lock run accepts a file only when its size and git blob SHA-1 are the ones written here).",
+    "python: exact versions of the five libraries asked for. `wheels` is every wheel pip resolves for them on the runner (address, size, SHA-256), EMPTY until the `lock` run of the workflow prints the list; `version` is the Python of that run. Paste what the lock run printed into a text file and run: node tools/ci-video-ref.js apply-lock <file>"
+  ],
+  "model": "wan2.2-ti2v-5b",
+  "engine_manifest": "tools/ci-video-manifest.json",
+  "groups": {
+    "text_ref": {
+      "what": "umT5-XXL encoder, transformers format (official Diffusers repository)",
+      "folder": "text_ref",
+      "files": [
+        { "name": "model-00001-of-00003.safetensors", "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers/resolve/b8fff7315c768468a5333511427288870b2e9635/text_encoder/model-00001-of-00003.safetensors", "size": 4935812536, "sha256": "a8e861969c7433e707cc5a74065d795d36cca07ec96eb6763eb4083df7248f58" },
+        { "name": "model-00002-of-00003.safetensors", "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers/resolve/b8fff7315c768468a5333511427288870b2e9635/text_encoder/model-00002-of-00003.safetensors", "size": 4983103192, "sha256": "d57d948ece4837d850b7a859a4415121d57cacf8b9ee1d4db200c67f592902d7" },
+        { "name": "model-00003-of-00003.safetensors", "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers/resolve/b8fff7315c768468a5333511427288870b2e9635/text_encoder/model-00003-of-00003.safetensors", "size": 1442935480, "sha256": "0da9ee284e21d1406df708788db1d502d95d75f69faa25cd26151bf8829b7c5f" }
+      ]
+    },
+    "text_q8": {
+      "what": "the engine's text encoder in Q8_0 (same repository and commit as the Q4_K_M of the catalog)",
+      "folder": "text_q8",
+      "files": [
+        { "name": "text_encoder_q8.gguf", "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q8_0.gguf", "size": 6043068256, "sha256": "2521d4de0bf9e1cc6549866463ceae85e4ec3239bc6063f7488810be39033bbc" }
+      ]
+    },
+    "dit_ref": {
+      "what": "Wan 2.2 TI2V-5B transformer, official float weights",
+      "folder": "dit_ref",
+      "files": [
+        { "name": "diffusion_pytorch_model-00001-of-00003.safetensors", "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B/resolve/921dbaf3f1674a56f47e83fb80a34bac8a8f203e/diffusion_pytorch_model-00001-of-00003.safetensors", "size": 9825014472, "sha256": "720b06c4ade5e87c1246bba8ac95b664c638749cd9b102cf84d823bb44c026a1" },
+        { "name": "diffusion_pytorch_model-00002-of-00003.safetensors", "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B/resolve/921dbaf3f1674a56f47e83fb80a34bac8a8f203e/diffusion_pytorch_model-00002-of-00003.safetensors", "size": 9995661736, "sha256": "09ec5ef720d8396f6cfa51fbdcbdb2327e37722afd6e89fd38f1e7e5e782c283" },
+        { "name": "diffusion_pytorch_model-00003-of-00003.safetensors", "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B/resolve/921dbaf3f1674a56f47e83fb80a34bac8a8f203e/diffusion_pytorch_model-00003-of-00003.safetensors", "size": 178558176, "sha256": "6306f7894c345de9093ad588771c2abfaeb668a81f7a6d9a918bd26ba3568e49" }
+      ]
+    },
+    "dit_src": {
+      "what": "the two source files of the official code (Wan-Video/Wan2.2, commit 1ea34ff48f87168174e12956e200b1d908b1c5ff)",
+      "folder": "src/wan/modules",
+      "files": [
+        { "name": "model.py", "url": "https://raw.githubusercontent.com/Wan-Video/Wan2.2/1ea34ff48f87168174e12956e200b1d908b1c5ff/wan/modules/model.py", "size": 18097, "git_blob_sha1": "6982fa15db1156dfcfc50d480ae9a42d8525f83d", "sha256": "FILL-IN" },
+        { "name": "attention.py", "url": "https://raw.githubusercontent.com/Wan-Video/Wan2.2/1ea34ff48f87168174e12956e200b1d908b1c5ff/wan/modules/attention.py", "size": 5435, "git_blob_sha1": "4dbbe03fc79e1eb1509dfd98720b60196144878d", "sha256": "FILL-IN" }
+      ]
+    }
+  },
+  "python": {
+    "version": "FILL-IN",
+    "top": ["torch==2.16.0+cpu", "transformers==5.27.1", "diffusers==0.44.0", "safetensors==0.8.0", "numpy==2.6.0"],
+    "index": "https://pypi.org/simple",
+    "extra_index": "https://download.pytorch.org/whl/cpu",
+    "wheels": []
+  }
+}

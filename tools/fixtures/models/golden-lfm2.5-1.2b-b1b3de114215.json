@@ -8,14 +8,14 @@
   "catalog_id": "lfm2.5-1.2b"
  },
  "recorded": {
-  "date": "2026-12-18",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "Recorded by the lead on 2026-12-18 with the own engine (default variant, cpu), greedy 24 tokens, from the final 0.8.6 test build; the engine matches llama.cpp b12606 on the F16 file (logits within 0.0019, top-10 identical) and the Q4_K_M file has the same error against F16 as llama.cpp (ratio 0.97)",
-  "source": "92cece595b8122a4fedf74830ffdd627360a900f",
-  "executable_sha256": "1074a8445ce43274cbee01873db2d03ec1fa7bc79d7702a78d07d2fbc6efb6be",
-  "executable_bytes": 58641587,
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
   "buriti_env": {},
   "host": {
    "node": "v26.13.0",
@@ -23,16 +23,23 @@
    "os_release": "10.0.19045",
    "arch": "x64"
   },
-  "model_sha256_argument": "b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5",
-  "command": "node tools/models-run.js --bin <bin> --file <file> --label lfm2.5-1.2b --sha256 b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5 --kind family --id lfm2.5-1.2b --out <out> --record --how <how> --source 92cece595b8122a4fedf74830ffdd627360a900f",
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label lfm2.5-1.2b --id lfm2.5-1.2b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 22, "finish_reason": "stop", "excerpt_40": "The capital of France is Paris.", "digest": "526bd401219db65c", "tokens": [
   ["b344d80e",-0.0002,[["b344d80e",-0.0002],["5dd272b4",-8.6455],["2c16f3ca",-11.7094],["de993602",-13.3361],["a2fbc754",-13.7056]]],
@@ -69,15 +76,14 @@
   ["93d0c554",0,[["93d0c554",0],["41432230",-13.5019],["dbaf6e18",-13.8231],["9f10f645",-13.9965],["bf37c7c2",-14.5362]]],
   ["6d82900f",-0.0047,[["6d82900f",-0.0047],["dbaf6e18",-5.5004],["4748e43c",-7.468],["7836a5a9",-10.0084],["6cc5adec",-12.4344]]]
  ]},
- {"id": "pt", "prompt_tokens": 27, "finish_reason": "stop", "excerpt_40": "Good day, how are you doing?", "digest": "c9fc76c8b5696595", "tokens": [
+ {"id": "pt", "prompt_tokens": 27, "finish_reason": "stop", "excerpt_40": "Good day, how are you?", "digest": "f0e93636b0b74ea4", "tokens": [
   ["c939327c",-0.187,[["c939327c",-0.187],["185f8db3",-1.8629],["3639efcd",-4.8372],["08f27188",-5.6887],["581d4374",-6.1036]]],
   ["4b6a5d3d",-0.5013,[["4b6a5d3d",-0.5013],["3fc780d5",-0.9357],["09c25b51",-6.7515],["41de7678",-8.8597],["b49f425a",-9.0008]]],
   ["d03502c4",-0.1023,[["d03502c4",-0.1023],["bb7208bc",-2.3312],["84d0f765",-11.4267],["75ff18ee",-12.3291],["cdb4ee2a",-12.4588]]],
   ["8dc6a825",-0.0001,[["8dc6a825",-0.0001],["5c6074c6",-9.8461],["40063d36",-10.8608],["2cd01b8b",-11.3999],["e68a91e6",-11.5569]]],
   ["2cd01b8b",-0.0044,[["2cd01b8b",-0.0044],["edc00d4d",-5.7571],["225affe3",-7.7231],["8e9138e9",-7.7777],["3f0d5db6",-9.5095]]],
   ["225affe3",0,[["225affe3",0],["e80d04d7",-10.8248],["d2300699",-13.5565],["bb0347a4",-14.0896],["b21245d2",-15.7262]]],
-  ["ea69786e",-1.055,[["8a8de823",-0.4577],["ea69786e",-1.055],["7a3c51cf",-4.4198],["c514d734",-6.2244],["79ccc324",-7.6019]]],
-  ["8a8de823",-0.0011,[["8a8de823",-0.0011],["c514d734",-7.2952],["671cd991",-8.9761],["e9ce17b0",-9.1006],["545f940d",-9.2843]]]
+  ["8a8de823",-0.4577,[["8a8de823",-0.4577],["ea69786e",-1.055],["7a3c51cf",-4.4198],["c514d734",-6.2244],["79ccc324",-7.6019]]]
  ]}
  ]
 }

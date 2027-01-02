@@ -8,33 +8,38 @@
   "catalog_id": "sea-lion-v5-e2b"
  },
  "recorded": {
-  "date": "2026-12-30",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "Recorded on 2026-12-30 on a Windows x86-64 laptop (i7-7500U, AVX2), CPU only, 2 threads, development build of version 0.9.9 plus the batch of round a73",
-  "source": "bf4eb98",
-  "executable_sha256": "b68ce9238cc254426885abcaaa6c5a26d64d2079c85902e3afc2419bf9d2c22c",
-  "executable_bytes": 107644344,
-  "buriti_env": {
-   "BURITI_TEST_TMP": "<set, value not recorded>"
-  },
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
+  "buriti_env": {},
   "host": {
    "node": "v26.13.0",
    "os": "win32",
    "os_release": "10.0.19045",
    "arch": "x64"
   },
-  "model_sha256_argument": "f526c36f5df7733c3bc346ba19ca2b25c6a5d34bb972a8e200699d45504fd76e",
-  "command": "node tools/models-run.js --bin <bin> --file <file> --label sea-lion-v5-e2b --id sea-lion-v5-e2b --sha256 f526c36f5df7733c3bc346ba19ca2b25c6a5d34bb972a8e200699d45504fd76e --out <out> --record --how-file <how-file> --source bf4eb98",
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label sea-lion-v5-e2b --id sea-lion-v5-e2b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 22, "finish_reason": "stop", "excerpt_40": "The capital of France is Paris.", "digest": "526bd401219db65c", "tokens": [
   ["b344d80e",0,[["b344d80e",0],["98398703",-15.5111],["5dd272b4",-16.0863],["2c16f3ca",-18.8633],["4fabc225",-19.1851]]],

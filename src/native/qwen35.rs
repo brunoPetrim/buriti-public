@@ -1202,6 +1202,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         ds41: None,
         nh: None,
         nc: None,
+        qk: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
         kv_q4: std::sync::atomic::AtomicBool::new(false),
     })
@@ -1466,6 +1467,7 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         ds41: None,
         nh: None,
         nc: None,
+        qk: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
         kv_q4: std::sync::atomic::AtomicBool::new(false),
     })

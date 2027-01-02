@@ -230,7 +230,7 @@ fn state_key(identity: &str, arch: &str, ctx: usize, lora_key: u64) -> [u8; 32] 
     part(if plant(2) { "" } else { identity });
     part(arch);
     part(&format!("ctx={ctx};lora={lora_key};{}", std::env::consts::ARCH));
-    for v in ["BURITI_FLOAT_ACT", "BURITI_FORCE_GENERIC", "BURITI_ROPE_F64", "BURITI_ACT_GGML", "BURITI_NO_REPACK", "BURITI_NO_REPACK_Q6", "BURITI_NO_REPACK_IQ4NL", "BURITI_REPACK_IQ4NL", "BURITI_NEON_MODE"] {
+    for v in ["BURITI_FLOAT_ACT", "BURITI_FORCE_GENERIC", "BURITI_ROPE_F64", "BURITI_ACT_GGML", "BURITI_NO_REPACK", "BURITI_NO_REPACK_Q6", "BURITI_NO_REPACK_IQ4NL", "BURITI_REPACK_IQ4NL", "BURITI_NEON_MODE", "BURITI_HRM_INT_ACT"] {
         part(&std::env::var(v).unwrap_or_default());
     }
     #[cfg(target_arch = "x86_64")]

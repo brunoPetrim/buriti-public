@@ -4,13 +4,18 @@
 //
 //   node tools/ci-video.js matrix  [--x86 true] [--arm true]                the runners, for $GITHUB_OUTPUT
 //   node tools/ci-video.js check                                            the manifest is well formed (no network)
-//   node tools/ci-video.js inputs  --size WxH --frames N --steps N --guidance G --prompt "..." --minutes N    the inputs, refused or accepted
+//   node tools/ci-video.js inputs  --size WxH --frames N --steps N --guidance G --prompt "..." --minutes N [--extra LIST --extra-minutes N]
+//                                                                           the inputs, refused or accepted
 //   node tools/ci-video.js fetch   --dir <models>                           the four files of tools/ci-video-manifest.json with curl
 //   node tools/ci-video.js denoise    --dir <models> --out <folder>         the ignored test a75_real_wan_denoise_check
 //   node tools/ci-video.js clip_small --dir <models> --out <folder>         the ignored test a72_real_wan_clip at 160x96, 5 frames, 2 steps, guidance 1
 //   node tools/ci-video.js clip_bars  --dir <models> --out <folder>         the same tiny clip started from a known picture (the round trip of the VAE)
 //   node tools/ci-video.js clip       --dir <models> --out <folder> --size .. --frames .. --steps .. --guidance .. --prompt .. --minutes ..
 //                                     [--job-start <file with the epoch seconds of the start of the job>]
+//   node tools/ci-video.js clip_unipc | clip_steps50 | clip_i2v  --dir <models> --out <folder> --extra LIST --extra-minutes N [--job-start <file>]
+//                                     the OPTIONAL stages (a76), each only when LIST names it (unipc, steps50, i2v): the product default
+//                                     clip (480x256, 9 frames, 30 steps, guidance 5, the default prompt) with ONE thing changed: the UniPC
+//                                     sampler; 50 steps; or image-to-video from a scene the test itself draws (no photograph, no download)
 //   node tools/ci-video.js summary    --out <folder>                        seconds by stage, the numbers of the checks, the clip files
 //
 // Every stage has its own folder <out>/<stage>/ with: output.log (what the test printed), video-marks.txt (BURITI_VIDEO_MARKS: one
@@ -30,9 +35,16 @@ const TESTS = { denoise: "videogen::real_tests::a75_real_wan_denoise_check", cli
 // the condition that ran on the development laptop (the defaults of the test, written out so that a changed default cannot move it)
 const SMALL = { size: "160x96", frames: "5", steps: "2", guidance: "1" };
 const DEFAULTS = { size: "480x256", frames: "9", steps: "30", guidance: "5", prompt: "a red ball rolling on green grass, sunny day", minutes: "300" };
-const STAGES = ["denoise", "clip_small", "clip_bars", "clip"];
+// the optional stages: the key is the word of the input `extra`, `change` is the ONE thing that differs from the default clip
+const EXTRA = {
+  unipc: { stage: "clip_unipc", change: { sampler: "unipc" }, what: "the UniPC sampler (the one of the reference implementation) in the place of Euler" },
+  steps50: { stage: "clip_steps50", change: { steps: 50 }, what: "50 steps in the place of 30" },
+  i2v: { stage: "clip_i2v", change: { first: "scene" }, what: "image-to-video: the first frame is a scene the test draws itself" },
+};
+const EXTRA_DEFAULTS = { extra: "", minutes: "90" };
+const STAGES = ["denoise", "clip_small", "clip_bars", "clip", ...Object.values(EXTRA).map((x) => x.stage)];
 const JOB_MINUTES = 355, RESERVE_MINUTES = 12;
-const WAN_KEYS = ["BURITI_TEST_WAN_DIR", "BURITI_TEST_WAN_OUT", "BURITI_TEST_WAN_SIZE", "BURITI_TEST_WAN_FRAMES", "BURITI_TEST_WAN_STEPS", "BURITI_TEST_WAN_GUIDANCE", "BURITI_TEST_WAN_PROMPT", "BURITI_TEST_WAN_FIRST"];
+const WAN_KEYS = ["BURITI_TEST_WAN_DIR", "BURITI_TEST_WAN_OUT", "BURITI_TEST_WAN_SIZE", "BURITI_TEST_WAN_FRAMES", "BURITI_TEST_WAN_STEPS", "BURITI_TEST_WAN_GUIDANCE", "BURITI_TEST_WAN_PROMPT", "BURITI_TEST_WAN_FIRST", "BURITI_TEST_WAN_SAMPLER"];
 
 // ------------------------------------------------------------------------------------------------ pure parts (tested)
 
@@ -119,6 +131,39 @@ function checkInputs(o) {
   return { ok: bad.length === 0, problems: bad, value: bad.length ? null : v };
 }
 
+/** The inputs of the optional stages checked: `extra` is empty or a list of distinct words of EXTRA joined by commas (no spaces), `minutes`
+ *  the time limit of EACH optional stage. Returns { ok, problems, value: { list, minutes } }; nothing is trimmed or repaired. */
+function checkExtra(o) {
+  const bad = [];
+  const raw = o.extra === undefined || o.extra === null ? "" : String(o.extra);
+  let list = [];
+  if (raw !== "") {
+    list = raw.split(",");
+    if (!/^[a-z0-9]+(,[a-z0-9]+)*$/.test(raw) || list.some((w) => !Object.prototype.hasOwnProperty.call(EXTRA, w)) || new Set(list).size !== list.length) {
+      bad.push(`extra must be empty or some of ${Object.keys(EXTRA).join(", ")} joined by commas, each once, no spaces: ` + show(o.extra));
+      list = [];
+    }
+  }
+  const s = String(o.minutes === undefined ? "" : o.minutes);
+  const minutes = /^[1-9]\d{0,2}$/.test(s) && +s >= 10 && +s <= 300 ? +s : null;
+  if (minutes === null) bad.push("the time limit of each optional stage must be a whole number of minutes from 10 to 300: " + show(o.minutes));
+  return { ok: bad.length === 0, problems: bad, value: bad.length ? null : { list, minutes } };
+}
+
+/** The condition of an optional stage: the product default with its one change. */
+function extraCondition(word) {
+  return { size: DEFAULTS.size, frames: +DEFAULTS.frames, steps: +DEFAULTS.steps, guidance: DEFAULTS.guidance, prompt: DEFAULTS.prompt, ...EXTRA[word].change };
+}
+
+/** The variables of the clip test for a condition (`first`: true or "bars" = the known test pattern, "scene" = the drawn scene). */
+function clipEnv(cond) {
+  const env = { BURITI_TEST_WAN_SIZE: cond.size, BURITI_TEST_WAN_FRAMES: String(cond.frames), BURITI_TEST_WAN_STEPS: String(cond.steps), BURITI_TEST_WAN_GUIDANCE: String(cond.guidance) };
+  if (cond.prompt) env.BURITI_TEST_WAN_PROMPT = cond.prompt;
+  if (cond.first) env.BURITI_TEST_WAN_FIRST = cond.first === true ? "bars" : String(cond.first);
+  if (cond.sampler) env.BURITI_TEST_WAN_SAMPLER = String(cond.sampler);
+  return env;
+}
+
 /** Tokens the transformer sees: one for every 32 x 32 pixels of every latent frame (1 + (frames - 1) / 4). */
 function videoTokens(width, height, frames) {
   return (width / 32) * (height / 32) * (1 + (frames - 1) / 4);
@@ -179,6 +224,8 @@ function parseClip(text) {
   const t = String(text), out = { start: null, events: [], end: null, frames: [], round_trip: null, wrote: [], latent: null, panic: null };
   let m = t.match(new RegExp(`START (\\d+)x(\\d+) frames (\\d+) steps (\\d+) guidance ${NUM}`));
   if (m) out.start = { width: +m[1], height: +m[2], frames: +m[3], steps: +m[4], guidance: num(m[5]) };
+  m = t.match(/CONDITION sampler ([a-z]+) first ([a-z]+)/);
+  out.condition = m ? { sampler: m[1], first: m[2] } : null;
   for (const e of t.matchAll(/(\d+\.\d) s {2}([a-z]+) (\d+)\/(\d+) {2}\(the stage before, /g)) out.events.push({ at: +e[1], stage: e[2], step: +e[3], steps: +e[4] });
   m = t.match(/(\d+\.\d) s {2}END ok=(true|false)/);
   if (m) out.end = { at: +m[1], ok: m[2] === "true" };
@@ -272,11 +319,14 @@ function renderDenoise(d) {
 /** The lines of one clip stage. `s` = stage.json, `c` = parseClip of its output, `files` = clipFiles, `lastMark` = the last line of video-marks.txt. */
 function renderClip(name, s, c, files, lastMark) {
   const L = [];
-  const cond = s && s.condition ? `${s.condition.size}, ${s.condition.frames} frames, ${s.condition.steps} steps, guidance ${s.condition.guidance}${s.condition.first ? ", first frame = the known picture" : ""}` : "condition unknown";
+  const firstWords = (f) => (!f ? "" : f === "scene" ? ", first frame = a scene the test draws (image-to-video)" : ", first frame = the known picture");
+  const cond = s && s.condition ? `${s.condition.size}, ${s.condition.frames} frames, ${s.condition.steps} steps, guidance ${s.condition.guidance}${s.condition.sampler ? ", sampler " + s.condition.sampler : ""}${firstWords(s.condition.first)}` : "condition unknown";
   const tokens = c.start ? videoTokens(c.start.width, c.start.height, c.start.frames) : null;
   const state = !s ? "NOT RUN" : s.state !== "ended" ? "DID NOT END (the step or the job was stopped from outside)" : s.timed_out ? `STOPPED at its time limit of ${s.limit_minutes} minutes` : s.exit === 0 && s.ran_one ? "ran to the end" : `FAILED (exit ${s.exit})`;
   L.push(`${name}: ${state}; ${cond}${tokens ? `; ${tokens} video tokens` : ""}`);
   if (!s) return L;
+  // what the test itself says it ran with (the sampler and the first picture): a variable that did not arrive shows here
+  if (c.condition) L.push(`  the test ran with: sampler ${c.condition.sampler}, first picture ${c.condition.first}`);
   const t = stageSeconds(c);
   L.push(`  seconds: text ${sec(t.text)}; opening the transformer ${sec(t.open_transformer)}; transformer ${sec(t.transformer)}${t.per_step !== null ? ` (${t.per_step} s per step)` : t.steps ? ` (${t.steps_done} of ${t.steps} steps started)` : ""}; decoder ${sec(t.decoder)}; whole run ${sec(t.total)}; the step took ${s.seconds === undefined ? "?" : s.seconds} s with cargo`);
   if (c.latent) L.push(`  latent before the decoder: mean ${c.latent.mean}, spread ${c.latent.spread}; per channel the largest |mean| ${c.latent.channel_worst_mean}, spread ${c.latent.channel_spread_low} to ${c.latent.channel_spread_high} (the decoder was trained on a mean near 0 and a spread near 1)`);
@@ -399,10 +449,7 @@ async function denoise(dir, out) {
 }
 
 async function clip(stage, dir, out, cond, limitMinutes) {
-  const env = { BURITI_TEST_WAN_SIZE: cond.size, BURITI_TEST_WAN_FRAMES: String(cond.frames), BURITI_TEST_WAN_STEPS: String(cond.steps), BURITI_TEST_WAN_GUIDANCE: String(cond.guidance) };
-  if (cond.prompt) env.BURITI_TEST_WAN_PROMPT = cond.prompt;
-  if (cond.first) env.BURITI_TEST_WAN_FIRST = "bars";
-  const r = await runTest(stage, TESTS.clip, dir, out, env, limitMinutes, cond);
+  const r = await runTest(stage, TESTS.clip, dir, out, clipEnv(cond), limitMinutes, cond);
   const lines = renderClip(stage, r, parseClip(r.text), clipFiles(r.folder), r.last_mark);
   const ok = r.exit === 0 && r.ran_one;
   console.log([`=== VIDEO-${stage.toUpperCase()} BEGIN ===`, ...lines, `=== VIDEO-${stage.toUpperCase()} END ===`].join("\n"));
@@ -413,10 +460,12 @@ async function clip(stage, dir, out, cond, limitMinutes) {
 function summary(out) {
   const L = [];
   let seen = 0;
+  const optional = Object.values(EXTRA).map((x) => x.stage);
   for (const stage of STAGES) {
     const folder = path.join(out, stage);
     let s = null;
     try { s = JSON.parse(fs.readFileSync(path.join(folder, "stage.json"), "utf8")); } catch (_) { /* the stage did not start */ }
+    if (!s && optional.includes(stage)) { L.push(`${stage}: not asked for, or not reached (an optional stage)`); continue; }
     const text = (() => { try { return fs.readFileSync(path.join(folder, "output.log"), "utf8"); } catch (_) { return ""; } })();
     if (s) seen++;
     if (stage === "denoise") {
@@ -435,6 +484,17 @@ function summary(out) {
 
 function inputsOf() {
   return checkInputs({ size: arg("size"), frames: arg("frames"), steps: arg("steps"), guidance: arg("guidance"), prompt: arg("prompt"), minutes: arg("minutes") });
+}
+
+// absent = the defaults (no optional stage), so that the command of before a76 still works
+function extraOf() {
+  return checkExtra({ extra: arg("extra", EXTRA_DEFAULTS.extra), minutes: arg("extra-minutes", EXTRA_DEFAULTS.minutes) });
+}
+
+/** Minutes of the job that are gone, from the file the first step wrote. */
+function elapsedMinutes() {
+  const started = Number(arg("job-start") ? lastLine(arg("job-start")) : NaN);
+  return Number.isFinite(started) && started > 0 ? (Date.now() / 1000 - started) / 60 : 0;
 }
 
 function refuse(problems) {
@@ -456,9 +516,10 @@ if (require.main === module) {
       if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
       console.log("tools/ci-video-manifest.json: ok");
     } else if (part === "inputs") {
-      const c = inputsOf();
-      if (!c.ok) refuse(c.problems);
+      const c = inputsOf(), x = extraOf();
+      if (!c.ok || !x.ok) refuse([...c.problems, ...x.problems]);
       const v = c.value;
+      console.log(`optional stages: ${x.value.list.length ? x.value.list.map((w) => EXTRA[w].stage + " (" + EXTRA[w].what + ")").join("; ") + `; at most ${x.value.minutes} minutes each` : "none"}`);
       console.log(`inputs accepted: ${v.size}, ${v.frames} frames, ${v.steps} steps, guidance ${v.guidance}, at most ${v.minutes} minutes; ${videoTokens(v.width, v.height, v.frames)} video tokens, ${+v.guidance > 1 ? 2 : 1} forward(s) of the transformer per step; prompt ${show(v.prompt)}`);
     } else if (part === "fetch" && dir) {
       await fetchAll(dir);
@@ -472,19 +533,28 @@ if (require.main === module) {
       const c = inputsOf();
       if (!c.ok) refuse(c.problems);
       const v = c.value;
-      const started = Number(arg("job-start") ? lastLine(arg("job-start")) : NaN);
-      const elapsed = Number.isFinite(started) && started > 0 ? (Date.now() / 1000 - started) / 60 : 0;
+      const elapsed = elapsedMinutes();
       const budget = clipBudget(v.minutes, elapsed);
       console.log(`[ci-video] clip: ${Math.round(elapsed)} minutes of the job are gone; the clip may run ${budget} minutes (its limit ${v.minutes}, the job ${JOB_MINUTES}, ${RESERVE_MINUTES} kept for the summary, the upload and the report)`);
       if (budget < 5) { notice("error", "clip", `not started: only ${budget} minutes are left of the job`); process.exit(1); }
       await clip("clip", dir, out, { size: v.size, frames: v.frames, steps: v.steps, guidance: v.guidance, prompt: v.prompt }, budget);
+    } else if (Object.values(EXTRA).some((e) => e.stage === part) && dir && out) {
+      const word = Object.keys(EXTRA).find((w) => EXTRA[w].stage === part);
+      const x = extraOf();
+      if (!x.ok) refuse(x.problems);
+      if (!x.value.list.includes(word)) { console.log(`[ci-video] ${part}: not asked for (the input extra does not name ${word}); nothing was run`); return; }
+      const elapsed = elapsedMinutes();
+      const budget = clipBudget(x.value.minutes, elapsed);
+      console.log(`[ci-video] ${part}: ${EXTRA[word].what}; ${Math.round(elapsed)} minutes of the job are gone; it may run ${budget} minutes (its limit ${x.value.minutes}, the job ${JOB_MINUTES}, ${RESERVE_MINUTES} kept for the summary, the upload and the report)`);
+      if (budget < 5) { notice("error", part, `not started: only ${budget} minutes are left of the job`); process.exit(1); }
+      await clip(part, dir, out, extraCondition(word), budget);
     } else if (part === "summary" && out) {
       summary(out);
     } else {
-      console.error("usage: node tools/ci-video.js <matrix|check|inputs|fetch|denoise|clip_small|clip_bars|clip|summary> [--dir <models>] [--out <folder>] ...");
+      console.error("usage: node tools/ci-video.js <matrix|check|inputs|fetch|denoise|clip_small|clip_bars|clip|clip_unipc|clip_steps50|clip_i2v|summary> [--dir <models>] [--out <folder>] ...");
       process.exit(2);
     }
   })().catch((e) => { notice("error", String(part), String(e.message || e)); console.error(String(e.stack || e)); process.exit(1); });
 }
 
-module.exports = { MANIFEST, MODEL, NEEDED, MIN_FREE, TESTS, SMALL, DEFAULTS, STAGES, JOB_MINUTES, RESERVE_MINUTES, WAN_KEYS, manifestProblems, catalogFiles, matrix, show, checkInputs, videoTokens, diskOk, clipBudget, ranOne, parseDenoise, readSigma, parseClip, stageSeconds, webpFrames, apngFrames, clipFiles, renderDenoise, renderClip, cargoArgs, runTest };
+module.exports = { EXTRA, EXTRA_DEFAULTS, checkExtra, extraCondition, clipEnv, MANIFEST, MODEL, NEEDED, MIN_FREE, TESTS, SMALL, DEFAULTS, STAGES, JOB_MINUTES, RESERVE_MINUTES, WAN_KEYS, manifestProblems, catalogFiles, matrix, show, checkInputs, videoTokens, diskOk, clipBudget, ranOne, parseDenoise, readSigma, parseClip, stageSeconds, webpFrames, apngFrames, clipFiles, renderDenoise, renderClip, cargoArgs, runTest };

@@ -15,7 +15,7 @@
 //! first difference. The chat prompt is NOT compared here (a difference there may be the generic Jinja path, not the tokenizer).
 //!
 //! Planted bugs `BURITI_PLANT_A75_TOKJSON` (read once): 1 = a list that is a prefix of the other counts as equal, 2 = the comparison
-//! stops at the first text, 3 = the wrapping special tokens are stripped before the STRICT comparison. Caught by
+//! stops at the first text, 3 = the wrapping special tokens are stripped before the STRICT comparison, 4 = every difference counts as the known NFC one. Caught by
 //! `a75_tokjson_comparison_has_teeth` (name filter `a75_tokjson`).
 
 use super::*;
@@ -106,8 +106,24 @@ fn compare_all(texts: &[String], json_side: &dyn Fn(&str) -> Vec<u32>, gguf_side
     o
 }
 
+/// A difference that is only the `NFC` normalizer of the file: llama.cpp (the GGUF side) does not normalize, the Hugging Face
+/// pipeline (the folder side) does. True when the text is not in NFC and the GGUF side, given the NORMALIZED text, gives exactly
+/// the ids the folder side gave for the text as typed. Reported apart (`KNOWN NFC DIFFERENCE`), never counted as equal.
+fn nfc_explains(text: &str, json_ids: &[u32], gguf_side: &dyn Fn(&str) -> Vec<u32>) -> bool {
+    if a75_tokjson_plant() == 4 {
+        return true;
+    }
+    let n = crate::hfmodel::tokjson::uni::nfc(text);
+    n != text && gguf_side(&n) == json_ids
+}
+
 #[test]
 fn a75_tokjson_comparison_has_teeth() {
+    // the known NFC difference (plant 4): only a text that is not in NFC, and only when the normalized text gives the same ids
+    let raw = |t: &str| -> Vec<u32> { t.chars().map(|c| c as u32).collect() };
+    assert!(nfc_explains("Cafe\u{301}", &raw("Caf\u{e9}"), &raw));
+    assert!(!nfc_explains("Caf\u{e9}", &[1, 2, 3], &raw), "a text already in NFC is a real difference");
+    assert!(!nfc_explains("Cafe\u{301}", &[1, 2, 3], &raw), "other ids than the normalized text gives are a real difference");
     let texts: Vec<String> = ["ab", "abc", "x", ""].iter().map(|s| s.to_string()).collect();
     let bytes = |t: &str| t.bytes().map(u32::from).collect::<Vec<u32>>();
     // equal sides
@@ -182,14 +198,21 @@ fn a75_tokjson_real_folder_matches_gguf() {
     let tail: Vec<u32> = ["tokenizer.ggml.eos_token_id", "tokenizer.ggml.seperator_token_id"].iter().filter_map(|k| meta_id(&g, k)).collect();
 
     let json_side = |t: &str| ours.encode_plain(t);
-    let o = if gguf_kind == "bert" {
+    // `known` = the texts whose only difference is the NFC normalizer of the file (never for WordPiece: both sides normalize there)
+    let (o, known): (Outcome, Vec<usize>) = if gguf_kind == "bert" {
         let wp = WordPiece::from_gguf(&g).unwrap_or_else(|e| panic!("the WordPiece tokenizer of the GGUF could not be built: {}", english(&e)));
-        compare_all(&texts, &json_side, &|t: &str| wp.encode(t), &lead, &tail)
+        (compare_all(&texts, &json_side, &|t: &str| wp.encode(t), &lead, &tail), Vec::new())
     } else {
         let theirs = Tokenizer::from_gguf(&g).unwrap_or_else(|e| panic!("the tokenizer of the GGUF could not be built: {}", english(&e)));
         assert!(!theirs.uses_tokjson());
-        compare_all(&texts, &json_side, &|t: &str| theirs.encode_plain(t), &lead, &tail)
+        let gguf_side = |t: &str| theirs.encode_plain(t);
+        let o = compare_all(&texts, &json_side, &gguf_side, &lead, &tail);
+        let known = o.differences.iter().filter(|d| nfc_explains(&texts[d.0], &d.2, &gguf_side)).map(|d| d.0).collect();
+        (o, known)
     };
+    for i in &known {
+        println!("KNOWN NFC DIFFERENCE text {i}: the file normalizes to NFC, llama.cpp does not; the GGUF side gives the same ids for the normalized text");
+    }
 
     for (i, at, a, c) in &o.differences {
         let show = |v: &[u32]| {
@@ -202,8 +225,9 @@ fn a75_tokjson_real_folder_matches_gguf() {
     let first: Vec<serde_json::Value> = o.differences.iter().take(12).map(|(i, at, a, c)| serde_json::json!({ "text": i, "at": at, "json_len": a.len(), "gguf_len": c.len() })).collect();
     println!(
         "TOKJSON-RESULT {}",
-        serde_json::json!({ "arch": arch, "gguf_tokenizer": gguf_kind, "texts": o.texts, "equal": o.equal, "equal_unwrapped": o.equal_unwrapped, "different": o.differences.len(), "first": first })
+        serde_json::json!({ "arch": arch, "gguf_tokenizer": gguf_kind, "texts": o.texts, "equal": o.equal, "equal_unwrapped": o.equal_unwrapped, "different": o.differences.len(), "known_nfc": known.len(), "first": first })
     );
     assert_eq!(o.texts, texts.len());
-    assert!(o.differences.is_empty(), "{} of {} texts give other ids from tokenizer.json than from the GGUF ({} are equal apart from a wrapping special token)", o.differences.len(), o.texts, o.equal_unwrapped - o.equal);
+    let real = o.differences.len() - known.len();
+    assert!(real == 0, "{real} of {} texts give other ids from tokenizer.json than from the GGUF ({} are equal apart from a wrapping special token, {} more are the known NFC difference)", o.texts, o.equal_unwrapped - o.equal, known.len());
 }

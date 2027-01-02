@@ -1,0 +1,293 @@
+# compare-video-ref.yml: MANUAL ONLY (workflow_dispatch), PUBLIC REPOSITORY ONLY. It never runs on a push or a pull request.
+#
+# Buriti's own video engine (src/videogen, Wan 2.2 TI2V-5B, experimental) against OUTSIDE references, piece by piece, in the mode the
+# product uses. Until this workflow runs, no piece of the engine has such a reference:
+#   A. TEXT ENCODER (umT5-XXL, two-way): the engine on text_encoder.gguf (Q4_K_M) against the `transformers` library on the official
+#      weights, token by token, on the four prompts of the laptop comparison and the product's default negative prompt. Also one-way
+#      on both sides (the laptop comparison with llama-server, which behaves one-way, had one token at cosine 0.37), and optionally the
+#      engine on the Q8_0 file, to separate the rounding of the weights from a defect.
+#   B. TRANSFORMER, ONE forward: the engine on dit.gguf against the official code of Wan-Video/Wan2.2 on the official float weights,
+#      the same latent (fixed noise), the same text embedding (the engine's own) and the same timestep, read from files by both sides.
+#
+# Third-party code runs here and ONLY here (a throw-away machine of GitHub): the Python wheels of torch (CPU), transformers, diffusers,
+# safetensors, numpy and what they need, and two source files of Wan-Video/Wan2.2 at one commit. It never runs on a developer machine.
+# Every download is https, pinned to a commit or an exact wheel file, and kept only when its size and SHA-256 are the ones of
+# tools/ci-video-ref-manifest.json (the engine's own files: tools/ci-video-manifest.json). pip installs with no index and no dependency
+# resolution: exactly the checked files. A manifest entry that still says FILL-IN is refused.
+#
+# THE FIRST RUN IS A LOCK RUN (box `lock`): pip only REPORTS what it would install for the pinned versions, each wheel is downloaded and
+# hashed, the two source files are checked by size and git blob SHA-1 and hashed; the list is printed as notices and NOTHING is
+# installed, imported or started. The owner applies it with `node tools/ci-video-ref.js apply-lock <file>`; the later runs use it.
+#
+# Memory and disk (checked by arithmetic, never on a runner): neither reference model is loaded whole. Each is built with ONE block
+# and the weights of block i are read from the memory-mapped shards right before it runs (about 1 GB resident; the float weights of
+# the transformer are 20 GB, the runner has about 16 GB). Disk is the tight part: about 33 GB at the worst moment with every box
+# ticked. The work folder is the one of /mnt and $RUNNER_TEMP with more free space, every fetch is refused when the room is not
+# there, and each group of weights is removed after use.
+#
+# Rules (CLAUDE.md): permissions contents: read, no secrets, no actions/cache, no artifact upload, official actions pinned by commit
+# hash, a timeout on the job and on every long step, public repository only.
+# NOTHING in this workflow has run on a real runner yet.
+name: compare-video-ref
+
+on:
+  workflow_dispatch:
+    inputs:
+      lock:
+        description: "LOCK RUN: only print the pins of the Python wheels and of the two source files (nothing else runs). Needed once before the first real run"
+        type: boolean
+        default: false
+      text:
+        description: "A. Text encoder, two-way, against the transformers library (11.4 GB of official weights)"
+        type: boolean
+        default: true
+      one_way:
+        description: "A. Also one-way on both sides (the token at cosine 0.37 of the laptop comparison)"
+        type: boolean
+        default: true
+      text_q8:
+        description: "A. Also the engine on the Q8_0 file (6 GB more; separates rounding of the weights from a defect)"
+        type: boolean
+        default: false
+      transformer:
+        description: "B. One forward of the transformer against the official code (20 GB of official weights)"
+        type: boolean
+        default: true
+      size:
+        description: "B. Clip size WxH, both multiples of 32 (480x256 = the product default)"
+        type: string
+        default: "480x256"
+      frames:
+        description: "B. Frames, 4k+1 up to 81 (9 = the product default, 3 latent frames)"
+        type: string
+        default: "9"
+      timesteps:
+        description: "B. One to four timesteps, 1 to 1000, separated by commas (one forward each)"
+        type: string
+        default: "1000,500"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare-video-ref-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    name: Check the inputs and the manifest
+    # same condition as ci.yml: only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      required: ${{ steps.inputs.outputs.required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # before anything is downloaded: a refused input, or a manifest that still has a FILL-IN for a ticked box, stops the run here
+      - id: inputs
+        name: "The inputs and what the manifest still lacks (refused values are shown, nothing is repaired)"
+        shell: bash
+        env:
+          IN_LOCK: ${{ inputs.lock }}
+          IN_TEXT: ${{ inputs.text }}
+          IN_ONE_WAY: ${{ inputs.one_way }}
+          IN_TEXT_Q8: ${{ inputs.text_q8 }}
+          IN_TRANSFORMER: ${{ inputs.transformer }}
+          IN_SIZE: ${{ inputs.size }}
+          IN_FRAMES: ${{ inputs.frames }}
+          IN_TIMESTEPS: ${{ inputs.timesteps }}
+        run: |
+          set -euo pipefail
+          node tools/ci-video-ref.js check
+          node tools/ci-video-ref.js inputs --lock "$IN_LOCK" --text "$IN_TEXT" --one-way "$IN_ONE_WAY" --text-q8 "$IN_TEXT_Q8" --transformer "$IN_TRANSFORMER" --size "$IN_SIZE" --frames "$IN_FRAMES" --timesteps "$IN_TIMESTEPS"
+
+  compare:
+    name: Linux x86-64 (video references)
+    needs: plan
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    # GitHub stops a job of a standard machine at 360 minutes
+    timeout-minutes: 355
+    env:
+      BURITI_CI_OUT: ${{ github.workspace }}/ci-out
+      IN_ONE_WAY: ${{ inputs.one_way }}
+      IN_TRANSFORMER: ${{ inputs.transformer }}
+      IN_SIZE: ${{ inputs.size }}
+      IN_FRAMES: ${{ inputs.frames }}
+      IN_TIMESTEPS: ${{ inputs.timesteps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Stable Rust (rustup already ships on the image)"
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          { rustc --version; cargo --version; rustc -vV; node --version; python3 --version; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+          nproc || true
+          free -m || true
+      - name: "The manifest and the helpers (no network, nothing started)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/ci-video-ref.js check
+          node --test tools/ci-video-ref.test.js
+      # outside the checkout. /mnt is the second disk of the standard Linux machines; when it cannot be used the temporary folder is
+      - id: where
+        name: "The work folder: the candidate with the most free space"
+        shell: bash
+        run: |
+          sudo -n mkdir -p /mnt/buriti-ref && sudo -n chown "$(id -u):$(id -g)" /mnt/buriti-ref || echo "/mnt cannot be used"
+          df -h /mnt "$RUNNER_TEMP" . || true
+          node tools/ci-video-ref.js where --candidates "/mnt/buriti-ref,$RUNNER_TEMP/buriti-ref"
+
+      # ---------------------------------------------------------------- the lock run: pins printed, nothing installed or started
+      - name: "LOCK: what pip would install, every wheel hashed, the two source files hashed (nothing is installed or run)"
+        if: ${{ inputs.lock }}
+        timeout-minutes: 40
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: node tools/ci-report.js run lock -- node tools/ci-video-ref.js lock --dir "$WORK"
+
+      # ---------------------------------------------------------------- the engine side
+      - name: "Fetch the engine's own files (text_encoder.gguf, and dit.gguf for the transformer; size and SHA-256 checked)"
+        if: ${{ !cancelled() && !inputs.lock }}
+        timeout-minutes: 45
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: |
+          GROUPS_WANTED="engine_text"
+          if [ "$IN_TRANSFORMER" = "true" ]; then GROUPS_WANTED="engine_text,engine_dit"; fi
+          node tools/ci-report.js run fetch_engine -- node tools/ci-video-ref.js fetch --group "$GROUPS_WANTED" --dir "$WORK"
+          df -h "$WORK" . || true
+      - name: "Build Buriti's tests (the engine is in the test program)"
+        if: ${{ !cancelled() && !inputs.lock }}
+        timeout-minutes: 120
+        shell: bash
+        run: |
+          node tools/ci-report.js run build_tests -- cargo test --locked --no-run
+          df -h . || true
+      - name: "ours_text: the engine's text encoder on the five texts, two-way (and one-way by its measuring switch)"
+        if: ${{ !cancelled() && !inputs.lock }}
+        timeout-minutes: 90
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: node tools/ci-report.js run ours_text -- node tools/ci-video-ref.js ours_text --one-way "$IN_ONE_WAY" --dir "$WORK"
+
+      # ---------------------------------------------------------------- the reference side: Python, only from checked files
+      - name: "python: the checked wheels (and the two source files) fetched, then installed with no index"
+        if: ${{ !cancelled() && !inputs.lock }}
+        timeout-minutes: 40
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: node tools/ci-report.js run python -- node tools/ci-video-ref.js python --transformer "$IN_TRANSFORMER" --dir "$WORK"
+
+      # ---------------------------------------------------------------- A. the text encoder
+      - name: "A. Fetch the official text encoder weights (11.4 GB; size and SHA-256 checked)"
+        if: ${{ !cancelled() && !inputs.lock && (inputs.text || inputs.text_q8) }}
+        timeout-minutes: 60
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: node tools/ci-report.js run fetch_text_ref -- node tools/ci-video-ref.js fetch --group text_ref --dir "$WORK"
+      - name: "A. ref_text: the transformers library on the same token ids"
+        if: ${{ !cancelled() && !inputs.lock && (inputs.text || inputs.text_q8) }}
+        timeout-minutes: 130
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: |
+          node tools/ci-report.js run ref_text -- node tools/ci-video-ref.js ref_text --one-way "$IN_ONE_WAY" --dir "$WORK"
+          node tools/ci-video-ref.js drop --group text_ref --dir "$WORK" || true
+      - name: "A. cmp_text: token by token, two-way and one-way"
+        if: ${{ !cancelled() && !inputs.lock && inputs.text }}
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: node tools/ci-report.js run cmp_text -- node tools/ci-video-ref.js cmp_text --dir "$WORK"
+      - name: "A. Fetch the Q8_0 text encoder (6 GB; size and SHA-256 checked)"
+        if: ${{ !cancelled() && !inputs.lock && inputs.text_q8 }}
+        timeout-minutes: 45
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: node tools/ci-report.js run fetch_text_q8 -- node tools/ci-video-ref.js fetch --group text_q8 --dir "$WORK"
+      - name: "A. ours_text_q8: the engine on the Q8_0 file, two-way"
+        if: ${{ !cancelled() && !inputs.lock && inputs.text_q8 }}
+        timeout-minutes: 60
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: |
+          node tools/ci-report.js run ours_text_q8 -- node tools/ci-video-ref.js ours_text --q8 true --dir "$WORK"
+          node tools/ci-video-ref.js drop --group text_q8 --dir "$WORK" || true
+      - name: "A. cmp_text_q8: the Q8_0 file against the library, and against the Q4_K_M file"
+        if: ${{ !cancelled() && !inputs.lock && inputs.text_q8 }}
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: node tools/ci-report.js run cmp_text_q8 -- node tools/ci-video-ref.js cmp_text --q8 true --dir "$WORK"
+
+      # ---------------------------------------------------------------- B. one forward of the transformer
+      - name: "B. ours_dit: the inputs written to files, then the engine's forward(s) on them"
+        if: ${{ !cancelled() && !inputs.lock && inputs.transformer }}
+        timeout-minutes: 100
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: |
+          node tools/ci-report.js run ours_dit -- node tools/ci-video-ref.js ours_dit --size "$IN_SIZE" --frames "$IN_FRAMES" --timesteps "$IN_TIMESTEPS" --text true --dir "$WORK"
+          node tools/ci-video-ref.js drop --group engine_text,engine_dit --dir "$WORK" || true
+      - name: "B. Fetch the official transformer weights (20 GB; size and SHA-256 checked)"
+        if: ${{ !cancelled() && !inputs.lock && inputs.transformer }}
+        timeout-minutes: 90
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: |
+          df -h "$WORK" . || true
+          node tools/ci-report.js run fetch_dit_ref -- node tools/ci-video-ref.js fetch --group dit_ref --dir "$WORK"
+      - name: "B. ref_dit: the official code on the same files (its CUDA attention kernel replaced by the same formula in float32)"
+        if: ${{ !cancelled() && !inputs.lock && inputs.transformer }}
+        timeout-minutes: 130
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: |
+          node tools/ci-report.js run ref_dit -- node tools/ci-video-ref.js ref_dit --size "$IN_SIZE" --frames "$IN_FRAMES" --timesteps "$IN_TIMESTEPS" --text true --dir "$WORK"
+          node tools/ci-video-ref.js drop --group dit_ref --dir "$WORK" || true
+      - name: "B. cmp_dit: cosine and relative error, whole, per channel and per latent frame"
+        if: ${{ !cancelled() && !inputs.lock && inputs.transformer }}
+        shell: bash
+        env:
+          WORK: ${{ steps.where.outputs.dir }}
+        run: node tools/ci-report.js run cmp_dit -- node tools/ci-video-ref.js cmp_dit --size "$IN_SIZE" --frames "$IN_FRAMES" --timesteps "$IN_TIMESTEPS" --text true --dir "$WORK"
+
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "Linux x86-64 (video references)"
+        run: node tools/ci-report.js report
+      - name: "Fail the job if a phase the ticked boxes need failed or the two sides disagree"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: ${{ needs.plan.outputs.required }}
+        run: node tools/ci-report.js gate

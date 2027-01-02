@@ -9,6 +9,8 @@
 #    link = refuse; it is extracted into a NEW EMPTY directory, never over anything
 #  - only `llama-server` and `llama-bench` are ever started (never `llama-connect`, a remote-connection tool, nor any other binary of
 #    the package), only bound to 127.0.0.1
+#  - one exception (owner decision 2026-12-31): `llama-quantize` of the same pinned package is started by the manual workflow
+#    `compare-quantize` only (tools/ci-quantize.js), on files, with no network port; never on the owner's machine
 # The values below were computed locally on 2026-12-04 and are equal to the digests of the GitHub release API.
 # Format: tag <release tag>, then one line per file: <sha256> <size in bytes> <file name>
 tag b13683

@@ -15,7 +15,7 @@ const LF = (s) => s.split(String.fromCharCode(13, 10)).join(String.fromCharCode(
 const SRC = LF(fs.readFileSync(path.join(WEB, "videogen.js"), "utf8"));
 const INDEX = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
 const KEYS = require("./lib-i18n-en").english();
-{ const extra = path.join(__dirname, "..", "..", "NEW-I18N-KEYS.json"); if (fs.existsSync(extra)) for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(extra, "utf8")))) if (!(k in KEYS)) KEYS[k] = v; }
+for (const extra of [path.join(__dirname, "..", "..", "NEW-I18N-KEYS.json"), process.env.BURITI_NEW_I18N_KEYS].filter(Boolean)) { if (fs.existsSync(extra)) for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(extra, "utf8")))) if (!(k in KEYS) || extra === process.env.BURITI_NEW_I18N_KEYS) KEYS[k] = v; }
 const tick = () => new Promise((r) => setImmediate(r));
 async function settle(n = 8) { for (let i = 0; i < n; i++) await tick(); }
 
@@ -236,6 +236,36 @@ const SCEN = {
     for (let i = 0; i < 4; i++) await p.advance();
     assert.equal(p.$("vid-m-wan22-5b"), li, "same card element");
   },
+  async serverNames(src) { // a76: a catalog in the names the REAL server sends (`time`, `fit`, no verdict objects, no ram_mb) still shows both verdicts
+    const real = (o) => { const e = ENTRY(Object.assign({ time: { size: "480x256", frames: 9, steps: 30, total_s: 4456, fast_total_s: 1374, class: "hours", lower_bound: false, words: "x" }, fit: { verdict: "tight", needed_mb: 4700, available_mb: 5000, reason: "x" }, min_size: "480x256", sizes: ["480x256", "640x352"], sizes_small: ["160x96", "320x192"] }, o || {})); delete e.time_verdict; delete e.memory_verdict; delete e.ram_mb; if (o && o.drop) for (const k of o.drop) delete e[k]; return e; };
+    const p = await boot0(src, { server: { catalog: CATALOG({ entries: [real()] }) } }); p.show();
+    const c = p.$("vid-m-wan22-5b").textContent;
+    assert.match(c, /Needs about 4\.6 GB of memory/, "the memory the clip needs comes from fit.needed_mb");
+    assert.equal(p.$("vid-time-wan22-5b").getAttribute("data-level"), "slow", "more than an hour is slow");
+    assert.match(p.text("vid-time-wan22-5b"), /about 74 minutes on this computer/, "the slow end of the estimate, in minutes");
+    assert.equal(p.$("vid-mem-wan22-5b").getAttribute("data-level"), "slow");
+    assert.match(p.text("vid-mem-wan22-5b"), /Memory:Tight/); assert.match(p.text("vid-mem-wan22-5b"), /needs about 4\.6 GB and 4\.9 GB is free/);
+    assert.match(c, /Sizes: 480x256, 640x352/);
+    assert.match(p.text("vid-small-wan22-5b"), /160x96, 320x192/, "the small sizes are listed apart");
+    assert.match(p.text("vid-small-wan22-5b"), /tiles/); assert.match(p.text("vid-small-wan22-5b"), /480x256/);
+    // every class of the server and every memory verdict
+    const lv = async (time, fit) => { const q = await boot0(src, { server: { catalog: CATALOG({ entries: [real({ time, fit })] }) } }); q.show(); return [q.$("vid-time-wan22-5b") && q.$("vid-time-wan22-5b").getAttribute("data-level"), q.$("vid-mem-wan22-5b") && q.$("vid-mem-wan22-5b").getAttribute("data-level"), q]; };
+    const fits = { verdict: "fits", needed_mb: 4700, available_mb: 9000 };
+    assert.deepStrictEqual((await lv({ total_s: 1300, class: "minutes" }, fits)).slice(0, 2), ["ok", "ok"]);
+    assert.deepStrictEqual((await lv({ total_s: 3 * 86400, class: "days" }, fits)).slice(0, 2), ["hopeless", "ok"]);
+    assert.deepStrictEqual((await lv({ total_s: 9e7, class: "hopeless" }, fits)).slice(0, 2), ["hopeless", "ok"]);
+    const [tl, ml, q] = await lv({ total_s: 4456, class: "hours" }, { verdict: "no_fit", needed_mb: 90000, available_mb: 5000 });
+    assert.deepStrictEqual([tl, ml], ["no", "no"], "a model that does not fit has no time");
+    assert.ok(disabled(q.$("vid-use-wan22-5b")), "and cannot be used");
+    const [t0, m0] = await lv({ total_s: 0, class: "minutes" }, { verdict: "unknown", needed_mb: 4700, available_mb: 0 });
+    assert.deepStrictEqual([t0, m0], [null, null], "nothing is invented when the server could not say");
+    // a catalog without small sizes has no such line, and an entry that already carries the verdict objects is left alone
+    const r = await boot0(src, { server: { catalog: CATALOG({ entries: [real({ sizes_small: [] })] }) } }); r.show();
+    assert.equal(r.$("vid-small-wan22-5b"), null);
+    const f = boot(src).ctx.vidModelsPure;
+    const kept = f.adapt(ENTRY({ time: { total_s: 5, class: "minutes" }, fit: { verdict: "no_fit", needed_mb: 1, available_mb: 1 } }));
+    assert.equal(kept.time_verdict.level, "slow"); assert.equal(kept.memory_verdict.level, "ok"); assert.equal(kept.ram_mb, 9000);
+  },
 };
 test("scenarios pass on the real source", async () => { for (const [name, f] of Object.entries(SCEN)) await f(SRC).catch((e) => { e.message = name + ": " + e.message; throw e; }); });
 
@@ -265,6 +295,15 @@ const PLANTS = [
   ["notReady", "banner never", `P.banner.hidden = !CAT || CAT.ready !== false;`, `P.banner.hidden = true;`],
   ["emptyAndHidden", "polls while hidden", `function visible() { return !!root && !!root.parentNode && !root.hidden; }`, `function visible() { return true; }`],
   ["emptyAndHidden", "empty not announced", `P.none.hidden = CAT.entries.length > 0;`, `P.none.hidden = true;`],
+  ["serverNames", "a76: the catalog of the server is not adapted", `CAT.entries = Array.isArray(CAT.entries) ? CAT.entries.map(adapt) : [];`, `CAT.entries = Array.isArray(CAT.entries) ? CAT.entries : [];`],
+  ["serverNames", "a76: the memory needed is not read from fit", `if (o.ram_mb == null && fit && fit.needed_mb != null) o.ram_mb = Number(fit.needed_mb);`, ``],
+  ["serverNames", "a76: hours are not slow", `tim.class === "minutes" ? "ok" : tim.class === "hours" ? "slow" : "hopeless"`, `tim.class === "minutes" ? "ok" : "hopeless"`],
+  ["serverNames", "a76: everything is reasonable", `const level = tim.class === "minutes" ? "ok"`, `const level = true ? "ok"`],
+  ["serverNames", "a76: tight memory reads as fits", `{ fits: "ok", tight: "slow", no_fit: "no" }`, `{ fits: "ok", tight: "ok", no_fit: "no" }`],
+  ["serverNames", "a76: a model that does not fit still gets a time", `if (o.memory_verdict && o.memory_verdict.level === "no") o.time_verdict = { level: "no", text_key: "vid_time_no", vars: {} };\n      else if (s > 0) {`, `if (s > 0) {`],
+  ["serverNames", "a76: a time is invented", `else if (s > 0) {`, `else {`],
+  ["serverNames", "a76: the small sizes are not shown", `small ? h("div", { class: "hint", id: "vid-small-" + e.id }`, `false ? h("div", { class: "hint", id: "vid-small-" + e.id }`],
+  ["serverNames", "a76: verdict objects of the server are overwritten", `if (!o.time_verdict && tim) {`, `if (tim) {`],
   ["noRebuild", "rebuild every refresh", `if (!force && sig === SIG) return;`, ``],
 ];
 for (const [name, label, from, to] of PLANTS) {

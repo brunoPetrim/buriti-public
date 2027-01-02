@@ -8,19 +8,38 @@
   "catalog_id": "phi-4-mini"
  },
  "recorded": {
-  "date": "2026-12-04",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; a debug build of the working tree of 2026-12-04 (before D161)",
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
+  "buriti_env": {},
+  "host": {
+   "node": "v26.13.0",
+   "os": "win32",
+   "os_release": "10.0.19045",
+   "arch": "x64"
+  },
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label phi-4-mini --id phi-4-mini --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 16, "finish_reason": "stop", "excerpt_40": "Paris.", "digest": "293de330045885b5", "tokens": [
   ["5dd272b4",-0.2705,[["5dd272b4",-0.2705],["b344d80e",-1.4435],["7a1ca4ef",-7.4172],["de993602",-9.583],["1a1cf792",-9.9739]]],

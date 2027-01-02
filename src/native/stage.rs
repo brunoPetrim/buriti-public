@@ -90,6 +90,7 @@ pub(super) fn placeholder_layer() -> Layer {
         swa: false,
         local: false,
         nope: false,
+        norm_groups: 1,
         attn_norm: Vec::new(),
         wq: empty_tensor(),
         bq: Vec::new(),
@@ -106,6 +107,7 @@ pub(super) fn placeholder_layer() -> Layer {
         w_down: empty_tensor(),
         moe: None,
         muse: None,
+        spark: None,
         xb: None,
     }
 }

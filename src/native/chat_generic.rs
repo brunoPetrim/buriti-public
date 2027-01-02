@@ -438,6 +438,9 @@ impl GenericChat {
         }
         // Mistral 5 (a66): thinking is a separate field of the message, and the effort is one of three words (anything else would make the template refuse the chat)
         let messages = if self.template.contains("'[THINK]'") { split_thinking(&messages) } else { messages };
+        // Quark (a76): its template builds the turn tags from the role name (`turn(role | upper, ..)` gives `[USER]`, ONE special token in llama.cpp, which
+        // tokenizes the whole rendered text). A role that is one of the template's fixed names is template text there; the content stays user text.
+        let messages = if super::model::quark::tags_from_roles(&self.template) { super::model::quark::roles_as_template_text(&messages) } else { messages };
         if let (Some(e @ ("low" | "high" | "max")), true) = (effort, self.template.contains("['low', 'high', 'max']")) {
             extra.push(("reasoning_effort".to_string(), Value::lit(e)));
         }

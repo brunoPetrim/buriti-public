@@ -8,14 +8,14 @@
   "catalog_id": "qwen3.5-4b"
  },
  "recorded": {
-  "date": "2026-12-16",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "Recorded 2026-12-16 on the owner's Windows 10 x86-64 development machine (Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz), CPU only (processor forced to cpu by the tool), with a COPY of the dev-profile executable (opt-level 3, no debug information) built from the 0.8.4 working tree on top of commit 3d7935cbc65ee42230e6e9edf89077cdf4a98ee2 (uncommitted changes); executable SHA-256 ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1; rustc 1.100.0 (0ef1bc386 2026-11-09); no BURITI_* variable set (the AVX2 path and the default repack, as the program picks them); recorded twice, the two files identical.",
-  "source": null,
-  "executable_sha256": "ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1",
-  "executable_bytes": 53765509,
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
   "buriti_env": {},
   "host": {
    "node": "v26.13.0",
@@ -23,16 +23,23 @@
    "os_release": "10.0.19045",
    "arch": "x64"
   },
-  "model_sha256_argument": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
-  "command": "node tools/models-run.js --bin <bin> --file <file> --label qwen3.5-4b --sha256 00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4 --kind family --id qwen3.5-4b --out <out> --golden-dir <golden-dir> --record --how <how>",
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label qwen3.5-4b --id qwen3.5-4b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 23, "finish_reason": "length", "excerpt_40": "Thinking Process: 1. **Analyze the Reque", "digest": "11adb183719a61da", "tokens": [
   ["a20d12c5",-0.001,[["a20d12c5",-0.001],["b344d80e",-7.8413],["aa3b1760",-9.0405],["6b86b273",-9.5879],["7ed41c12",-9.9118]]],
@@ -60,31 +67,31 @@
   ["fe0663fd",0,[["fe0663fd",0],["3cb87e3a",-14.8757],["2c16f3ca",-17.557],["b9776d7d",-18.2138],["7de598b3",-18.7693]]],
   ["3cb87e3a",0,[["3cb87e3a",0],["bd08022e",-16.6069],["59dccd01",-16.928],["4a21c314",-17.1071],["b1517a3c",-17.2073]]]
  ]},
- {"id": "code", "prompt_tokens": 22, "finish_reason": "length", "excerpt_40": "The user wants a Python function to calc", "digest": "e95229bf2f9404f3", "tokens": [
+ {"id": "code", "prompt_tokens": 22, "finish_reason": "length", "excerpt_40": "The user wants a Python function that re", "digest": "368589cda18d5e07", "tokens": [
   ["b344d80e",-0.4274,[["b344d80e",-0.4274],["86e1de74",-1.7455],["a83dd0cc",-2.387],["aa3b1760",-2.6993],["08f27188",-5.6396]]],
   ["16357692",-0.011,[["16357692",-0.011],["ac5b2b82",-5.0265],["0557e855",-5.6822],["3e7a7664",-7.942],["578bd76a",-9.0157]]],
   ["a627e351",-0.0101,[["a627e351",-0.0101],["a8bdfde1",-4.6075],["c40484fb",-10.1834],["276779d4",-11.8255],["81bc700a",-12.7642]]],
   ["7de598b3",-0.1236,[["7de598b3",-0.1236],["516f64fe",-2.1523],["b8e26396",-10.7221],["719a0adf",-14.3045],["84d0f765",-14.7966]]],
   ["b8e26396",-0.0096,[["b8e26396",-0.0096],["52d1fa15",-4.6572],["6035e85c",-9.8839],["0557e855",-13.4525],["16d32e33",-13.7816]]],
   ["52d1fa15",0,[["52d1fa15",0],["18329906",-15.2555],["9720b777",-16.4458],["5278bc4f",-16.9687],["78f9ac01",-17.0207]]],
-  ["84d0f765",-1.511,[["5278bc4f",-0.2494],["84d0f765",-1.511],["a3fa3964",-11.6047],["4c0c5b83",-13.9993],["d406acc5",-15.9277]]],
-  ["4c124beb",-0.5788,[["4c124beb",-0.5788],["46e64c07",-1.2841],["9a394265",-1.8515],["a1a8d409",-5.2725],["2360d101",-8.4551]]],
-  ["fe0663fd",-0.0001,[["fe0663fd",-0.0001],["ac5b2b82",-10.6358],["2e5f7696",-10.6974],["0557e855",-11.5083],["54434b59",-13.7243]]],
-  ["ac5b2b82",-0.0045,[["ac5b2b82",-0.0045],["54434b59",-5.422],["258ff223",-10.4011],["0557e855",-14.1527],["5e7744b1",-15.8212]]],
-  ["0762d36f",0,[["0762d36f",0],["a11d1f9c",-12.9672],["6bde0b83",-13.4442],["f94fd61d",-15.2996],["7cd2e817",-16.0868]]],
-  ["0557e855",0,[["0557e855",0],["5b39965a",-11.7933],["03660f2f",-11.9095],["57f6cb13",-12.3638],["c5c62b14",-14.9106]]],
-  ["57f6cb13",0,[["57f6cb13",0],["bf8904be",-14.2363],["f8ef6146",-15.5918],["00aba6f9",-15.8196],["12886f9d",-16.054]]],
-  ["cdb4ee2a",0,[["cdb4ee2a",0],["d03502c4",-10.8279],["8f6b9ac6",-11.9474],["5df179ea",-12.3128],["4f5a2ada",-12.5043]]],
-  ["ce05160d",-0.6354,[["ce05160d",-0.6354],["c4dff3e2",-1.1576],["2c16f3ca",-2.4257],["0f8c6817",-3.1324],["5a80367c",-4.5696]]],
-  ["2cd01b8b",-0.0001,[["2cd01b8b",-0.0001],["edc00d4d",-9.3347],["b4ec8dc5",-11.7687],["2825d64b",-13.2324],["920791a9",-13.3866]]],
-  ["b4ec8dc5",-0.0479,[["b4ec8dc5",-0.0479],["6861a450",-3.1266],["0d795562",-5.9649],["7de598b3",-8.184],["451d2d8e",-9.7693]]],
-  ["a124f0bb",-0.2406,[["a124f0bb",-0.2406],["75b15303",-1.55],["fcce15fd",-6.9873],["451d2d8e",-8.2741],["a2c05aff",-8.6441]]],
-  ["e7ac0786",-0.5261,[["e7ac0786",-0.5261],["84d0f765",-1.3141],["c4dff3e2",-1.9715],["a3fa3964",-7.2724],["0aa0076a",-7.8778]]],
-  ["75a11da4",-0.0132,[["75a11da4",-0.0132],["01ba4719",-4.3339],["6a3cf519",-14.9624],["1eb26573",-15.6144],["6b86b273",-16.57]]],
-  ["6b86b273",0,[["6b86b273",0],["d4735e3a",-16.8698],["5feceb66",-17.0397],["0e35f6e9",-17.6884],["f1b90184",-17.7533]]],
-  ["cdb4ee2a",0,[["cdb4ee2a",0],["2dff52cb",-16.2808],["c517a504",-16.4232],["3973e022",-16.5059],["3d9fc4bd",-17.674]]],
-  ["1c3d92f7",-0.9936,[["1c3d92f7",-0.9936],["a7abfe3b",-1.2069],["55f3db60",-1.2484],["995baf16",-3.8035],["b480a157",-4.3679]]],
-  ["6e7bc12c",-0.538,[["6e7bc12c",-0.538],["084d1b79",-1.0853],["2c98cc3e",-3.3979],["a29ea413",-3.6163],["3fee95da",-4.5776]]]
+  ["5278bc4f",-0.2494,[["5278bc4f",-0.2494],["84d0f765",-1.511],["a3fa3964",-11.6047],["4c0c5b83",-13.9993],["d406acc5",-15.9277]]],
+  ["d406acc5",-0.095,[["d406acc5",-0.095],["2a52cea1",-2.5315],["edd806ea",-4.5473],["77e1920b",-7.706],["80a5d67b",-10.3991]]],
+  ["fe0663fd",0,[["fe0663fd",0],["719a0adf",-12.7638],["ac5b2b82",-12.845],["7de598b3",-13.3499],["0557e855",-16.2673]]],
+  ["ac5b2b82",-0.0024,[["ac5b2b82",-0.0024],["54434b59",-6.0504],["258ff223",-12.2323],["36a9e7f1",-15.3585],["5e7744b1",-16.0394]]],
+  ["0762d36f",0,[["0762d36f",0],["a11d1f9c",-12.9008],["6bde0b83",-13.8493],["f94fd61d",-15.4224],["7cd2e817",-15.8179]]],
+  ["0557e855",0,[["0557e855",0],["5b39965a",-12.0981],["03660f2f",-12.4645],["57f6cb13",-12.4817],["c5c62b14",-15.2911]]],
+  ["57f6cb13",0,[["57f6cb13",0],["bf8904be",-14.7802],["f8ef6146",-15.095],["12886f9d",-16.0445],["00aba6f9",-16.1499]]],
+  ["cdb4ee2a",0,[["cdb4ee2a",0],["d03502c4",-10.9036],["4f5a2ada",-11.9163],["6a413b57",-13.0689],["8f6b9ac6",-13.1285]]],
+  ["c4dff3e2",-0.8933,[["c4dff3e2",-0.8933],["ce05160d",-0.9088],["2c16f3ca",-2.3301],["0f8c6817",-2.9875],["5a80367c",-3.7627]]],
+  ["4565eb49",-0.0094,[["4565eb49",-0.0094],["f1ac8aec",-4.7597],["c10bdee0",-7.3319],["77e1920b",-9.1706],["7003eb19",-10.468]]],
+  ["857ee154",-0.2138,[["857ee154",-0.2138],["51f05443",-1.8553],["77f0e4d1",-3.7733],["c9da28c4",-4.9734],["9080cf12",-5.9052]]],
+  ["7de598b3",-0.019,[["7de598b3",-0.019],["b4ec8dc5",-4.9682],["6861a450",-5.0542],["e7ac0786",-5.6909],["719a0adf",-6.4393]]],
+  ["265f9439",-0.2527,[["265f9439",-0.2527],["62da8117",-2.4416],["7cff2c31",-2.6947],["fec96035",-3.5254],["12031b85",-4.5369]]],
+  ["d03502c4",-0.1033,[["d03502c4",-0.1033],["20fb14ff",-3.1169],["2e5f7696",-3.614],["7cff2c31",-3.6475],["52d1fa15",-7.34]]],
+  ["59ce94d6",-0.7308,[["59ce94d6",-0.7308],["a9f4cbf3",-0.9685],["ef8a9351",-2.7324],["9a61564e",-2.8206],["d6b4d1bb",-5.1795]]],
+  ["50e09407",-0.1673,[["50e09407",-0.1673],["3973e022",-2.8228],["c0ec3c04",-3.0935],["834120a2",-4.1203],["cf941f00",-4.2967]]],
+  ["b744cddb",-0.0001,[["b744cddb",-0.0001],["948c208b",-10.4819],["6327366d",-11.8842],["18b39790",-12.5381],["e4069bc2",-12.7501]]],
+  ["7cff2c31",-0.3104,[["7cff2c31",-0.3104],["52d1fa15",-1.361],["20fb14ff",-4.5753],["7ff5e848",-9.7026],["7c3dd1e3",-10.097]]]
  ]},
  {"id": "pt", "prompt_tokens": 24, "finish_reason": "length", "excerpt_40": "We need to translate the Portuguese phra", "digest": "1f824779a03a7757", "tokens": [
   ["f3fe997b",-0.6778,[["f3fe997b",-0.6778],["16584052",-1.3759],["a20d12c5",-1.4471],["b344d80e",-5.6513],["aa3b1760",-8.4073]]],

@@ -2,8 +2,11 @@
 //! Everything is OWNER ONLY (`lan.rs::classify`: `/api/videogen` is `Kind::Manage`, loopback): a clip takes hours of the whole computer and
 //! a device of the network must not be able to start one.
 //!
-//! * `GET  /api/videogen/catalog`          the models (installed, installing, memory verdict, TIME verdict for the default clip, licence)
-//! * `GET  /api/videogen/estimate`         the same verdicts for a model, size, frames and steps (`?model=&size=&frames=&steps=&guidance=`)
+//! * `GET  /api/videogen/catalog`          the models (installed, installing, memory verdict, TIME verdict for the default clip, licence,
+//!   `min_size`, `sizes_small` and `size_marks`: the sizes below the smallest one that gives a picture, accepted with a warning)
+//! * `GET  /api/videogen/estimate`         the same verdicts for a model, size, frames and steps (`?model=&size=&frames=&steps=&guidance=`),
+//!   plus `size_warning` (a coded message or null). The job status (`generate`, `job`) carries the same `size_warning`, and the
+//!   `/v1/videos` object carries it in English as `warning`. A small size is never refused (owner, 2027-01-01).
 //! * `POST /api/videogen/install`          `{ "id" }` starts the folder download (job `videogen:<id>`, kind `videogen`)
 //! * `POST /api/videogen/delete`           `{ "id" }` removes `models/videogen/<id>` (refused while it generates or downloads)
 //! * `POST /api/videogen/notice`           the acceptable-use notice was read on this device
@@ -112,6 +115,9 @@ struct Inner {
     content_type: &'static str,
     id: u64,
     estimate: TimeVerdict,
+    /// the coded warning of a clip below the smallest size that gives a picture (`catalog::size_warning`), in English as well
+    size_warning: Option<String>,
+    size_warning_en: Option<String>,
 }
 
 pub struct Job {
@@ -137,7 +143,10 @@ fn current(port: u16) -> Option<Arc<Job>> {
 }
 
 impl Job {
-    fn new(req: &GenRequest, model: &str, estimate: TimeVerdict, scope: std::path::PathBuf) -> Arc<Job> {
+    fn new(req: &GenRequest, e: &VidEntry, estimate: TimeVerdict, scope: std::path::PathBuf) -> Arc<Job> {
+        let model = e.id;
+        let size_warning = catalog::size_warning(e, req.width, req.height);
+        let size_warning_en = size_warning.as_ref().map(|_| catalog::small_size_english(e, req.width, req.height));
         Arc::new(Job {
             scope,
             public_id: format!("video_{}", crate::history::HistoryStore::new_id()),
@@ -162,6 +171,8 @@ impl Job {
                 content_type: "",
                 id: JOB_IDS.fetch_add(1, Ordering::SeqCst),
                 estimate,
+                size_warning,
+                size_warning_en,
             }),
         })
     }
@@ -176,6 +187,11 @@ impl Job {
 
     fn model(&self) -> String {
         self.lock().model.clone()
+    }
+
+    /// The English words of the small-size warning of this job, for `/v1/videos` (`None` = the size gives a picture).
+    pub(crate) fn size_warning_english(&self) -> Option<String> {
+        self.lock().size_warning_en.clone()
     }
 
     fn progress(&self, p: Progress) {
@@ -219,7 +235,9 @@ impl Job {
         let active = matches!(g.state, "running" | "stopping");
         let frac = if g.state == "done" { 1.0 } else { verdict::fraction_done(&g.estimate, g.stage, g.step, g.steps) };
         let eta = if active { verdict::eta_ms(elapsed, frac) } else { None };
+        let size_warning = if catalog::size_plant(3) { None } else { g.size_warning.clone() };
         json!({
+            "size_warning": size_warning,
             "state": g.state, "stage": g.stage, "step": g.step, "steps": g.steps, "elapsed_ms": elapsed, "eta_ms": eta, "fraction": frac,
             "estimate_total_s": g.estimate.total_s.round() as u64, "error": g.error, "seed": g.seed, "model": g.model,
             "width": g.width, "height": g.height, "frames": g.frames, "fps": g.fps, "has_result": g.video.is_some(), "content_type": g.content_type, "extension": super::real::extension_of_mime(g.content_type), "job": g.id,
@@ -439,7 +457,8 @@ fn resolve(st: &AppState, field: &str) -> Result<&'static VidEntry, Bad> {
 /// The checks of a clip that depend on the model: size, frames, steps. Returns the numbers to use.
 fn check_clip(e: &VidEntry, size: Option<&str>, frames: Option<u32>, steps: Option<u32>) -> Result<(String, u32, u32, u32, u32), Bad> {
     let size = size.unwrap_or(e.default_size).to_string();
-    if !super::plant(2) && !e.sizes.contains(&size.as_str()) {
+    // a size below the smallest one that gives a picture (`sizes_small`) is accepted: the answer carries a warning, nothing is refused
+    if !super::plant(2) && !catalog::size_accepted(e, &size) {
         return Err(err_param(format!("This model makes videos of {}.", e.sizes.join(", "))));
     }
     let (w, h) = catalog::parse_size(&size).ok_or_else(|| err_param("`size` must be like \"640x352\"."))?;
@@ -501,9 +520,10 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         Some(n) => Some(n.clone()).filter(|n| !n.is_empty()),
     };
     let req = GenRequest { prompt: p.prompt.clone(), negative_prompt: negative, width: w, height: h, frames, steps, seed: p.seed.unwrap_or_else(random_seed), guidance, shift: e.shift, fps: e.fps, first_frame, sampler: p.sampler };
-    let (gf, _) = verdict::cpu_gflops();
-    let estimate = verdict::time_verdict(&verdict::work(e, w, h, frames, steps, uses_guidance(guidance)), gf);
-    let job = Job::new(&req, e.id, estimate, scope);
+    // the progress of the job is paced by the slow end of the estimate (the cautious one); the ETA follows the real elapsed time anyway
+    let (slow, _, _) = verdict::machine_speeds();
+    let estimate = verdict::time_verdict(&verdict::work(e, w, h, frames, steps, uses_guidance(guidance)), &slow);
+    let job = Job::new(&req, e, estimate, scope);
     register(st.port, job.clone()).map_err(|_| err_busy())?;
     let dir = catalog::folder_of(&st.paths.models, e.id);
     let out = super::out_for(st.port);
@@ -610,7 +630,7 @@ fn run(job: Arc<Job>, backend: Arc<dyn VideoBackend>, out: Arc<dyn super::VideoO
 
 fn entry_json(st: &Shared, e: &VidEntry, installing: bool, generating: bool) -> Value {
     let (g, source) = verdict::cpu_gflops();
-    json!({
+    let mut v = json!({
         "id": e.id, "name": e.name, "family": e.family, "license": e.license, "license_url": e.license_url, "license_note": e.license_note,
         "licence_confirmed": e.licence_confirmed, "downloadable": downloadable(e), "size": e.total_size(), "files": e.files.len(),
         "frames_default": e.frames_default, "frames_max": e.frames_max, "frames_step": e.arch.frames_per_latent, "fps": e.fps,
@@ -621,7 +641,13 @@ fn entry_json(st: &Shared, e: &VidEntry, installing: bool, generating: bool) -> 
         "fit": fit_json(e, st.port, e.default_size, e.frames_default),
         "time": verdict::time_json(e, e.default_size, e.frames_default, e.steps_default, e.guidance),
         "cpu_gflops": g.round() as u64, "cpu_gflops_source": source,
-    })
+    });
+    // a76: the smallest size that gives a picture, the sizes below it (accepted with a warning) and every accepted size with its mark.
+    // Added apart: the object above is already long for one `json!`.
+    v["min_size"] = json!(e.min_size);
+    v["sizes_small"] = json!(e.sizes_small);
+    v["size_marks"] = catalog::size_marks(e);
+    v
 }
 
 async fn catalog_route(State(st): State<Shared>, headers: HeaderMap) -> Json<Value> {
@@ -648,9 +674,10 @@ async fn estimate_route(State(st): State<Shared>, Query(q): Query<EstimateQuery>
         Some(m) => catalog::find_loose(m).ok_or_else(|| bad(StatusCode::NOT_FOUND, "err_vid_unknown", "That video model is not in the catalog.").api())?,
         None => catalog::find("wan2.2-ti2v-5b").ok_or_else(|| bad(StatusCode::NOT_FOUND, "err_vid_unknown", "That video model is not in the catalog.").api())?,
     };
-    let (size, _, _, frames, steps) = check_clip(e, q.size.as_deref(), q.frames, q.steps).map_err(Bad::api)?;
+    let (size, w, h, frames, steps) = check_clip(e, q.size.as_deref(), q.frames, q.steps).map_err(Bad::api)?;
     let guidance = q.guidance.unwrap_or(e.guidance);
-    Ok(Json(json!({ "time": verdict::time_json(e, &size, frames, steps, guidance), "fit": fit_json(e, st.port, &size, frames) })))
+    let size_warning = if catalog::size_plant(7) { None } else { catalog::size_warning(e, w, h) };
+    Ok(Json(json!({ "time": verdict::time_json(e, &size, frames, steps, guidance), "fit": fit_json(e, st.port, &size, frames), "size_warning": size_warning })))
 }
 
 #[derive(serde::Deserialize)]
@@ -723,7 +750,7 @@ async fn generate_route(State(st): State<Shared>, headers: HeaderMap, Json(b): J
 
 async fn job_route(State(st): State<Shared>, headers: HeaderMap) -> Json<Value> {
     let (_, scope) = device_of(&st, &headers);
-    Json(current_for(st.port, &scope).map(|j| j.status_json()).unwrap_or_else(|| json!({ "state": "idle", "stage": "", "step": 0, "steps": 0, "elapsed_ms": 0, "eta_ms": null, "fraction": 0.0, "error": null, "seed": null, "model": null, "has_result": false, "job": 0 })))
+    Json(current_for(st.port, &scope).map(|j| j.status_json()).unwrap_or_else(|| json!({ "state": "idle", "stage": "", "step": 0, "steps": 0, "elapsed_ms": 0, "eta_ms": null, "fraction": 0.0, "error": null, "seed": null, "model": null, "has_result": false, "job": 0, "size_warning": null })))
 }
 
 async fn cancel_route(State(st): State<Shared>, headers: HeaderMap) -> Json<Value> {

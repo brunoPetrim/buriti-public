@@ -1,0 +1,721 @@
+{
+ "schema": "buriti-ci-big/1",
+ "note": "Files of the manual workflow compare-llama-big (tools/ci-big.js plans and checks; tools/ci-compare-run.js runs one entry per job). Three groups: `whole` = a catalog file above the 5 GB the development laptop may run and small enough for a 16 GB Linux runner; `stretch` = 10.5 to 15 GB files that may or may not fit the RAM of the runner (only when named and the stretch box is ticked); `float` = a catalog file of any size with the F16 or BF16 file of the same model (12 GB or less), so that the error of each engine against the float model can be read (llama.cpp may never run a float file on the development laptop). Every file is pinned by the commit of its repository (`revision`), its size and its SHA-256; `catalog:<id>` files must equal src/catalog/data.json (tools/ci-big.test.js compares). The label F16 is used for every float file (tools/ci-compare-run.js judges a label that starts with F16 by the float bar); `format` says whether the file is F16 or BF16. An entry with a missing or malformed value (a FILL-IN) is refused by tools/ci-big.js and never reaches a runner. NOTHING here has run on a runner yet.",
+ "models": {
+  "big-qwen-sea-lion-v5-9b": {
+   "title": "Qwen-SEA-LION v5 9B (Q4_K_M, 5.78 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "qwen-sea-lion-v5-9b",
+   "arch": "qwen35",
+   "known": "cut of the first layers compared with b13526 (tokens 11 of 11, chat ids 3 of 3, same first choice 4 of 4); the whole file never ran",
+   "min_ram_gib": 12,
+   "limit_minutes": 75,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "Qwen-SEA-LION-v5-9B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-9B-GGUF/resolve/main/Qwen-SEA-LION-v5-9B-Q4_K_M.gguf",
+     "revision": "6f9870153062fd342795e235ea4ab1e4ece13833",
+     "bytes": 5780092064,
+     "sha256": "3195c10774580dc2ae8f0135b94bfefb0f4d0866d0aed797ad7837437783c107",
+     "source": "catalog:qwen-sea-lion-v5-9b; commit of aisingapore/Qwen-SEA-LION-v5-9B-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   }
+  },
+  "big-granite-4.2-8b": {
+   "title": "Granite 4.2 8B (Q4_K_M, 5.35 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "granite-4.2-8b",
+   "arch": "granite",
+   "known": "never compared; the 3B of the same family is proven against its BF16",
+   "min_ram_gib": 12,
+   "limit_minutes": 75,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "granite-4.2-8b-Q4_K_M.gguf",
+     "url": "https://huggingface.co/ibm-granite/granite-4.2-8b-GGUF/resolve/main/granite-4.2-8b-Q4_K_M.gguf",
+     "revision": "40810e10af3567962da08f06a982d795f4238bd5",
+     "bytes": 5347917952,
+     "sha256": "16a9369d0805f80b7377d25d87f937a90c05dc04ad79173a52001e42c9aab311",
+     "source": "catalog:granite-4.2-8b; commit of ibm-granite/granite-4.2-8b-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   }
+  },
+  "big-lfm2.5-8b-a1b": {
+   "title": "LFM2.5 8B-A1B (Q4_K_M, 5.16 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "lfm2.5-8b-a1b",
+   "arch": "lfm2moe",
+   "known": "never compared on a real file",
+   "min_ram_gib": 12,
+   "limit_minutes": 75,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "LFM2.5-8B-A1B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/main/LFM2.5-8B-A1B-Q4_K_M.gguf",
+     "revision": "49c14831707011e64d70b2ebd8462ba08d608434",
+     "bytes": 5155564768,
+     "sha256": "4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0",
+     "source": "catalog:lfm2.5-8b-a1b; commit of LiquidAI/LFM2.5-8B-A1B-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   }
+  },
+  "big-nemotron-bolt-e4b": {
+   "title": "Nemotron 3.5 Bolt E4B (Q4_K_M, 6.18 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "nemotron-bolt-e4b",
+   "arch": "gemma4",
+   "known": "never run; the E2B of the same family was compared with b12606",
+   "min_ram_gib": 12,
+   "limit_minutes": 75,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+     "revision": "f42033d1f1cbbb6c01610ee05d33644e7a611f49",
+     "bytes": 6180446624,
+     "sha256": "813360d24b7a366bd376f6ad479d4064d33c00568a9ca69eee514832f31f6514",
+     "source": "catalog:nemotron-bolt-e4b; commit of nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   }
+  },
+  "big-clef-flash": {
+   "title": "Clef-Flash 9B (Q4_K_M, 6.73 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "clef-flash",
+   "arch": "clef",
+   "known": "never compared; a decision model, not a chat model: whether llama.cpp b13683 loads the architecture is not known",
+   "min_ram_gib": 12,
+   "limit_minutes": 75,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "Clef-Flash-Q4_K_M.gguf",
+     "url": "https://huggingface.co/ggml-org/Clef-Flash-GGUF/resolve/main/Clef-Flash-Q4_K_M.gguf",
+     "revision": "c3d925454595d792d5333da8b35f3c09911f7568",
+     "bytes": 6732781824,
+     "sha256": "eef2968c238a80d49d340430f22410ea3db9934ad1c6fdb233a503cbf9a9b54e",
+     "source": "catalog:clef-flash; commit of ggml-org/Clef-Flash-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   }
+  },
+  "big-laguna-xs-2.1-iq1s": {
+   "title": "Laguna XS 2.1 (IQ1_S, 6.89 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "laguna-xs-2.1-iq1s",
+   "arch": "laguna",
+   "known": "compared with b12606 on the real file (first choice 3 of 4, largest 1.6 to 3.0, an IQ1_S file) and a cut with b13526",
+   "min_ram_gib": 12,
+   "limit_minutes": 75,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "IQ1_S"
+   ],
+   "files": {
+    "IQ1_S": {
+     "file": "Laguna-XS-2.1.i1-IQ1_S.gguf",
+     "url": "https://huggingface.co/mradermacher/Laguna-XS-2.1-i1-GGUF/resolve/main/Laguna-XS-2.1.i1-IQ1_S.gguf",
+     "revision": "930c33c2710bcfa8b603d1548f6ca99737e5a182",
+     "bytes": 6886374688,
+     "sha256": "54a50f9de7a661adac8c520c3962111f5d09c26f3725c4a15f20d10bb7a033e1",
+     "source": "catalog:laguna-xs-2.1-iq1s; commit of mradermacher/Laguna-XS-2.1-i1-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   }
+  },
+  "big-mellum2.1-12b-a2.5b": {
+   "title": "Mellum 2.1 12B-A2.5B Thinking (Q4_K_M, 8.07 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "mellum2.1-12b-a2.5b",
+   "arch": "mellum",
+   "known": "a 4-layer cut compared with b13683 (tokens 11 of 11, chat 3 of 3, first choice 4 of 4, largest 0.145)",
+   "min_ram_gib": 15,
+   "limit_minutes": 100,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "Mellum2.1-12B-A2.5B-Thinking-Q4_K_M.gguf",
+     "url": "https://huggingface.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF/resolve/main/Mellum2.1-12B-A2.5B-Thinking-Q4_K_M.gguf",
+     "revision": "42f68c5f53975b7b88bd6dca61161ae88dc3c149",
+     "bytes": 8071295264,
+     "sha256": "ecc4d5b8107fc219e23c494b2d107552137637b6c6002ee713e0ba8af7fa2755",
+     "source": "catalog:mellum2.1-12b-a2.5b; commit of JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   }
+  },
+  "big-minicpm5-15b-a2.5b": {
+   "title": "MiniCPM 5 15B-A2.5B (Q4_K_M, 9.12 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "minicpm5-15b-a2.5b",
+   "arch": "minicpm5_moe",
+   "known": "a 4-layer cut compared with b13683 (largest 0.405); the whole file answered in validate-models, own engine only",
+   "min_ram_gib": 15,
+   "limit_minutes": 100,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+     "revision": "b88a7997e986940c7c55bb6f584ff73d2322ae66",
+     "bytes": 9115883936,
+     "sha256": "658e7b698a9ad0a7bd061b9a676a48c5c6acc0cf8bb98e327d6b3c8b306cf523",
+     "source": "catalog:minicpm5-15b-a2.5b; commit of openbmb/MiniCPM5-15B-A2.5B-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   }
+  },
+  "big-clef-flash-q8": {
+   "title": "Clef-Flash 9B (Q8_0, 9.66 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "clef-flash-q8",
+   "arch": "clef",
+   "known": "never compared (see clef-flash)",
+   "min_ram_gib": 15,
+   "limit_minutes": 100,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q8_0"
+   ],
+   "files": {
+    "Q8_0": {
+     "file": "Clef-Flash-Q8_0.gguf",
+     "url": "https://huggingface.co/ggml-org/Clef-Flash-GGUF/resolve/main/Clef-Flash-Q8_0.gguf",
+     "revision": "c3d925454595d792d5333da8b35f3c09911f7568",
+     "bytes": 9657260288,
+     "sha256": "25f801e2a27610b0ccc0cb1558d7eda3d7a304e34e2c4a04e3079357ff7d906e",
+     "source": "catalog:clef-flash-q8; commit of ggml-org/Clef-Flash-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   },
+   "own_env": {
+    "BURITI_NO_REPACK": "1"
+   }
+  },
+  "big-qwen3.8-27b-q2": {
+   "title": "Qwen 3.8 27B (Q2_K_XL, 9.95 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "whole",
+   "catalog_id": "qwen3.8-27b-q2",
+   "arch": "qwen35",
+   "known": "a 2-layer cut of the family compared with b13526 (largest 0.006 to 0.019); the whole file never ran",
+   "min_ram_gib": 15,
+   "limit_minutes": 100,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q2_K_XL"
+   ],
+   "files": {
+    "Q2_K_XL": {
+     "file": "Qwen3.8-27B-UD-Q2_K_XL.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q2_K_XL.gguf",
+     "revision": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+     "bytes": 9948666784,
+     "sha256": "18f1187f38e7994b05c08cb45c674b90b7f17523687c83a4614fe493f7ea739d",
+     "source": "catalog:qwen3.8-27b-q2; commit of unsloth/Qwen3.8-27B-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   },
+   "own_env": {
+    "BURITI_NO_REPACK": "1"
+   }
+  },
+  "big-muse-glimmer-1.5-30b-iq2xs": {
+   "title": "Muse Glimmer 1.5 30B (IQ2_XS, 10.99 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "stretch",
+   "catalog_id": "muse-glimmer-1.5-30b-iq2xs",
+   "arch": "muse-glimmer",
+   "known": "a 12-layer cut compared with b13683 (largest 0.038 to 0.081); the whole file never ran",
+   "min_ram_gib": 15,
+   "limit_minutes": 130,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "IQ2_XS"
+   ],
+   "files": {
+    "IQ2_XS": {
+     "file": "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_XS.gguf",
+     "url": "https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/resolve/main/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_XS.gguf",
+     "revision": "910b6e20c9764098ef08b708df2e2be98a3c8394",
+     "bytes": 10989277440,
+     "sha256": "06ad2611f6118d314d478f52d9b99bc74e58e6185b6f7fe923e3d97ce81f9484",
+     "source": "catalog:muse-glimmer-1.5-30b-iq2xs; commit of ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   },
+   "own_env": {
+    "BURITI_NO_REPACK": "1"
+   }
+  },
+  "big-muse-glimmer-1.5-30b-iq3s": {
+   "title": "Muse Glimmer 1.5 30B (IQ3_S, 13.44 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "stretch",
+   "catalog_id": "muse-glimmer-1.5-30b-iq3s",
+   "arch": "muse-glimmer",
+   "known": "as the IQ2_XS file",
+   "min_ram_gib": 15,
+   "limit_minutes": 130,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "IQ3_S"
+   ],
+   "files": {
+    "IQ3_S": {
+     "file": "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_S.gguf",
+     "url": "https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/resolve/main/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_S.gguf",
+     "revision": "910b6e20c9764098ef08b708df2e2be98a3c8394",
+     "bytes": 13442362880,
+     "sha256": "646f88d3fc5837a5d1c2a5e698c26669c800ca3a693ad069301708849ea984a5",
+     "source": "catalog:muse-glimmer-1.5-30b-iq3s; commit of ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   },
+   "own_env": {
+    "BURITI_NO_REPACK": "1"
+   }
+  },
+  "big-gemma4-26b-a4b": {
+   "title": "Gemma 4 26B A4B Instruct (Q4_0, 14.44 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "stretch",
+   "catalog_id": "gemma4-26b-a4b",
+   "arch": "gemma4",
+   "known": "a 2-layer cut compared with b13526 (0.0003 to 0.0034); the whole file never ran",
+   "min_ram_gib": 15,
+   "limit_minutes": 130,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_0"
+   ],
+   "files": {
+    "Q4_0": {
+     "file": "gemma-4-26B_q4_0-it.gguf",
+     "url": "https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/main/gemma-4-26B_q4_0-it.gguf",
+     "revision": "d1c082be9cf3c8a514acf63b8761f4b41935842e",
+     "bytes": 14439363584,
+     "sha256": "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d",
+     "source": "catalog:gemma4-26b-a4b; commit of google/gemma-4-26B-A4B-it-qat-q4_0-gguf read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   },
+   "own_env": {
+    "BURITI_NO_REPACK": "1"
+   }
+  },
+  "big-lfm2.5-24b-a2b": {
+   "title": "LFM2.5 24B-A2B (Q4_K_M, 14.53 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "stretch",
+   "catalog_id": "lfm2.5-24b-a2b",
+   "arch": "lfm2moe",
+   "known": "never compared on a real file",
+   "min_ram_gib": 15,
+   "limit_minutes": 130,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "LFM2.5-24B-A2B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/LiquidAI/LFM2.5-24B-A2B-GGUF/resolve/main/LFM2.5-24B-A2B-Q4_K_M.gguf",
+     "revision": "d790f111166905bfb36a81e12a403701ac23a1ca",
+     "bytes": 14526258464,
+     "sha256": "d3334405b96228eb9908cdebb5c6194908f2da64282bda852afc3a3910c64e7d",
+     "source": "catalog:lfm2.5-24b-a2b; commit of LiquidAI/LFM2.5-24B-A2B-GGUF read from the Hugging Face API on 2027-01-01 (the file at that commit has this size and LFS SHA-256)"
+    }
+   },
+   "own_env": {
+    "BURITI_NO_REPACK": "1"
+   }
+  },
+  "float-sea-lion-v5-e2b": {
+   "title": "Gemma-SEA-LION v5 E2B (Q4_K_M against its F16 file, 9.31 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "float",
+   "catalog_id": "sea-lion-v5-e2b",
+   "arch": "gemma4",
+   "known": "the Q4_K_M was compared with b13683 (largest 0.53 to 2.19, no float control): the float control is what is missing",
+   "min_ram_gib": 12,
+   "limit_minutes": 110,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "float_variant": "F16",
+   "float_format": "F16",
+   "files": {
+    "Q4_K_M": {
+     "file": "Gemma-SEA-LION-v5-E2B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/aisingapore/Gemma-SEA-LION-v5-E2B-GGUF/resolve/main/Gemma-SEA-LION-v5-E2B-Q4_K_M.gguf",
+     "revision": "159dcc2fe2b9d998339dd36fc5721abe2f28c3a5",
+     "bytes": 3427875808,
+     "sha256": "f526c36f5df7733c3bc346ba19ca2b25c6a5d34bb972a8e200699d45504fd76e",
+     "source": "catalog:sea-lion-v5-e2b; commit of aisingapore/Gemma-SEA-LION-v5-E2B-GGUF read from the Hugging Face API on 2027-01-01"
+    },
+    "F16": {
+     "file": "Gemma-SEA-LION-v5-E2B-F16.gguf",
+     "url": "https://huggingface.co/aisingapore/Gemma-SEA-LION-v5-E2B-GGUF/resolve/main/Gemma-SEA-LION-v5-E2B-F16.gguf",
+     "revision": "159dcc2fe2b9d998339dd36fc5721abe2f28c3a5",
+     "bytes": 9311300576,
+     "sha256": "25e4033b8a16fed3db4f5a340480617773cce4dad1751f9022e17c7d001222c7",
+     "format": "F16",
+     "source": "hub:aisingapore/Gemma-SEA-LION-v5-E2B-GGUF; size and LFS SHA-256 from the Hugging Face tree API of that commit on 2027-01-01"
+    }
+   }
+  },
+  "float-gemma4-e2b": {
+   "title": "Gemma 4 E2B Instruct (Q4_K_M against its BF16 file, 9.31 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "float",
+   "catalog_id": "gemma4-e2b",
+   "arch": "gemma4",
+   "known": "the BF16 was compared once with b12606 on the laptop (largest 0.020 to 0.120); never with b13683",
+   "min_ram_gib": 12,
+   "limit_minutes": 110,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "float_variant": "F16",
+   "float_format": "BF16",
+   "files": {
+    "Q4_K_M": {
+     "file": "gemma-4-E2B-it-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf",
+     "revision": "0314792d7f1f7e229411f620751375812bb9faf2",
+     "bytes": 3106738272,
+     "sha256": "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
+     "source": "catalog:gemma4-e2b; commit of unsloth/gemma-4-E2B-it-GGUF read from the Hugging Face API on 2027-01-01"
+    },
+    "F16": {
+     "file": "gemma-4-E2B-it-BF16.gguf",
+     "url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-BF16.gguf",
+     "revision": "0314792d7f1f7e229411f620751375812bb9faf2",
+     "bytes": 9311305568,
+     "sha256": "1eafd61d010ce8ca09db38f370aadd64c6d792db269c365ad0d9ea2709701890",
+     "format": "BF16",
+     "source": "hub:unsloth/gemma-4-E2B-it-GGUF; size and LFS SHA-256 from the Hugging Face tree API of that commit on 2027-01-01"
+    }
+   }
+  },
+  "float-qwen3.5-4b": {
+   "title": "Qwen 3.5 4B (Q4_K_M against its BF16 file, 8.42 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "float",
+   "catalog_id": "qwen3.5-4b",
+   "arch": "qwen35",
+   "known": "native: true without a float control",
+   "min_ram_gib": 12,
+   "limit_minutes": 110,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "float_variant": "F16",
+   "float_format": "BF16",
+   "files": {
+    "Q4_K_M": {
+     "file": "Qwen3.5-4B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+     "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+     "bytes": 2740937888,
+     "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+     "source": "catalog:qwen3.5-4b; commit of unsloth/Qwen3.5-4B-GGUF read from the Hugging Face API on 2027-01-01"
+    },
+    "F16": {
+     "file": "Qwen3.5-4B-BF16.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-BF16.gguf",
+     "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+     "bytes": 8424393632,
+     "sha256": "9e6e2841a75f503ccb330831832fd7861266e187e0dbf149a954219ccb8c197a",
+     "format": "BF16",
+     "source": "hub:unsloth/Qwen3.5-4B-GGUF; size and LFS SHA-256 from the Hugging Face tree API of that commit on 2027-01-01"
+    }
+   }
+  },
+  "float-occ-4b": {
+   "title": "OCC 4B (Q4_K_M against its F16 file, 8.67 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "float",
+   "catalog_id": "occ-4b",
+   "arch": "qwen35",
+   "known": "native: true; tokens and chat ids only, no logit comparison recorded",
+   "min_ram_gib": 12,
+   "limit_minutes": 110,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "float_variant": "F16",
+   "float_format": "F16",
+   "files": {
+    "Q4_K_M": {
+     "file": "OCC-4B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/occ-ai/OCC-4B-GGUF/resolve/main/OCC-4B-Q4_K_M.gguf",
+     "revision": "76d4b2385b564ff9ad0e8d731902bab883934ff6",
+     "bytes": 2783446112,
+     "sha256": "75302914f86f3c480018bb1922cca83d5ac0630e10b4c99377110d4a48c5d023",
+     "source": "catalog:occ-4b; commit of occ-ai/OCC-4B-GGUF read from the Hugging Face API on 2027-01-01"
+    },
+    "F16": {
+     "file": "OCC-4B-F16.gguf",
+     "url": "https://huggingface.co/occ-ai/OCC-4B-GGUF/resolve/main/OCC-4B-F16.gguf",
+     "revision": "76d4b2385b564ff9ad0e8d731902bab883934ff6",
+     "bytes": 8665619552,
+     "sha256": "810f2c015dba0908740e6df1a84d98b8100fb6864c864f50a62e267358e84390",
+     "format": "F16",
+     "source": "hub:occ-ai/OCC-4B-GGUF; size and LFS SHA-256 from the Hugging Face tree API of that commit on 2027-01-01"
+    }
+   }
+  },
+  "float-nanbeige4.3-3b": {
+   "title": "Nanbeige4.3 3B (Q4_K_M against its BF16 file, 8.34 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "float",
+   "catalog_id": "nanbeige4.3-3b",
+   "arch": "nanbeige",
+   "known": "native: true without a float control",
+   "min_ram_gib": 12,
+   "limit_minutes": 110,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "float_variant": "F16",
+   "float_format": "BF16",
+   "files": {
+    "Q4_K_M": {
+     "file": "Nanbeige4.3-3B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/resolve/main/Nanbeige4.3-3B-Q4_K_M.gguf",
+     "revision": "fe50591c889c2beeb957f0bc39a9bec23783846f",
+     "bytes": 2793675360,
+     "sha256": "13e6af49c47760a4f05cb438ca6d0828ff351f937e9f3fd78ae87a54b23c67d8",
+     "source": "catalog:nanbeige4.3-3b; commit of Nanbeige/Nanbeige4.3-3B-GGUF read from the Hugging Face API on 2027-01-01"
+    },
+    "F16": {
+     "file": "Nanbeige4.3-3B-BF16.gguf",
+     "url": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/resolve/main/Nanbeige4.3-3B-BF16.gguf",
+     "revision": "fe50591c889c2beeb957f0bc39a9bec23783846f",
+     "bytes": 8343845472,
+     "sha256": "dabbb25b4fb947d991e4a2071fe89216ac7784f0bd6f4058ea75ca8874db350b",
+     "format": "BF16",
+     "source": "hub:Nanbeige/Nanbeige4.3-3B-GGUF; size and LFS SHA-256 from the Hugging Face tree API of that commit on 2027-01-01"
+    }
+   }
+  },
+  "float-sea-lion-v4-4b": {
+   "title": "Gemma-SEA-LION v4 4B (Q4_K_M against its F16 file, 7.77 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "float",
+   "catalog_id": "sea-lion-v4-4b",
+   "arch": "gemma3",
+   "known": "native: true without a float control",
+   "min_ram_gib": 12,
+   "limit_minutes": 110,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "float_variant": "F16",
+   "float_format": "F16",
+   "files": {
+    "Q4_K_M": {
+     "file": "Gemma-SEA-LION-v4-4B-VL-Q4_K_M.gguf",
+     "url": "https://huggingface.co/aisingapore/Gemma-SEA-LION-v4-4B-VL-GGUF/resolve/main/Gemma-SEA-LION-v4-4B-VL-Q4_K_M.gguf",
+     "revision": "59f4fedcdc39816d22108b44036e02449e62e2ce",
+     "bytes": 2489894176,
+     "sha256": "9a103dc33586307001b672fec36e47e406009bd3bc64c4e1f3bb217630feb628",
+     "source": "catalog:sea-lion-v4-4b; commit of aisingapore/Gemma-SEA-LION-v4-4B-VL-GGUF read from the Hugging Face API on 2027-01-01"
+    },
+    "F16": {
+     "file": "Gemma-SEA-LION-v4-4B-VL-F16.gguf",
+     "url": "https://huggingface.co/aisingapore/Gemma-SEA-LION-v4-4B-VL-GGUF/resolve/main/Gemma-SEA-LION-v4-4B-VL-F16.gguf",
+     "revision": "59f4fedcdc39816d22108b44036e02449e62e2ce",
+     "bytes": 7767803936,
+     "sha256": "f486eb939c532077f6d6899fd4a608b7691ee2c7595db038c5b5ca28324085d7",
+     "format": "F16",
+     "source": "hub:aisingapore/Gemma-SEA-LION-v4-4B-VL-GGUF; size and LFS SHA-256 from the Hugging Face tree API of that commit on 2027-01-01"
+    }
+   }
+  },
+  "float-nemotron-3-nano-4b": {
+   "title": "Nemotron 3 Nano 4B (Q4_K_M against its BF16 file, 7.96 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "float",
+   "catalog_id": "nemotron-3-nano-4b",
+   "arch": "nemotron_h",
+   "known": "native: true without a float control; the float file is another converter's (unsloth), the quantized one is NVIDIA's",
+   "min_ram_gib": 12,
+   "limit_minutes": 110,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "float_variant": "F16",
+   "float_format": "BF16",
+   "files": {
+    "Q4_K_M": {
+     "file": "NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF/resolve/main/NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf",
+     "revision": "ba223d14e45525f7fae81db77ea8cabeb2fc6c25",
+     "bytes": 2837072864,
+     "sha256": "be5d9a656a51922f24f1f09a759cebb694e1f5d9728bf0ef9f8c972c5a0b5ef2",
+     "source": "catalog:nemotron-3-nano-4b; commit of nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF read from the Hugging Face API on 2027-01-01"
+    },
+    "F16": {
+     "file": "NVIDIA-Nemotron-3-Nano-4B-BF16.gguf",
+     "url": "https://huggingface.co/unsloth/NVIDIA-Nemotron-3-Nano-4B-GGUF/resolve/main/NVIDIA-Nemotron-3-Nano-4B-BF16.gguf",
+     "revision": "8e81be55c5aa3d63bb82b6ceec62d50805d9e1bb",
+     "bytes": 7957647392,
+     "sha256": "d830bc715fe0f307c8cc70f2e28b60541ce7533bb84b68306148439230c13cf2",
+     "format": "BF16",
+     "source": "hub:unsloth/NVIDIA-Nemotron-3-Nano-4B-GGUF; size and LFS SHA-256 from the Hugging Face tree API of that commit on 2027-01-01"
+    }
+   }
+  },
+  "float-hy-mt3-1.8b": {
+   "title": "Hy-MT3 1.8B (Q4_K_M against its F16 file, 3.59 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "float",
+   "catalog_id": "hy-mt3-1.8b",
+   "arch": "hunyuan-dense",
+   "known": "native: true without a float control; the float file is another converter's (mradermacher), the quantized one is Tencent's",
+   "min_ram_gib": 12,
+   "limit_minutes": 110,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "float_variant": "F16",
+   "float_format": "F16",
+   "files": {
+    "Q4_K_M": {
+     "file": "Hy-MT3-1.8B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf",
+     "revision": "02969629feae5b30a9c084179517a5de188f8862",
+     "bytes": 1348432160,
+     "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+     "source": "catalog:hy-mt3-1.8b; commit of tencent/Hy-MT3-1.8B-GGUF read from the Hugging Face API on 2027-01-01"
+    },
+    "F16": {
+     "file": "Hy-MT3-1.8B.f16.gguf",
+     "url": "https://huggingface.co/mradermacher/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B.f16.gguf",
+     "revision": "6b6982b3dedf8f2c44dd77459dac2b2c40d225b7",
+     "bytes": 3587535424,
+     "sha256": "0b8788407658364062891000ed7e57f6918384a3bf79abf1ecd90d55f077f84a",
+     "format": "F16",
+     "source": "hub:mradermacher/Hy-MT3-1.8B-GGUF; size and LFS SHA-256 from the Hugging Face tree API of that commit on 2027-01-01"
+    }
+   }
+  },
+  "float-afrislm-2b": {
+   "title": "TranslatePsy-AfriSLM 2B (Q4_K_M against its F16 file, 4.79 GB)",
+   "suite": "big",
+   "kind": "chat",
+   "group": "float",
+   "catalog_id": "afrislm-2b",
+   "arch": "qwen35",
+   "known": "native: true without a float control; the float file is another converter's (mradermacher); its chat template may differ from the qvac file: read the chat ids of the float file before the ratio",
+   "min_ram_gib": 12,
+   "limit_minutes": 110,
+   "llama_ready_ms": 1200000,
+   "own_ready_ms": 1800000,
+   "default_variants": [
+    "Q4_K_M"
+   ],
+   "float_variant": "F16",
+   "float_format": "F16",
+   "files": {
+    "Q4_K_M": {
+     "file": "TranslatePsy-AfriSLM-2B-Q4_K_M-imat.gguf",
+     "url": "https://huggingface.co/qvac/TranslatePsy-AfriSLM-2B-Q4-GGUF/resolve/main/TranslatePsy-AfriSLM-2B-Q4_K_M-imat.gguf",
+     "revision": "9bcceadebbcc5d36bba9f7f02141300a95ae8d04",
+     "bytes": 1560461376,
+     "sha256": "fc2a80532e58e0655efd9e68c5b7cb2c4373222e736bcc88de648502a4e30361",
+     "source": "catalog:afrislm-2b; commit of qvac/TranslatePsy-AfriSLM-2B-Q4-GGUF read from the Hugging Face API on 2027-01-01"
+    },
+    "F16": {
+     "file": "TranslatePsy-AfriSLM-2B.f16.gguf",
+     "url": "https://huggingface.co/mradermacher/TranslatePsy-AfriSLM-2B-GGUF/resolve/main/TranslatePsy-AfriSLM-2B.f16.gguf",
+     "revision": "6e5b1f382763296e5feed59e7e596fab0dedb166",
+     "bytes": 4792829312,
+     "sha256": "cd10110b5a6e98cb9cbeff619068f43d7c327f1fb30ef48bd485cd517e6fe7d7",
+     "format": "F16",
+     "source": "hub:mradermacher/TranslatePsy-AfriSLM-2B-GGUF; size and LFS SHA-256 from the Hugging Face tree API of that commit on 2027-01-01"
+    }
+   }
+  }
+ }
+}

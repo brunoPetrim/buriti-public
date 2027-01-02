@@ -14,7 +14,8 @@ const SRC = fs.readFileSync(path.join(WEB, "videogen-create.js"), "utf8").split(
 const INDEX = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
 const KEYS = require("./lib-i18n-en").english();
 // before the lead merges the round the new texts are only in the agent's NEW-I18N-KEYS.json
-{ const p = path.join(__dirname, "..", "..", "NEW-I18N-KEYS.json"); if (fs.existsSync(p)) for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(p, "utf8")))) if (!(k in KEYS)) KEYS[k] = v; }
+// (beside the checkout, or the file named by BURITI_NEW_I18N_KEYS)
+for (const p of [path.join(__dirname, "..", "..", "NEW-I18N-KEYS.json"), process.env.BURITI_NEW_I18N_KEYS].filter(Boolean)) { if (fs.existsSync(p)) for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(p, "utf8")))) if (!(k in KEYS) || p === process.env.BURITI_NEW_I18N_KEYS) KEYS[k] = v; }
 const tick = () => new Promise((r) => setImmediate(r));
 async function settle(n = 8) { for (let i = 0; i < n; i++) await tick(); }
 
@@ -64,6 +65,15 @@ const ENTRY = (o) => Object.assign({
 }, o || {});
 const CATALOG = (o) => Object.assign({ ready: true, busy: false, entries: [ENTRY()], steps_max: 50, prompt_max: 4000, seed_max: 9007199254740991, cpu_gflops: 80 }, o || {});
 const EST_OK = { seconds: 90, time_verdict: "ok", mem_mb: 6000, mem_verdict: "fits", free_mb: 10000 };
+// The fixtures above are written as the screen paints them; the fake server answers GET /videogen/estimate with the names the REAL server
+// sends (src/videogen/api.rs estimate_route and verdict.rs time_json: { time: { total_s, fast_total_s, class, ... }, fit: { verdict,
+// needed_mb, available_mb }, size_warning }). Before a76 the fake answered a field `estimate` of the catalog that the real server never had.
+const SERVER_CLASS = { ok: "minutes", slow: "hours", hopeless: "hopeless" };
+const asServer = (e, warn) => ({
+  time: { total_s: e.seconds, fast_total_s: e.fast_seconds != null ? e.fast_seconds : e.seconds, class: SERVER_CLASS[e.time_verdict] || e.time_verdict, lower_bound: false, words: "coded" },
+  fit: { verdict: e.mem_verdict, needed_mb: e.mem_mb, available_mb: e.free_mb },
+  size_warning: warn ? "coded warning" : null,
+});
 const IDLE = { state: "idle", stage: "", step: 0, steps: 0, elapsed_ms: 0, eta_ms: 0, error: null, seed: null, model: null, job: 0 };
 const job = (o) => Object.assign({ state: "running", stage: "text", step: 0, steps: 4, elapsed_ms: 1000, eta_ms: 0, error: null, seed: 777, model: "wan-test", job: 1, format: "mp4" }, o || {});
 
@@ -81,9 +91,11 @@ function boot(src, opts) {
     const body = init.body ? JSON.parse(init.body) : null;
     S.calls.push({ method, path: p, body });
     const base = p.split("?")[0];
-    if (base === "/videogen/catalog") {
-      if (p.includes("?")) { if (S.holdFirst && !S.held) { S.held = true; await S.holdFirst; } const e = Object.assign({}, S.catalog.entries[0], { estimate: typeof S.estimate === "function" ? S.estimate(p) : S.estimate }); return resp(200, Object.assign({}, S.catalog, { entries: [e] })); }
-      return resp(200, S.catalog);
+    if (base === "/videogen/catalog") return resp(200, S.catalog);
+    if (base === "/videogen/estimate") {
+      if (S.holdFirst && !S.held) { S.held = true; await S.holdFirst; }
+      const size = decodeURIComponent((/[?&]size=([^&]*)/.exec(p) || [])[1] || ""), en = S.catalog.entries.find((x) => p.includes("model=" + x.id + "&")) || S.catalog.entries[0];
+      return resp(200, asServer(typeof S.estimate === "function" ? S.estimate(p) : S.estimate, (en.sizes_small || []).includes(size)));
     }
     if (base === "/videogen/job") return resp(200, S.status);
     if (base === "/videogen/generate") { if (S.generateError) return resp(409, S.generateError); S.status = job(); return resp(200, S.status); }
@@ -153,7 +165,9 @@ const SCEN = {
     await p.type("vid-prompt", "A red kite");
     await p.type("vid-seconds", "2");
     assert.match(p.text("vid-frames-hint"), /33 frames/);
-    const asked = p.calls("/videogen/catalog?").pop().path;
+    assert.equal(p.calls("/videogen/catalog?").length, 0, "the catalog route has no estimate: it is never asked with a question");
+    const asked = p.calls("/videogen/estimate?").pop().path;
+    assert.match(asked, /guidance=5/, "the guidance goes along: above 1 it doubles the work");
     assert.match(asked, /model=wan-test/); assert.match(asked, /size=320x192/); assert.match(asked, /frames=33/); assert.match(asked, /steps=4/, "the estimate is asked for the current settings");
     await p.click("vid-go");
     const g = p.calls("/videogen/generate");
@@ -379,6 +393,71 @@ const SCEN = {
     assert.ok(!p.$("vid-exp").hidden, "the experimental note is shown");
     assert.ok(p.announced.some((m) => /Second video chosen/.test(m)));
   },
+  async serverNames(src) { // a76: the answer of the estimate route is read by the names the real server sends
+    const f = PURE(src);
+    const real = { time: { size: "480x256", frames: 9, steps: 30, tokens: 360, total_s: 4456, fast_total_s: 1374, class: "hours", gflops: 46, gflops_source: "calibrated", lower_bound: false, words: "x" }, fit: { verdict: "tight", needed_mb: 4700, available_mb: 5000, reason: "x" }, size_warning: null };
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(f.estOf(real))), { seconds: 4456, fast_seconds: 1374, time_verdict: "slow", mem_verdict: "tight", mem_mb: 4700, free_mb: 5000, small: false });
+    const cls = (c, s) => f.estOf({ time: { total_s: s == null ? 100 : s, class: c }, fit: {} }).time_verdict;
+    assert.deepStrictEqual([cls("minutes"), cls("hours"), cls("days"), cls("hopeless"), cls("nonsense"), cls("minutes", 0)], ["ok", "slow", "hopeless", "hopeless", "unknown", "unknown"]);
+    assert.equal(f.estOf({ time: { total_s: 50, fast_total_s: 50, class: "minutes" } }).fast_seconds, null, "no range when both ends are the same");
+    assert.equal(f.estOf({ time: { total_s: 50, fast_total_s: 90, class: "minutes" } }).fast_seconds, null, "the fast end is never above the slow one");
+    assert.equal(f.estOf({ time: { total_s: 50, class: "minutes" }, size_warning: "w" }).small, true);
+    assert.equal(f.estOf(null), null); assert.equal(f.estOf({ entries: [] }), null, "an answer without a time is no estimate");
+    assert.equal(f.itemSize({ width: 480, height: 256 }), "480x256"); assert.equal(f.itemSize({ size: "640x352" }), "640x352"); assert.equal(f.itemSize({}), "");
+    // on the page: the range is written as "A to B" and the slow end decides the confirmation
+    const p = await boot0(src, { server: { estimate: { seconds: 4456, fast_seconds: 1374, time_verdict: "slow", mem_verdict: "fits", mem_mb: 4700, free_mb: 9000 } } });
+    assert.match(p.text("vid-verdict-time"), /Estimated time: about 23 minutes to 74 minutes\. That is slow on this computer/);
+    await p.type("vid-prompt", "x"); await p.click("vid-go");
+    assert.ok(!p.$("vid-confirm").hidden, "74 minutes asks first");
+    assert.match(p.text("vid-confirm-t"), /about 23 minutes to 74 minutes/);
+    // a kept clip is asked from the route the server has, under the id of its recipe, and its size is read from width and height
+    const g = { keep_videos: true, cap_mb: 500, used_bytes: 9, notice_ack: true, items: [{ id: "a1b2c3d4e5f60718", created: 1, prompt: "p", negative: null, seed: 5, steps: 4, guidance: 5, model: "wan-test", width: 480, height: 272, frames: 17, fps: 16, engine: "0.9.13", has_video: true, bytes: 9, content_type: "image/webp", from_picture: false }] };
+    const q = await boot0(src, { server: { gallery: g, resultType: "image/webp" } });
+    assert.match(q.text("vid-gal-a1b2c3d4e5f60718"), /480 x 272/, "the size of the recipe is shown");
+    await q.click("vid-gal-play-a1b2c3d4e5f60718");
+    assert.equal(q.calls("/videogen/result?id=a1b2c3d4e5f60718").length, 1, "the kept clip comes from the result route");
+    assert.equal(q.S.calls.filter((c) => /^no route/.test(c.path)).length, 0);
+    assert.ok(!q.S.calls.some((c) => c.path.startsWith("/videogen/gallery/video")), "a route the server does not have is not asked");
+    await q.click("vid-gal-use-a1b2c3d4e5f60718");
+    assert.equal(q.$("vid-size").value, "480x272", "the recipe puts its size back");
+  },
+  async smallSizes(src) { // a76: sizes below the minimum are offered, marked in the list and warned about BEFORE the start; nothing is refused
+    const f = PURE(src);
+    const wan = { sizes: ["480x256", "640x352"], sizes_small: ["160x96", "320x192"], min_size: "480x256", default_size: "480x256", size_marks: [{ size: "160x96", below_min: true }, { size: "320x192", below_min: true }, { size: "480x256", below_min: false }, { size: "640x352", below_min: false }] };
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(f.sizeList(wan))), [{ size: "480x256", small: false }, { size: "640x352", small: false }, { size: "160x96", small: true }, { size: "320x192", small: true }], "the sizes that give a picture come first");
+    assert.ok(f.isSmallSize(wan, "160x96") && f.isSmallSize(wan, "320x192") && !f.isSmallSize(wan, "480x256") && !f.isSmallSize(wan, "832x480"));
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(f.sizeList({ sizes: ["64x32"] }))), [{ size: "64x32", small: false }], "a catalog of before a76 has no small sizes");
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(f.sizeList({ sizes: ["64x32"], sizes_small: ["32x32"] }))), [{ size: "64x32", small: false }, { size: "32x32", small: true }], "without marks the small list itself says so");
+    assert.equal(f.sizeList(null).length, 0);
+    const cat = CATALOG({ entries: [ENTRY(Object.assign({}, wan, { frames_default: 9, fps: 24 }))] });
+    const p = await boot0(src, { server: { catalog: cat } });
+    const opts = p.$("vid-size").children.map((o) => [o.getAttribute("value"), o.textContent]);
+    assert.deepStrictEqual(opts.map((o) => o[0]), ["480x256", "640x352", "160x96", "320x192"]);
+    assert.equal(opts[0][1], "480 x 256"); assert.match(opts[2][1], /160 x 96 .*(tiles|no picture)/i, "the small size says so in the list: " + opts[2][1]);
+    assert.equal(p.$("vid-size").value, "480x256", "the default is a size that gives a picture");
+    assert.ok(p.$("vid-small").hidden, "no warning at a size that gives a picture");
+    const before = p.announced.length;
+    p.$("vid-size").value = "160x96"; p.$("vid-size").onchange(); await settle(); await p.flushTimers();
+    assert.ok(!p.$("vid-small").hidden, "the warning is shown as soon as the small size is chosen, before anything starts");
+    assert.match(p.text("vid-small"), /160 x 96/); assert.match(p.text("vid-small"), /480 x 256/); assert.match(p.text("vid-small"), /repeated tiles/);
+    assert.equal(p.announced.slice(before).filter((m) => /repeated tiles/.test(m)).length, 1, "announced once");
+    for (let i = 0; i < 4; i++) await p.advance();
+    p.ctx.vidRelang(); await settle(); // the page repaints its texts (a change of language)
+    assert.ok(!p.$("vid-small").hidden && /repeated tiles/.test(p.text("vid-small")), "the warning is still there after a repaint");
+    assert.match(p.$("vid-size").children[2].textContent, /160 x 96 .*(tiles|no picture)/i, "and so is the mark in the list");
+    assert.equal(p.announced.slice(before).filter((m) => /repeated tiles/.test(m)).length, 1, "not announced again on a repaint");
+    assert.match(p.calls("/videogen/estimate?").pop().path, /size=160x96/);
+    // nothing is refused: the clip starts, with the small size in the request
+    await p.type("vid-prompt", "a test"); await p.click("vid-go");
+    const g = p.calls("/videogen/generate");
+    assert.equal(g.length, 1, "the small size is not refused by the page"); assert.equal(g[0].body.size, "160x96");
+    // back at a size that gives a picture the warning goes away
+    const q = await boot0(src, { server: { catalog: cat } });
+    q.$("vid-size").value = "320x192"; q.$("vid-size").onchange(); await settle();
+    assert.ok(!q.$("vid-small").hidden);
+    q.$("vid-size").value = "640x352"; q.$("vid-size").onchange(); await settle();
+    assert.ok(q.$("vid-small").hidden && q.text("vid-small") === "");
+  },
 };
 for (const [name, fn] of Object.entries(SCEN)) test("scenario " + name + " on the real code", async () => { await fn(SRC); });
 
@@ -444,6 +523,20 @@ const PLANTS = [
   ["negative prompt not prefilled", "if (userChange || !NEG_DIRTY) { P.neg.value = defaultNegative(e); NEG_DIRTY = false; }", ""],
   ["reset does nothing", "P.neg.value = defaultNegative(selected()); NEG_DIRTY = false; paintNeg();", "paintNeg();"],
   ["recipe forgets the negative prompt", 'P.neg.value = it.negative || ""; NEG_DIRTY = true; paintNeg();', ""],
+  ["a76: the estimate is asked from the catalog route again", 'await api("/videogen/estimate?model="', 'await api("/videogen/catalog?model="'],
+  ["a76: the time class of the server is not read", 'cls === "hours" ? "slow"', 'cls === "slow" ? "slow"'],
+  ["a76: days are not hopeless", 'cls === "days" || cls === "hopeless" ? "hopeless"', 'cls === "hopeless" ? "hopeless"'],
+  ["a76: the memory names of the server are not read", "mem_mb: fit.needed_mb != null ? Number(fit.needed_mb) : null", "mem_mb: fit.mem_mb != null ? Number(fit.mem_mb) : null"],
+  ["a76: the range is not shown", "return a === b ? b : T(\"vid_dur_range\", { a, b });", "return b;"],
+  ["a76: the guidance is not part of the question", '(g == null ? "" : "&guidance=" + g)', '""'],
+  ["a76: the small sizes are not offered", "const normal = (e.sizes || []).map(String), small = (e.sizes_small || []).map(String)", "const normal = (e.sizes || []).map(String), small = [].map(String)"],
+  ["a76: the small sizes are not marked in the list", 'x.small ? T("vid_size_small_opt", { size: sizeLabel(x.size) }) : sizeLabel(x.size)', "sizeLabel(x.size)"],
+  ["a76: no warning for a small size", "P.small.hidden = !small;", "P.small.hidden = true;"],
+  ["a76: the warning is announced on every repaint", "if (small && byUser && !was) announce(text);", "if (small) announce(text);"],
+  ["a76: the warning is never announced", "if (small && byUser && !was) announce(text);", ""],
+  ["a76: the warning stays at a good size", 'const e = selected(), small = !!e && isSmallSize(e, P.size.value);', 'const e = selected(), small = !!e && (isSmallSize(e, P.size.value) || !P.small.hidden);'],
+  ["a76: the kept clip is asked from a route that does not exist", 'await showResult("/videogen/result?id=" + encodeURIComponent(it.id), formatOf(it.content_type, it.format));', 'await showResult("/videogen/gallery/video?id=" + encodeURIComponent(it.id), it.format);'],
+  ["a76: the size of a recipe is not read from width and height", 'it && it.width > 0 && it.height > 0 ? it.width + "x" + it.height : ""', '""'],
   ["again drops the seed", 'P.seed.value = sameSeed && it.seed != null ? String(it.seed) : "";', 'P.seed.value = "";'],
 ];
 for (const [name, from, to] of PLANTS) {

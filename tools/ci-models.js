@@ -6,6 +6,12 @@
 //   node tools/ci-models.js entry <id>       url, SHA-256, file and size of a family model, from src/catalog/data.json (tab separated);
 //                                            exit 3 with a message when the entry or its hash is missing: the workflow then SKIPS.
 //   node tools/ci-models.js format <label>   the same for one quantization format of tools/fixtures/models/formats.json
+//   node tools/ci-models.js sampler          which golden files were recorded with which sampler setting (round a76), and which old ones
+//                                            provably hold the plain first choice already
+//   node tools/ci-models.js adopt <new.json> <second.json> [--write] [--golden-dir <dir>]
+//                                            a new recording replaces the old file only when a second run reproduces it (see adoptCommand)
+//   node tools/ci-models.js regold-list [--golden-dir <dir>] <dir> [<dir> ...]
+//                                            the golden files and where each model file is on this disk (tab separated; see regoldList)
 //   node tools/ci-models.js check            tables against src/catalog/data.json, goldens against the tables, the workflow against the CI rules
 //   node tools/ci-models.js --self-test      planted-bug proofs of the comparison and of the checks
 //
@@ -18,6 +24,16 @@
 // (the HTTP API does not return token ids; two different ids with the same bytes are not told apart, which cannot change a verdict in
 // practice). The golden keeps no model text except a 40-character excerpt.
 // A mismatch is a FINDING, never hidden and never an automatic failure: float summation order can differ between CPUs.
+//
+// THE SAMPLER SETTING (round a76, 2027-01-01). Temperature 0 is not "the raw first choice" on the chat route of the own engine: its
+// default applies a repeat penalty of 1.05 to every distinct token of the last 64 (prompt included) BEFORE the pick (src/native/mod.rs,
+// `generate` and `apply_penalties`), while the log-probabilities it reports are the raw ones. So an old recording can hold a token that is
+// not the top of its own list, and two machines can part there with a NEGATIVE raw gap, which the rule of the alternates refuses.
+// Since round a76 the recorder, validate-models and the "Help us" battery all send the fields `sampler_request` of prompts.json
+// ({ repeat_penalty: 1, frequency_penalty: 0, presence_penalty: 0 }: fields the /v1 route already had), which makes the pick the plain
+// argmax of the raw logits. A golden says how it was recorded in `settings.sampler` ("plain"; a file without it is an old recording,
+// "default"), a run in `sampler`. A golden and a run of different settings are NEVER compared: the verdict is the named state
+// VERDICT_OLD ("recorded with the old setting, not compared"), not a difference. The same rule is in src/helpme/golden.rs (`old_recording`).
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -29,6 +45,23 @@ const SCHEMA_CONVERT = "buriti-model-convert/1";
 const FIXTURES = path.join(__dirname, "fixtures", "models");
 const OSES = { "ubuntu-latest": "Linux x86-64 (AVX2)", "ubuntu-24.04-arm": "Linux ARM64 (NEON)", "macos-15": "macOS ARM64 (NEON)" };
 const TOP = 5;
+const SAMPLER_PLAIN = "plain"; // the plain first choice at every token
+const SAMPLER_OLD = "default"; // the chat default of the own engine (repeat penalty 1.05): every recording before round a76
+const PLAIN_REQUEST = { repeat_penalty: 1, frequency_penalty: 0, presence_penalty: 0 };
+const VERDICT_OLD = "recorded with the old setting, not compared";
+const VERDICT_RUN_OLD = "asked with the old setting, not compared";
+const samplerOfGolden = (g) => (g && g.settings && g.settings.sampler === SAMPLER_PLAIN ? SAMPLER_PLAIN : SAMPLER_OLD);
+const samplerOfRun = (r) => (r && r.sampler === SAMPLER_PLAIN ? SAMPLER_PLAIN : SAMPLER_OLD);
+// What a request of the 3 fixed prompts adds to its body, from prompts.json: { name, request }. A prompts file without `sampler` is the old setting.
+function samplerOfPrompts(p) {
+  if (!p || p.sampler !== SAMPLER_PLAIN) return { name: SAMPLER_OLD, request: {} };
+  const q = p.sampler_request;
+  if (!q || typeof q !== "object" || JSON.stringify(Object.keys(q).sort().map((k) => [k, q[k]])) !== JSON.stringify(Object.keys(PLAIN_REQUEST).sort().map((k) => [k, PLAIN_REQUEST[k]]))) throw new Error("prompts.json says sampler 'plain' but its sampler_request is not " + JSON.stringify(PLAIN_REQUEST));
+  return { name: SAMPLER_PLAIN, request: { ...q } };
+}
+// The first token of an answer that is NOT its own first choice (it is below the top of its own list of raw choices), or -1. With the
+// plain setting there is none; two choices with the same rounded number are a tie and pass; a key-only token has nothing to check.
+const notFirstChoice = (tokens) => normTokens(tokens).findIndex((t) => t && Array.isArray(t.top) && t.top.length > 0 && t.top[0][0] !== t.k && typeof t.lp === "number" && t.top[0][1] > t.lp);
 
 // One row per own-engine family: the smallest catalog entry that fits a 14 GB disk (every standard runner has 14 GB and the model is
 // deleted after its job). `def`: part of the default subset. `linux_only`: needs the Mistral input and is never started on macOS (7 GB RAM).
@@ -40,8 +73,21 @@ const FAMILIES = [
   { id: "llama3.2-1b", family: "Llama 3.x", def: true },
   { id: "gemma3-1b", family: "Gemma 3", def: true },
   { id: "starcoder2-3b", family: "StarCoder2", def: true },
+  // round a76: three base code models without a chat template, as StarCoder2 3B (the chat route writes plain text)
+  { id: "deepseek-coder-1.3b-base", family: "DeepSeek Coder 1.3B base (llama, BPE with no pre-tokenizer name)", def: false },
+  { id: "granite-3b-code-base", family: "Granite 3B Code base (llama, refact pre-tokenizer, biases)", def: false },
+  { id: "codegemma-2b", family: "CodeGemma 2B (gemma, the first Gemma: 8 query heads on 1 KV head)", def: false },
   { id: "phi-4-mini", family: "Phi-4-mini", def: true },
   { id: "aion-1.0-2.3b", family: "Aion 1.0 Instruct 2.3B (aion: the Qwen3 layer with sliding and full layers)", def: false },
+  // round a76: six architectures written from the llama.cpp source, experimental (synthetic models only, never compared on the real file, no recorded answer yet)
+  { id: "spark-x2.5-1.7b", family: "Spark-X2.5 1.7B (spark2_5: a gate per attention head, sliding and full layers with two rotary plans, exact GELU)", def: false },
+  { id: "spark-x2.5-4b", family: "Spark-X2.5 4B (spark2_5, 36 layers; 2.6 GB)", def: false },
+  { id: "k2-horizon-3.7b", family: "K2-Horizon 3.7B (k2-horizon: a dense layer with a group RMS norm; 3.2 GB: tight on the 7 GB macOS machine, as OLMoE)", def: false },
+  { id: "dfm-mimir-v1.8-mini", family: "DFM Mimir v1.8 Mini (hrm_text: low/high stacks in cycles, causal mode of llama.cpp)", def: false },
+  { id: "dfm-mimir-v1.8-1b", family: "DFM Mimir v1.8 1B (hrm_text, 128 cache slots over 32 layers)", def: false },
+  { id: "quark-150m", family: "Quark 150M (quark: value residual, convolution blended with sliding attention, ReLU squared)", def: false },
+  // 5 GB and about 10 GB of RAM: never on the 7 GB macOS machine
+  { id: "maple-preview-20b-a1b", family: "Maple preview 20B-A1B (maple: Qwen3-MoE layer, ternary experts, clamped SwiGLU, RoPE on sliding layers only; 5 GB, Linux only, input mistral_7b)", def: false, linux_only: true },
   { id: "granite-3.1-3b-moe", family: "Granite-MoE", def: true },
   { id: "olmoe-1b-7b", family: "OLMoE (4.2 GB: fits the disk; tight on the 7 GB macOS machine)", def: false },
   { id: "phi-3.5-mini", family: "Phi-3.5 mini", def: false },
@@ -222,6 +268,9 @@ function altProblems(golden, alt) {
   if (!str(alt.note)) bad.push("it has no note that says why it is accepted");
   if (!str(alt.machines) || !str(alt.source)) bad.push("it does not say which machines gave it (machines) and in which run or on which day (source)");
   if (!(typeof alt.threshold === "number" && alt.threshold > 0 && alt.threshold <= ALT_THRESHOLD_MAX)) bad.push("its threshold must be a number above 0 and at most " + ALT_THRESHOLD_MAX);
+  // an alternate is exact tokens of ONE sampler setting: in a file recorded with the plain first choice, one that does not say it was taken
+  // the same way is a leftover of the old recording (`adopt` moves those to stale_alternatives)
+  if (samplerOfGolden(golden) === SAMPLER_PLAIN && alt.sampler !== SAMPLER_PLAIN) bad.push("it was taken with the old sampler setting and the main answer was recorded again with the plain first choice");
   const ps = Array.isArray(alt.prompts) ? alt.prompts : [];
   if (!ps.length) bad.push("it lists no prompt");
   let differs = 0;
@@ -246,7 +295,24 @@ function altProblems(golden, alt) {
 const altPrompts = (golden, alt) => (golden.prompts || []).map((m) => { const p = alt.prompts.find((x) => x.id === m.id); return p ? { ...p, tokens: normTokens(p.tokens) } : m; });
 // The words of the report for a run that equals an alternate.
 const altWords = (c) => `same as the accepted answer for ${c.matched_family} (machines: ${c.family_machines}; from: ${c.family_source}; where it leaves the main answer the gap between the two choices is below ${c.family_threshold}; ${c.family_note})`;
+// A golden and a run of different sampler settings: the named state, with the facts, and NO prompt compared. null = compare.
+function samplerMismatch(golden, run) {
+  if (!golden) return null;
+  const gs = samplerOfGolden(golden), rs = samplerOfRun(run);
+  if (gs === rs) return null;
+  const verdict = gs === SAMPLER_OLD ? VERDICT_OLD : VERDICT_RUN_OLD;
+  return {
+    status: "not compared", verdict, golden_sampler: gs, run_sampler: rs,
+    golden_platform: (golden.recorded && golden.recorded.platform) || null, golden_date: (golden.recorded && golden.recorded.date) || null,
+    why: gs === SAMPLER_OLD
+      ? "the answer of this file was recorded with the chat default (a repeat penalty of 1.05 before the pick) and this run asked for the plain first choice at every token; the two can differ without any defect, so nothing is compared until the file is recorded again"
+      : "this file was recorded with the plain first choice and this run was made with the chat default (a repeat penalty of 1.05 before the pick): run it again with the current tools",
+    prompts: [],
+  };
+}
 function compareRun(golden, run, nTokens = 24) {
+  const sm = samplerMismatch(golden, run);
+  if (sm) return sm;
   const main = compareRunOne(golden, run, nTokens);
   if (!golden || !Array.isArray(golden.alternatives) || !golden.alternatives.length) return main;
   const refused = [];
@@ -379,6 +445,7 @@ function buildModelsSection(dir, phases = {}) {
     out.runs.push({
       kind: j.kind, label: j.label, variant: j.variant, file: j.file, size: j.size, sha256: j.sha256, platform: j.platform, arch: j.arch,
       // the first 8 lines of the engine, then the lines of the NEON attention diagnosis (BURITI_DIAG_NEON_ATTN), which come later in the log
+      sampler: samplerOfRun(j),
       cpu_path: [...new Set([...(j.engine_log || []).filter((l) => !/DIAG/.test(l)).slice(0, 8), ...(j.engine_log || []).filter((l) => !/DIAG/.test(l) && /NEON|repack|kernels|experimental|attention/i.test(l)).slice(0, 8), ...(j.engine_log || []).filter((l) => /DIAG/.test(l)).slice(0, 16)])].map((l) => cut(l, 400)),
       status: j.status, error: j.error ? cut(j.error, 300) : undefined,
       verdict: j.comparison ? j.comparison.verdict : "no comparison",
@@ -401,6 +468,7 @@ function buildModelsSection(dir, phases = {}) {
     diverges_late: out.runs.filter((r) => r.verdict === "diverges late").length,
     diverges_early: out.runs.filter((r) => r.verdict === "diverges early").length,
     no_golden: out.runs.filter((r) => r.verdict === "no golden").length,
+    old_setting: out.runs.filter((r) => r.verdict === VERDICT_OLD || r.verdict === VERDICT_RUN_OLD).length,
     failed: out.runs.filter((r) => r.status && r.status !== "ok").length,
   };
   return out;
@@ -422,7 +490,7 @@ function renderModelsMd(L, m) {
   L.push("A mismatch with the Windows goldens is a finding, not a failure (float summation order may differ between CPUs). Verdict: same = all prompts give the same 24 greedy tokens; diverges late = first different token in the second half; diverges early = in the first half.");
   if (m.status !== "measured") { L.push("- " + m.status); L.push(""); return; }
   const s = m.summary;
-  L.push(`- runs ${s.runs}: same ${s.same}, diverges late ${s.diverges_late}, diverges early ${s.diverges_early}, no golden ${s.no_golden}, could not run ${s.failed}`);
+  L.push(`- runs ${s.runs}: same ${s.same}, diverges late ${s.diverges_late}, diverges early ${s.diverges_early}, no golden ${s.no_golden}${s.old_setting ? ", NOT COMPARED because the recording or the run has the old sampler setting " + s.old_setting : ""}, could not run ${s.failed}`);
   const gc = m.golden_coverage;
   if (gc && gc.status === "measured") {
     for (const gs of gc.sets) {
@@ -437,6 +505,7 @@ function renderModelsMd(L, m) {
     L.push(`- file ${r.file}, ${r.size} bytes, SHA-256 ${r.sha256}; ${r.platform}/${r.arch}`);
     for (const l of r.cpu_path || []) L.push("- engine log: " + l);
     const c = r.comparison;
+    if (c && c.status === "not compared") L.push(`- ${c.verdict}: golden '${c.golden_sampler}'${c.golden_date ? " (" + c.golden_date + ")" : ""}, this run '${c.run_sampler}'; ${c.why}`);
     if (c && c.status === "compared") {
       if (c.matched_family) L.push(`- ${altWords(c)}; the main golden differs at position ${c.main_first_divergence}`);
       for (const x of c.refused_alternatives || []) L.push("- an alternate of this golden was REFUSED and never compared (" + x + ")");
@@ -446,7 +515,8 @@ function renderModelsMd(L, m) {
         if (p.error) { L.push(`  - ${p.prompt_id}: ${p.error}`); continue; }
         if (p.same) { L.push(`  - ${p.prompt_id}: same ${p.run_tokens} tokens, max |dlogprob| ${p.max_abs_dlogprob_before}`); continue; }
         L.push(`  - ${p.prompt_id}: diverges at position ${p.first_divergence} of ${p.golden_tokens}/${p.run_tokens}; top-1 ${p.top1_differs ? "differs" : "n/a"}; the run's token was rank ${p.run_token_rank_in_golden_top === null || p.run_token_rank_in_golden_top === undefined ? "outside the top 5" : p.run_token_rank_in_golden_top} in the golden (gap ${p.golden_gap_top1_to_run_token}); ${p.sampler_adjusted ? "tie: unknown (gap on raw logits; SAMPLER-ADJUSTED, gap " + p.tie_gap + ": an emitted token is not the raw top-1, so the raw gap cannot tell a tie from a real difference)" : p.near_tie ? "NEAR-TIE (gap " + p.tie_gap + ")" : "not a near-tie" + (p.tie_gap != null ? " (gap " + p.tie_gap + ")" : "")}; max |dlogprob| before ${p.max_abs_dlogprob_before}`);
-        if (p.run_keys) L.push(`  - ${p.prompt_id}: keys of this run (to record it as another accepted answer: node tools/ci-models.js alt): ${p.run_keys}`);
+        // short lines (at most KEYS_LINE_MAX characters), so that no cut of a CI notice takes a key away; `alt` takes one --keys per line
+        if (p.run_keys) for (const l of keysLines(r.sha256, p.prompt_id, p.run_keys.split(","))) L.push("  - " + l);
       }
     }
     L.push("- token digests (compare these between jobs): " + (r.digests || []).map((d) => `${d.prompt_id} ${d.digest} (${d.tokens} tokens, ${d.finish || "?"}, ${JSON.stringify(d.excerpt_40 || "")})`).join("; "));
@@ -470,6 +540,15 @@ function renderModelsMd(L, m) {
   L.push("Not covered:");
   for (const n of m.not_covered) L.push("- " + n);
   L.push("");
+}
+// The keys of a run as SHORT lines, `keys <first 12 of the file's SHA-256> <prompt> <part>/<parts>: k,k,...` (the same lines as
+// `keys_lines` of src/helpme/golden.rs): the short report of a CI job keeps 160 characters of a line of the model sections.
+const KEYS_LINE_MAX = 150, KEYS_PER_LINE = 12;
+function keysLines(sha, promptId, keys) {
+  const parts = Math.max(1, Math.ceil(keys.length / KEYS_PER_LINE));
+  const out = [];
+  for (let i = 0; i < keys.length; i += KEYS_PER_LINE) out.push(`keys ${String(sha || "").slice(0, 12)} ${promptId} ${i / KEYS_PER_LINE + 1}/${parts}: ${keys.slice(i, i + KEYS_PER_LINE).join(",")}`);
+  return out;
 }
 const phaseWhat = (p) => (p.startsWith("model_run") ? "the own engine on this machine: 3 prompts x 24 greedy tokens through /v1/chat/completions, compared with the Windows golden (validate-models)" : p === "batch_real" ? "new_arch_real on the real file: batch prefill == token by token (validate-models)" : p === "convert_run" ? "converter and quantizer outputs hashed (validate-models)" : null);
 
@@ -497,6 +576,8 @@ function checkAll(root = path.join(__dirname, "..")) {
     if (!/^[A-Za-z0-9_]+$/.test(f.label || "")) problems.push(`format ${f.label}: unsafe label`);
   }
   for (const l of DEFAULT_FORMATS) if (!fm.some((f) => f.label === l)) problems.push(`default format ${l} is not in formats.json`);
+  // the one place that says how the 3 prompts are asked: it must name the plain first choice and its exact request fields
+  try { if (samplerOfPrompts(optJson(path.join(root, "tools", "fixtures", "models", "prompts.json"))).name !== SAMPLER_PLAIN) problems.push("prompts.json does not ask for the plain first choice (sampler: plain)"); } catch (e) { problems.push("prompts.json: " + e.message); }
   let goldens = 0;
   // both golden sets are checked the same way (the f64 set was not checked before 2026-12-09)
   const gfiles = [];
@@ -513,6 +594,7 @@ function checkAll(root = path.join(__dirname, "..")) {
       if (!p.tokens || !p.tokens.length) problems.push(`${f}: prompt ${p.id} has no tokens`);
       if ((p.excerpt_40 || "").length > 40) problems.push(`${f}: excerpt longer than 40 characters`);
     }
+    problems.push(...checkSampler(f, g));
     // every other accepted answer keeps the rules of altProblems (a note, the machines, the source, a gap below its threshold)
     if (g.alternatives != null && !Array.isArray(g.alternatives)) problems.push(`${f}: alternatives is not a list`);
     for (const a of Array.isArray(g.alternatives) ? g.alternatives : []) for (const why of altProblems(g, a)) problems.push(`${f}: alternate '${(a && a.family) || "(no family)"}': ${why}`);
@@ -521,6 +603,23 @@ function checkAll(root = path.join(__dirname, "..")) {
   if (fs.existsSync(wf)) problems.push(...checkWorkflow(fs.readFileSync(wf, "utf8")));
   else problems.push("validate-models.yml does not exist");
   return { problems, goldens, families: FAMILIES.length, formats: fm.length };
+}
+// Round a76: a file that SAYS it holds the plain first choice must show it (every token is the top of its own list), must say that a
+// second run reproduced it (`reproduced`, written by `adopt`), and may not carry a setting this tool does not know. An old file (no
+// `settings.sampler`) is valid and is simply never compared; its leftovers after a new recording live in `stale_alternatives`.
+function checkSampler(f, g) {
+  const p = [];
+  const s = g.settings && g.settings.sampler;
+  if (s != null && s !== SAMPLER_PLAIN) p.push(`${f}: settings.sampler is '${String(s).slice(0, 20)}'; the only setting a file may name is '${SAMPLER_PLAIN}' (an old recording names none)`);
+  if (g.stale_alternatives != null && !Array.isArray(g.stale_alternatives)) p.push(`${f}: stale_alternatives is not a list`);
+  if (s !== SAMPLER_PLAIN) return p;
+  if (JSON.stringify(g.settings.sampler_request) !== JSON.stringify(PLAIN_REQUEST)) p.push(`${f}: marked plain, but settings.sampler_request is not ${JSON.stringify(PLAIN_REQUEST)}`);
+  for (const pr of g.prompts || []) {
+    const i = notFirstChoice(pr.tokens);
+    if (i >= 0) p.push(`${f}: marked plain, but token ${i} of prompt ${pr.id} is not the first of its own list of choices`);
+  }
+  if (!(g.reproduced && g.reproduced.same_tokens === true)) p.push(`${f}: marked plain, but it does not say that a second run reproduced it (node tools/ci-models.js adopt)`);
+  return p;
 }
 // D223 item 4: the provenance fields written by models-run.js --record. Old goldens do not have them and stay valid; when a field IS there it must be well formed.
 function checkProvenance(f, rec) {
@@ -597,16 +696,31 @@ function cli(argv) {
     for (const p of r.problems) console.log("PROBLEM " + p);
     return r.problems.length ? 1 : 0;
   }
+  if (cmd === "sampler") { const r = samplerCommand(argv.slice(1)); for (const l of r.lines) console.log(l); return r.code; }
+  if (cmd === "adopt") {
+    try { const r = adoptCommand(argv.slice(1)); for (const l of r.lines) console.log(l); return r.code; } catch (e) { console.error("refused: " + e.message); return 1; }
+  }
+  if (cmd === "regold-list") {
+    const rest = argv.slice(1);
+    const at = rest.indexOf("--golden-dir");
+    const gdir = at >= 0 ? rest.splice(at, 2)[1] : undefined;
+    for (const r of regoldList(rest, gdir || FIXTURES)) process.stdout.write([r.golden, r.label, r.id || "-", r.sampler, r.state, r.bytes, r.path || "-"].join("\t") + "\n");
+    return 0;
+  }
   if (cmd === "alt") {
     try { const r = altCommand(argv.slice(1)); for (const l of r.lines) console.log(l); return r.code; } catch (e) { console.error("refused: " + e.message); return 1; }
   }
   if (cmd === "--self-test") return selfTest();
-  console.error("usage: node tools/ci-models.js matrix | entry <id> | format <label> | check | alt <golden.json> ... | --self-test");
+  console.error("usage: node tools/ci-models.js matrix | entry <id> | format <label> | check | sampler | adopt <new.json> <second.json> [--write] | regold-list <dir>... | alt <golden.json> ... | --self-test");
   return 2;
 }
 
 // `node tools/ci-models.js alt <golden.json> --family <class> --machines <text> --source <run id or day> --note <why> --threshold <n>
-//        --prompt <id> --keys <k1,k2,...> [--prompt <id> --keys ...] [--write]`
+//        --prompt <id> --keys <k1,k2,...> [--keys <the next part>] [--prompt <id> --keys ...] [--write]`
+// A report prints the keys of a prompt on short lines ("keys <file> <prompt> 1/2: ..."): give one --keys per line, in order.
+// In a file recorded with the plain first choice the alternate is marked `"sampler": "plain"` (the keys must come from a run that asked
+// the same way: any report of the tools of round a76 or later). In an OLD recording the command still works and WARNS: the file is not
+// compared with any run until it is recorded again, and `adopt` will then move the alternate to stale_alternatives.
 // Adds another accepted answer to a golden file from the KEYS a report printed for a run that differs ("keys of this run"). Nothing is
 // invented here: the gap at the token where the keys leave the main answer is read from the main answer's own list of choices, and the
 // alternate is refused unless it passes altProblems. Without --write it only says what it would do. The file keeps its layout (the text
@@ -614,7 +728,7 @@ function cli(argv) {
 function altEntryText(alt) {
   const q = JSON.stringify;
   const ps = alt.prompts.map((p) => ` {"id": ${q(p.id)}, "tokens": ${q(p.tokens)}}`);
-  return ` {"family": ${q(alt.family)},\n  "machines": ${q(alt.machines)},\n  "source": ${q(alt.source)},\n  "threshold": ${q(alt.threshold)},\n  "note": ${q(alt.note)},\n  "prompts": [\n${ps.join(",\n")}\n ]}`;
+  return ` {"family": ${q(alt.family)},\n  "machines": ${q(alt.machines)},\n  "source": ${q(alt.source)},\n  "threshold": ${q(alt.threshold)},\n  "note": ${q(alt.note)},\n${alt.sampler != null ? `  "sampler": ${q(alt.sampler)},\n` : ""}  "prompts": [\n${ps.join(",\n")}\n ]}`;
 }
 function altInsert(raw, alt) {
   const crlf = /\r\n/.test(raw);
@@ -638,7 +752,7 @@ function altInsert(raw, alt) {
 function altCommand(argv) {
   const file = argv[0];
   if (!file || file.startsWith("--")) throw new Error("usage: alt <golden.json> --family .. --machines .. --source .. --note .. --threshold <n> --prompt <id> --keys <k1,k2,...> [--write]");
-  const alt = { family: "", machines: "", source: "", threshold: NaN, note: "", prompts: [] };
+  let alt = { family: "", machines: "", source: "", threshold: NaN, note: "", prompts: [] };
   let write = false;
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i], v = argv[i + 1];
@@ -649,16 +763,20 @@ function altCommand(argv) {
     else if (a === "--threshold") alt.threshold = Number(v);
     else if (a === "--prompt") alt.prompts.push({ id: v, tokens: [] });
     else if (a === "--keys") {
-      if (!alt.prompts.length || alt.prompts[alt.prompts.length - 1].tokens.length) throw new Error("--keys comes right after its --prompt");
+      if (!alt.prompts.length || argv[i - 2] === undefined || (argv[i - 3] !== "--prompt" && argv[i - 3] !== "--keys")) throw new Error("--keys comes right after its --prompt (or after the --keys of the part before it)");
       const keys = v.split(",").map((s) => s.trim()).filter(Boolean);
       if (!keys.length || keys.some((k) => !/^[0-9a-f]{8}$/.test(k))) throw new Error("--keys is a list of 8 hex digit token keys, as the report prints them");
-      alt.prompts[alt.prompts.length - 1].tokens = keys;
+      alt.prompts[alt.prompts.length - 1].tokens.push(...keys);
     } else throw new Error("unknown option " + a);
   }
   const raw = fs.readFileSync(file, "utf8");
-  const out = altInsert(raw, alt);
   const g = JSON.parse(raw);
   const lines = [];
+  const plain = samplerOfGolden(g) === SAMPLER_PLAIN;
+  // the mark goes before the prompts, where altEntryText writes it
+  if (plain) { const { prompts, ...head } = alt; alt = { ...head, sampler: SAMPLER_PLAIN, prompts }; }
+  else lines.push("WARNING: this file is an OLD recording (chat default, repeat penalty 1.05): no run is compared with it until it is recorded again with the plain first choice, and this alternate will then be moved to stale_alternatives");
+  const out = altInsert(raw, alt);
   for (const p of alt.prompts) {
     const m = g.prompts.find((x) => x.id === p.id);
     const c = compareTokens({ tokens: normTokens(m.tokens) }, { tokens: normTokens(p.tokens) });
@@ -667,6 +785,160 @@ function altCommand(argv) {
   if (write) { fs.writeFileSync(file, out); lines.push("written: " + path.basename(file) + " now has an accepted answer for '" + alt.family + "'"); }
   else lines.push("not written (add --write): the alternate passes the rules");
   return { code: 0, lines };
+}
+
+// ---------------------------------------------------------------- the sampler setting of the files, and a new recording taking the place of an old one
+const goldenFiles = (dir) => { try { return fs.readdirSync(dir).filter((x) => x.startsWith("golden-") && x.endsWith(".json")).sort(); } catch (_) { return []; } };
+// One golden as the sampler sees it. `holds_first_choices`: every token of every prompt is the top of its own list. `full`: no prompt
+// stopped before n_tokens. An OLD file with both is PROVABLY the plain answer of the machine that recorded it (the same tokens give the same
+// raw logits, and the plain pick is their top, step by step; the end of an answer that stopped early cannot be proved, the stop token is
+// not in the file): the new recording must then give the very same keys, which `adopt` reports.
+function samplerFacts(g) {
+  const n = (g.settings && g.settings.n_tokens) || 24;
+  const ps = g.prompts || [];
+  const firsts = ps.map((p) => notFirstChoice(p.tokens));
+  return {
+    sampler: samplerOfGolden(g),
+    holds_first_choices: firsts.every((i) => i < 0),
+    not_first: ps.map((p, i) => (firsts[i] >= 0 ? `${p.id} token ${firsts[i]}` : null)).filter(Boolean),
+    full: ps.every((p) => (p.tokens || []).length >= n),
+    alternatives: Array.isArray(g.alternatives) ? g.alternatives.length : 0,
+    stale_alternatives: Array.isArray(g.stale_alternatives) ? g.stale_alternatives.length : 0,
+    reproduced: !!(g.reproduced && g.reproduced.same_tokens === true),
+  };
+}
+// `sampler [--golden-dir <dir>]`: one line per file and the counts. Exit 0 always: old files are a state, not a failure.
+function samplerCommand(argv) {
+  const at = argv.indexOf("--golden-dir");
+  const dir = at >= 0 && argv[at + 1] ? argv[at + 1] : FIXTURES;
+  const lines = [];
+  const n = { plain: 0, old: 0, old_proved: 0 };
+  for (const f of goldenFiles(dir)) {
+    const g = optJson(path.join(dir, f));
+    if (!g || g.schema !== SCHEMA_GOLDEN) { lines.push(`${f}: not a golden file`); continue; }
+    const s = samplerFacts(g);
+    const gb = ((g.model && g.model.size) || 0) / 2 ** 30;
+    if (s.sampler === SAMPLER_PLAIN) { n.plain++; lines.push(`${f}: plain${s.reproduced ? ", reproduced by a second run" : ", NOT reproduced"}${s.holds_first_choices ? "" : "; BROKEN: " + s.not_first.join(", ") + " is not a first choice"}; alternates ${s.alternatives}, stale ${s.stale_alternatives}`); continue; }
+    n.old++;
+    const proved = s.holds_first_choices && s.full;
+    if (proved) n.old_proved++;
+    lines.push(`${f}: OLD setting, ${gb.toFixed(2)} GB; ${proved ? "every token is already its own first choice and no prompt stopped early: the plain answer of the recording machine is PROVABLY these same keys" : s.holds_first_choices ? "every token is its own first choice, but a prompt stopped before the limit (the end cannot be proved)" : "the penalty changed the pick at: " + s.not_first.join(", ")}; alternates ${s.alternatives}`);
+  }
+  lines.push(`${n.plain + n.old} files: ${n.plain} recorded with the plain first choice, ${n.old} with the old setting (never compared until recorded again), ${n.old_proved} of those provably unchanged by the new setting`);
+  return { code: 0, lines };
+}
+// `adopt <new.json> <second.json> [--write] [--golden-dir <dir>]`: the rule of 2026-12-31, "a new recording replaces the old one only after
+// a second run reproduces it". <new.json> and <second.json> are two recordings of the SAME file made by two separate runs of
+// `models-run.js run --record` into two scratch folders (never into the fixtures). Refused unless: both are golden files of the same
+// model file (SHA-256, size), both were recorded with the plain first choice and hold only first choices, and every prompt has the same keys
+// token for token. Then the first one is written over the file of the same SHA-256 in the golden folder (or added, when there is none),
+// with `reproduced` (the facts of the second run) and, when the old file had other accepted answers, with those moved VERBATIM to
+// `stale_alternatives`: they were tokens under the old setting, no run is compared with them, and they stay as the list of machine
+// classes to look at again (`alt` adds the new ones from the keys of a run made with the current tools). Without --write it only says.
+function adoptCommand(argv) {
+  const files = [];
+  let write = false, dir = FIXTURES;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--write") write = true;
+    else if (argv[i] === "--golden-dir") { dir = argv[++i]; if (!dir) throw new Error("--golden-dir needs a value"); }
+    else if (argv[i].startsWith("--")) throw new Error("unknown option " + argv[i]);
+    else files.push(argv[i]);
+  }
+  if (files.length !== 2) throw new Error("usage: adopt <new.json> <second.json> [--write] [--golden-dir <dir>]");
+  if (path.resolve(files[0]) === path.resolve(files[1])) throw new Error("the two recordings are the same file: the second must come from a second run");
+  const r = adoptText(fs.readFileSync(files[0], "utf8"), fs.readFileSync(files[1], "utf8"), dir);
+  if (write) { fs.writeFileSync(path.join(dir, r.name), r.text); r.lines.push("written: " + r.name); }
+  else r.lines.push("not written (add --write): the new recording may take the place of the old one");
+  return { code: 0, lines: r.lines };
+}
+function adoptText(rawA, rawB, dir) {
+  const a = JSON.parse(rawA), b = JSON.parse(rawB);
+  const lines = [];
+  for (const [n, g] of [["first", a], ["second", b]]) {
+    if (!g || g.schema !== SCHEMA_GOLDEN || !g.model || !/^[0-9a-f]{64}$/.test(g.model.sha256 || "")) throw new Error(`the ${n} file is not a golden file`);
+    if (samplerOfGolden(g) !== SAMPLER_PLAIN) throw new Error(`the ${n} recording was not made with the plain first choice (settings.sampler)`);
+    if (g.alternatives != null || g.stale_alternatives != null || g.reproduced != null) throw new Error(`the ${n} file is not a fresh recording (it already has alternatives or was adopted)`);
+    for (const p of g.prompts || []) { const i = notFirstChoice(p.tokens); if (i >= 0) throw new Error(`the ${n} recording says plain, but token ${i} of prompt ${p.id} is not the first of its own list of choices`); }
+    if (!(g.prompts || []).length) throw new Error(`the ${n} recording has no prompt`);
+  }
+  if (a.model.sha256 !== b.model.sha256 || a.model.size !== b.model.size) throw new Error("the two recordings are not of the same model file");
+  if (a.prompts.length !== b.prompts.length) throw new Error("the two recordings do not have the same prompts");
+  let maxd = 0;
+  for (const pa of a.prompts) {
+    const pb = b.prompts.find((x) => x.id === pa.id);
+    if (!pb) throw new Error(`the second recording has no prompt ${pa.id}`);
+    const c = compareTokens({ tokens: normTokens(pa.tokens) }, { tokens: normTokens(pb.tokens) });
+    if (!c.same) throw new Error(`NOT REPRODUCED: prompt ${pa.id} differs between the two runs at token ${c.first_divergence} (${c.golden_tokens} and ${c.run_tokens} tokens); nothing replaces the old recording`);
+    if (pa.prompt_tokens !== pb.prompt_tokens) throw new Error(`NOT REPRODUCED: prompt ${pa.id} has ${pa.prompt_tokens} prompt tokens in one run and ${pb.prompt_tokens} in the other`);
+    maxd = Math.max(maxd, c.max_abs_dlogprob_before);
+  }
+  lines.push(`reproduced: ${a.prompts.length} prompts, the same keys token for token in the two runs (largest log-probability difference ${r4(maxd)})`);
+  const ra = a.recorded || {}, rb = b.recorded || {};
+  if (ra.executable_sha256 && rb.executable_sha256 && ra.executable_sha256 !== rb.executable_sha256) lines.push("WARNING: the two runs used two different executables");
+  const name = `golden-${String(a.model.label).replace(/[^A-Za-z0-9_.\-]+/g, "-").slice(0, 60)}-${a.model.sha256.slice(0, 12)}.json`;
+  // the file this one replaces: by SHA-256, whatever its name
+  let old = null, oldName = null;
+  for (const f of goldenFiles(dir)) { const j = optJson(path.join(dir, f)); if (j && j.schema === SCHEMA_GOLDEN && j.model && j.model.sha256 === a.model.sha256) { old = j; oldName = f; break; } }
+  let stale = [];
+  if (old) {
+    if (oldName !== name) throw new Error(`the golden folder has this model file as ${oldName} and the new recording is named ${name}: record with the same --label (${old.model.label})`);
+    const os = samplerOfGolden(old);
+    lines.push(`replaces ${oldName}, recorded on ${(old.recorded && old.recorded.date) || "?"} with the ${os === SAMPLER_PLAIN ? "plain first choice" : "old setting"}`);
+    for (const pa of a.prompts) {
+      const po = (old.prompts || []).find((x) => x.id === pa.id);
+      if (!po) { lines.push(`  ${pa.id}: the old file has no such prompt`); continue; }
+      const c = compareTokens({ tokens: normTokens(po.tokens) }, { tokens: normTokens(pa.tokens) });
+      const was = notFirstChoice(po.tokens);
+      lines.push(`  ${pa.id}: ${c.same ? "the same keys as the old recording" : `differs from the old recording at token ${c.first_divergence} (${c.golden_tokens} and ${c.run_tokens} tokens)${was >= 0 && was <= c.first_divergence ? "; the old answer left its own first choice at token " + was : was < 0 ? "; UNEXPECTED: the old answer held only first choices, so the new setting alone does not explain it (another program, or the end of an answer that stopped early)" : ""}`}`);
+    }
+    stale = [...(Array.isArray(old.stale_alternatives) ? old.stale_alternatives : []), ...(Array.isArray(old.alternatives) ? old.alternatives : [])];
+    // an old alternate that the new main answer now EQUALS is worth a word: that class of machines agrees with the plain answer
+    for (const s of Array.isArray(old.alternatives) ? old.alternatives : []) {
+      if (!s || !Array.isArray(s.prompts)) continue;
+      const eq = a.prompts.every((pa) => { const sp = s.prompts.find((x) => x && x.id === pa.id) || (old.prompts || []).find((x) => x.id === pa.id); return sp && compareTokens({ tokens: normTokens(sp.tokens) }, { tokens: normTokens(pa.tokens) }).same; });
+      lines.push(`  old alternate '${s.family}': ${eq ? "the new main answer EQUALS it" : "the new main answer differs from it"}; moved to stale_alternatives (never compared)`);
+    }
+  } else lines.push("no file of this SHA-256 in the golden folder: the recording is added (add its line to src/helpme/golden_table.rs)");
+  // the text: the first recording byte for byte, with the two new fields before the prompts
+  const text = rawA.replace(/\r\n/g, "\n");
+  const MARK = '\n "prompts": [\n';
+  if (text.split(MARK).length !== 2) throw new Error("the first file is not laid out the way tools/models-run.js writes a golden");
+  const reproduced = { same_tokens: true, prompts: a.prompts.length, max_abs_dlogprob: r4(maxd), second_run: { date: rb.date || null, executable_sha256: rb.executable_sha256 || null, source: rb.source || null } };
+  const extra = ` "reproduced": ${JSON.stringify(reproduced)},\n` + (stale.length ? ` "stale_alternatives": [\n${stale.map((s) => "  " + JSON.stringify(s)).join(",\n")}\n ],\n` : "");
+  const out = text.replace(MARK, () => "\n" + extra + MARK.slice(1));
+  const after = JSON.parse(out);
+  const strip = (j) => JSON.stringify({ ...j, reproduced: undefined, stale_alternatives: undefined });
+  if (strip(after) !== strip(a) || JSON.stringify(after.stale_alternatives || []) !== JSON.stringify(stale) || after.alternatives != null) throw new Error("the edit would change something else in the file: nothing written");
+  const bad = checkSampler(name, after);
+  if (bad.length) throw new Error(bad[0]);
+  return { name, text: out, lines, stale: stale.length };
+}
+// `regold-list <dir> [<dir> ...]`: every golden file of the fixtures with the place of its model file on this disk. A model file is
+// looked for by its NAME and its exact SIZE under the folders given (4 levels deep, .gguf only; when no file has the name, the one file
+// of exactly that size is taken); nothing is hashed here (the recorder hashes
+// the file, and `adopt` refuses a recording of another SHA-256). state: "present", "missing". One row per file, sorted by size.
+function regoldList(dirs, goldenDir = FIXTURES) {
+  const seen = new Map(); // lower-case name -> [{ path, size }]
+  const walk = (d, depth) => {
+    let es = [];
+    try { es = fs.readdirSync(d, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of es) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { if (depth < 4) walk(p, depth + 1); }
+      else if (/\.gguf$/i.test(e.name)) { try { const k = e.name.toLowerCase(); if (!seen.has(k)) seen.set(k, []); seen.get(k).push({ path: p, size: fs.statSync(p).size }); } catch (_) {} }
+    }
+  };
+  for (const d of dirs) walk(d, 0);
+  const rows = [];
+  for (const f of goldenFiles(goldenDir)) {
+    const g = optJson(path.join(goldenDir, f));
+    if (!g || g.schema !== SCHEMA_GOLDEN || !g.model) continue;
+    // by name and size; else the ONE file of exactly this size under another name (a golden recorded from a renamed download)
+    const bySize = [...seen.values()].flat().filter((x) => x.size === g.model.size);
+    const hit = (seen.get(String(g.model.file).toLowerCase()) || []).find((x) => x.size === g.model.size) || (new Set(bySize.map((x) => path.basename(x.path).toLowerCase())).size === 1 ? bySize[0] : undefined);
+    rows.push({ golden: f, label: g.model.label, id: g.model.catalog_id || null, sampler: samplerOfGolden(g), state: hit ? "present" : "missing", bytes: g.model.size, path: hit ? hit.path : null, sha256: g.model.sha256 });
+  }
+  return rows.sort((x, y) => x.bytes - y.bytes);
 }
 
 function selfTest() {
@@ -706,6 +978,7 @@ function selfTest() {
 if (require.main === module) process.exitCode = cli(process.argv.slice(2));
 module.exports = {
   FAMILIES, DEFAULT_FORMATS, OSES, SCHEMA_GOLDEN, SCHEMA_RUN, SCHEMA_CONVERT, FIXTURES, NEAR_TIE, DRIFT,
+  SAMPLER_PLAIN, SAMPLER_OLD, PLAIN_REQUEST, VERDICT_OLD, VERDICT_RUN_OLD, KEYS_LINE_MAX, samplerOfGolden, samplerOfRun, samplerOfPrompts, notFirstChoice, samplerMismatch, keysLines, checkSampler, samplerFacts, samplerCommand, adoptCommand, adoptText, regoldList,
   planMatrix, keyOf, tokensOfChoice, digestOf, compareTokens, compareRun, altProblems, altWords, altInsert, altCommand, normTokens, ALT_THRESHOLD_MAX, findGolden, catalogEntries, loadCatalog, loadFormats, loadPrompts,
   goldenCoverage, GOLDEN_SETS, buildModelsSection, renderModelsMd, phaseWhat, checkAll, checkProvenance, checkWorkflow, NOT_COVERED_MODELS,
 };

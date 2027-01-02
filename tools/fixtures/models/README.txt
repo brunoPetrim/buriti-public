@@ -149,3 +149,24 @@ NOT WRITTEN, AND WHY (the rule was not bent):
     Gemma 2 2B (code, 17: -0.8767). The raw gap is not the gap the sampler saw (repeat penalty 1.05).
   - Gemma 3 270M Q8_0 on Linux ARM64 (pt, token 6, gap 0.2726) qualifies by its numbers, but the public report line was cut after 5 of its
     tokens: the next validate-helpme run of that model prints them and the alternate can be written then.
+
+THE SAMPLER SETTING OF A RECORDING (round a76, 2027-01-01): THE PLAIN FIRST CHOICE
+  Why: temperature 0 on the chat route of the own engine is NOT the raw first choice. Its default applies a repeat penalty of 1.05 to every
+  distinct token of the last 64 (the prompt included) before the pick, while the log-probabilities of these files are the raw ones. An old
+  recording can therefore hold a token that is not the top of its own list (42 of the 58 files of this folder did: `node tools/ci-models.js
+  sampler` lists them), and where two machines part at such a place the raw gap is negative and the rule of the alternates refuses it.
+  Now: prompts.json says `"sampler": "plain"` and `"sampler_request": {"repeat_penalty": 1, "frequency_penalty": 0, "presence_penalty": 0}`
+  (request fields the /v1 route already had). The recorder (tools/models-run.js), validate-models and the "Help us" battery all send these
+  fields with the 3 prompts, so every token is the argmax of the raw logits. A file says how it was recorded in `settings.sampler`
+  ("plain"; a file WITHOUT it is an old recording). A run says it in `sampler`.
+  - A file and a run of different settings are NEVER compared: the verdict is "recorded with the old setting, not compared" (a state of its
+    own in the reports, never a difference and never a failure).
+  - A file marked plain must hold only first choices and must carry `reproduced` (`ci-models.js check` refuses it otherwise).
+  - A new recording is made TWICE into two scratch folders (`--golden-dir`), never into this folder, and takes the place of the old file
+    only through `node tools/ci-models.js adopt <first.json> <second.json> --write`, which refuses unless the two runs gave the same keys.
+  - The alternates of the old file were tokens under the old setting: `adopt` moves them verbatim to `stale_alternatives` (never compared;
+    they are the list of machine classes to look at again). A new alternate comes from the keys of a run made with the current tools and is
+    marked `"sampler": "plain"` by `ci-models.js alt`; in a plain file an alternate without that mark is refused.
+  - The keys of a run that differs are printed on SHORT lines, `keys <first 12 of the SHA-256> <prompt> 1/2: ...` and `2/2: ...` (at most
+    150 characters, so the cut of a CI notice takes none away): give `alt` one `--keys` per line, in order.
+  - Files above 5 GB (Ornith 1.5 9B today) cannot be recorded on the owner's laptop: they keep the old recording and are not compared.

@@ -26,6 +26,31 @@
   const entries = () => (CAT && CAT.entries) || [];
   const hasKey = (k) => typeof I18N !== "undefined" && I18N.en && I18N.en[k] != null;
 
+  // ---------- a76: the catalog of the server (src/videogen/api.rs, entry_json) gives `time` ({ total_s, class, ... }) and `fit` ({ verdict,
+  // needed_mb, available_mb }); the cards paint verdict objects and `ram_mb`. Before a76 nothing turned one into the other, so with the real
+  // server a card showed no verdict at all and "needs about 0 MB". An entry that already carries the objects is left as it is.
+  // The time is the cautious end of the estimate (the slow one of the two measured runs it is scaled from).
+  function adapt(e) {
+    if (!e || typeof e !== "object") return e;
+    const o = Object.assign({}, e);
+    const fit = e.fit && typeof e.fit === "object" ? e.fit : null, tim = e.time && typeof e.time === "object" ? e.time : null;
+    if (o.ram_mb == null && fit && fit.needed_mb != null) o.ram_mb = Number(fit.needed_mb);
+    if (!o.memory_verdict && fit) {
+      const level = { fits: "ok", tight: "slow", no_fit: "no" }[fit.verdict];
+      if (level) o.memory_verdict = { level, text_key: "vid_mem_" + level, vars: { need: mbText(Number(fit.needed_mb) || 0), free: mbText(Number(fit.available_mb) || 0) } };
+    }
+    if (!o.time_verdict && tim) {
+      const s = Number(tim.total_s);
+      if (o.memory_verdict && o.memory_verdict.level === "no") o.time_verdict = { level: "no", text_key: "vid_time_no", vars: {} };
+      else if (s > 0) {
+        const level = tim.class === "minutes" ? "ok" : tim.class === "hours" ? "slow" : "hopeless";
+        o.time_verdict = { level, text_key: "vid_time_" + level, vars: { minutes: Math.round(s / 60), hours: Math.round(s / 3600) } };
+      }
+    }
+    return o;
+  }
+  window.vidModelsPure = { adapt };
+
   // ---------- the verdict objects {level, text_key, vars}: a sentence from the server's key, else a generic one per kind and level
   function verdictText(kind, v) {
     if (!v || typeof v !== "object") return "";
@@ -77,6 +102,7 @@
     const fps = e.fps || 0, frames = e.frames_default || 0;
     const secs = fps > 0 ? (frames / fps).toFixed(1) : "?";
     const sizes = (e.sizes || []).join(", ");
+    const small = (e.sizes_small || []).join(", "); // below the smallest size that gives a picture: offered, with a warning
     const acts = [];
     const prog = h("span", { class: "mlx-prog vid-prog", "data-id": e.id, "data-job": "videogen:" + e.id });
     if (running) acts.push(prog);
@@ -105,6 +131,7 @@
       h("div", { class: "hint", style: "margin-top:8px" }, T("vid_size", { dl: gb(e.size || 0), ram: mbText(e.ram_mb || 0) })),
       h("div", { class: "hint" }, T("vid_clip", { frames, max: e.frames_max || frames, seconds: secs, fps })),
       sizes ? h("div", { class: "hint" }, T("vid_sizes", { sizes })) : null,
+      small ? h("div", { class: "hint", id: "vid-small-" + e.id }, T("vid_sizes_small", { sizes: small, min: e.min_size || "" })) : null,
       e.seconds_note ? h("div", { class: "hint" }, ntext("vid_seconds_" + e.id, e.seconds_note)) : null,
       e.license_note ? h("div", { class: "hint" }, ntext("vid_license_" + e.id, e.license_note)) : null,
       h("div", { class: "hint" }, T("vid_license_line")),
@@ -177,7 +204,7 @@
 
   // ---------- polling
   async function loadCatalog() {
-    try { CAT = await (await api("/videogen/catalog")).json(); if (!Array.isArray(CAT.entries)) CAT.entries = []; }
+    try { CAT = await (await api("/videogen/catalog")).json(); CAT.entries = Array.isArray(CAT.entries) ? CAT.entries.map(adapt) : []; }
     catch (x) { if (isSession(x)) return; if (!CAT) CAT = { ready: false, entries: [] }; msg(T("vid_load_error", { reason: errText(x) }), true); }
     renderModels(false); paintTexts();
   }

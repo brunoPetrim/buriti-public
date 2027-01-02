@@ -1,21 +1,21 @@
 {
  "schema": "buriti-model-golden/1",
  "model": {
-  "file": "tinyllama-Q4_K_M.gguf",
+  "file": "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
   "size": 668788096,
   "sha256": "9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0",
   "label": "tinyllama-1.1b",
   "catalog_id": "tinyllama-1.1b"
  },
  "recorded": {
-  "date": "2026-12-11",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "Recorded 2026-12-11 by agent t2 on the owner's Windows 10 x86-64 machine (i7-7500U, AVX2, CPU only, processor forced to cpu), under load from other agents' builds. Executable: dev profile (opt-level 3) built from base13 (the live tree of 2026-12-10, on top of git HEAD f14a6f3) plus the t2 patch (tokenizer.rs Zephyr/Vicuna formats, catalog entries). No BURITI_* variable set. Model file from the Hugging Face repository named in the catalog entry, SHA-256 equal to the X-Linked-ETag.",
-  "source": "f14a6f3",
-  "executable_sha256": "804acf3be394b725051b087a1f28aa15ef929dbcd64d42bd539631dac92a4213",
-  "executable_bytes": 511560728,
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
   "buriti_env": {},
   "host": {
    "node": "v26.13.0",
@@ -23,16 +23,26 @@
    "os_release": "10.0.19045",
    "arch": "x64"
   },
-  "model_sha256_argument": "9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0",
-  "command": "node tools/models-run.js --bin <bin> --file <file> --label tinyllama-1.1b --sha256 9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0 --kind family --id tinyllama-1.1b --out <out> --golden-dir <golden-dir> --record --how <how> --source f14a6f3",
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label tinyllama-1.1b --id tinyllama-1.1b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
+ "stale_alternatives": [
+  {"family":"Apple M5","machines":"one real Apple M5 (macOS 27.0.1; NEON sdot with i8mm smmla, NEON attention on)","source":"a Help us battery report of a real Apple M5, 2026-12-31 17:42 UTC, Buriti 0.9.11 (a report file sent to the project, not a CI run); the repeat run of the battery was identical","threshold":0.2,"note":"prompt pt leaves the main answer at its FIRST token (token 0, so the whole answer is another one: 22 tokens instead of 10): the main answer puts its own choice 0.1566 above the token this machine chose, and the run put its choice 0.1063 above the main token; no token before it, so no drift to read; capital and code are unchanged (drift up to 0.0082 and 0.0416); one machine, one report","prompts":[{"id":"pt","tokens":["924e2294","eb6f1fe2","4ab2d812","cebbbe8a","5f3ff264","e12b2e2f","ea325d76","cdc2def9","e7ac0786","468050d2","dbd3a49d","840a8dcf","cb3ee4ef","d03502c4","af773738","2e7d2c03","aa2f86f8","f4a4ce5f","b8a8251f","dd8d69f2","23d921db","8a8de823"]}]}
+ ],
  "prompts": [
  {"id": "capital", "prompt_tokens": 30, "finish_reason": "stop", "excerpt_40": "The capital of France is Paris.", "digest": "526bd401219db65c", "tokens": [
   ["b344d80e",-0.13,[["b344d80e",-0.13],["7a1ca4ef",-2.5429],["8bc1d53c",-4.3683],["e7be6c6f",-4.4276],["de993602",-4.8406]]],
@@ -80,16 +90,6 @@
   ["e40f814f",-1.2076,[["e40f814f",-1.2076],["3c5e29a7",-1.2891],["8a8de823",-1.5433],["9b5e292e",-3.6972],["04bdf186",-4.1098]]],
   ["32e83e92",-0.0051,[["32e83e92",-0.0051],["84a47f61",-5.6505],["f086f1f9",-7.9876],["3a96b8af",-8.2899],["08239627",-8.8765]]],
   ["8a8de823",-0.0894,[["8a8de823",-0.0894],["ac5b2b82",-4.3345],["02a5176d",-4.5476],["81d6591c",-5.2565],["2ff71147",-5.3621]]]
- ]}
- ],
- "alternatives": [
- {"family": "Apple M5",
-  "machines": "one real Apple M5 (macOS 27.0.1; NEON sdot with i8mm smmla, NEON attention on)",
-  "source": "a Help us battery report of a real Apple M5, 2026-12-31 17:42 UTC, Buriti 0.9.11 (a report file sent to the project, not a CI run); the repeat run of the battery was identical",
-  "threshold": 0.2,
-  "note": "prompt pt leaves the main answer at its FIRST token (token 0, so the whole answer is another one: 22 tokens instead of 10): the main answer puts its own choice 0.1566 above the token this machine chose, and the run put its choice 0.1063 above the main token; no token before it, so no drift to read; capital and code are unchanged (drift up to 0.0082 and 0.0416); one machine, one report",
-  "prompts": [
- {"id": "pt", "tokens": ["924e2294","eb6f1fe2","4ab2d812","cebbbe8a","5f3ff264","e12b2e2f","ea325d76","cdc2def9","e7ac0786","468050d2","dbd3a49d","840a8dcf","cb3ee4ef","d03502c4","af773738","2e7d2c03","aa2f86f8","f4a4ce5f","b8a8251f","dd8d69f2","23d921db","8a8de823"]}
  ]}
  ]
 }

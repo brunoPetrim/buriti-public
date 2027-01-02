@@ -3,7 +3,8 @@
 //!
 //! * `POST /v1/videos`                 JSON `{prompt, model?, size?, seconds? | frames?, input_reference?: {image_url}}`, plus the extensions
 //!                                     `steps`, `seed`, `guidance`, `negative_prompt`
-//! * `GET /v1/videos/{id}`             the video object (`in_progress`, `completed`, `failed`)
+//! * `GET /v1/videos/{id}`             the video object (`in_progress`, `completed`, `failed`); its extension `warning` is an English
+//!                                     sentence when the size is below the smallest one that gives a picture (accepted, never refused), else null
 //! * `GET /v1/videos/{id}/content`     the file (animated WebP or APNG, NOT the MP4 of the OpenAI service)
 //! * `DELETE /v1/videos/{id}`          stops a running job, or forgets a finished one
 //!
@@ -101,7 +102,8 @@ fn translate(st: &Shared, o: &Map<String, Value>) -> Result<Value, Response> {
     Ok(Value::Object(out))
 }
 
-/// The video object of a job. `progress` is 0 to 100.
+/// The video object of a job. `progress` is 0 to 100. `warning` (an extension) is null or the English warning of a size below the
+/// smallest one that gives a picture: the job runs all the same.
 fn object(job: &Job) -> Value {
     let s = job.status_json();
     let (status, error) = match s["state"].as_str() {
@@ -121,6 +123,7 @@ fn object(job: &Job) -> Value {
         "id": job.public_id, "object": "video", "status": status, "progress": progress, "created_at": job.created,
         "completed_at": ended, "expires_at": null, "model": s["model"], "size": format!("{width}x{height}"), "seconds": seconds.to_string(),
         "seed": s["seed"], "error": error,
+        "warning": if crate::videogen::catalog::size_plant(4) { None } else { job.size_warning_english() },
     })
 }
 

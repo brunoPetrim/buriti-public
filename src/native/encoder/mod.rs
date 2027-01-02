@@ -32,6 +32,8 @@ pub(crate) mod unigram;
 pub(crate) mod unicode_tables;
 pub(crate) mod wordpiece;
 pub(crate) mod umt5;
+// EmbeddingGemma 2 (`gemma-embedding2`, a76, experimental): a Gemma 4 style encoder; own file, its tests are declared there
+pub(crate) mod gemma2;
 #[cfg(test)]
 mod umt5_tests;
 #[cfg(test)]
@@ -145,6 +147,8 @@ struct GemmaLayer {
 enum Layers {
     Bert(Vec<BertLayer>),
     Gemma(Vec<GemmaLayer>),
+    /// EmbeddingGemma 2 (`gemma2.rs`): per-layer head geometry, a per-layer input branch and a projected output
+    Gemma2(Box<gemma2::G2>),
 }
 
 /// The cross-encoder head: `out = cls_out · tanh(cls · h + cls_b) + cls_out_b`.
@@ -208,6 +212,7 @@ pub fn supports(g: &Gguf) -> Result<&'static str, String> {
         "bert" if tok == "t5" || tok == "bert" => Ok("bert"),
         "bert" => Err(format!("the BERT file uses the tokenizer `{tok}`; only the SentencePiece unigram (XLM-RoBERTa) and the WordPiece (BERT) ones are implemented")),
         "gemma-embedding" => Ok("gemma-embedding"),
+        gemma2::ARCH => Ok(gemma2::ARCH),
         other => Err(format!("`{other}` is not an encoder architecture of the own engine")),
     }
 }
@@ -222,6 +227,9 @@ impl Encoder {
 
     pub fn from_gguf(g: Gguf, repack: bool) -> Result<Encoder, String> {
         let arch = supports(&g)?;
+        if arch == gemma2::ARCH {
+            return gemma2::load(g, repack);
+        }
         let key = |k: &str| format!("{arch}.{k}");
         let u = |k: &str| meta_u64(&g, &key(k)).ok_or_else(|| format!("missing metadata: {}", key(k)));
         let n_layer = u("block_count")? as usize;
@@ -459,6 +467,7 @@ impl Encoder {
                     }
                 }
             }
+            Layers::Gemma2(_) => {} // repacked by its own loader (`gemma2::load`)
         }
     }
 
@@ -530,6 +539,7 @@ impl Encoder {
         let x = match &self.layers {
             Layers::Bert(ls) => self.forward_bert(ls, ids, chunk),
             Layers::Gemma(ls) => self.forward_gemma(ls, ids, chunk),
+            Layers::Gemma2(m) => gemma2::forward(self, m, ids, chunk),
         };
         if x.iter().any(|v| !v.is_finite()) {
             return Err(bad("the model produced non-finite values (numeric overflow)."));
@@ -665,7 +675,7 @@ impl Encoder {
             return Err(bad("this model is a reranker, not an embeddings model"));
         };
         let h = self.forward(ids, chunk)?;
-        let d = self.cfg.n_embd;
+        let d = self.out_dim(); // the model width, or the projected width of EmbeddingGemma 2
         let mut p = Pooler::new(kind, d);
         p.push(&h);
         let mut v = p.finish().ok_or_else(|| bad("text without tokens"))?;

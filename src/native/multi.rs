@@ -89,6 +89,7 @@ impl Model {
         // sin/cos of every token at its OWN position (and its own session's context for the long-rope factors)
         let mut cs = vec![(0f32, 0f32); n * half];
         let mut cs_local = vec![(0f32, 0f32); if has_local { n * half } else { 0 }];
+        let spark_cs = super::spark25::Tables::multi(&self.layers, pos); // Spark-X2.5 (a76): each kind of layer rotates another number of pairs; `None` for every other model
         for i in 0..n {
             #[allow(unused_mut)]
             let mut p = pos[i];
@@ -114,7 +115,7 @@ impl Model {
         for (li, l) in self.layers.iter().enumerate() {
             self.ls_begin(li); // layer streaming (P12)
             for i in 0..n {
-                rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.attn_norm, c.eps);
+                super::k2h::norm_multi(l.norm_groups, &mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.attn_norm, c.eps);
             }
             self.matmat(&l.wq, &xn, n, q_dim, &mut q);
             self.matmat(&l.wk, &xn, n, kv_dim, &mut kk);
@@ -142,6 +143,10 @@ impl Model {
                 }
                 let table = if l.local { &cs_local } else { &cs };
                 let cs_i = &table[i * half..(i + 1) * half];
+                let cs_i = match (&spark_cs, &l.spark) {
+                    (Some(t), Some(sp)) => t.row(sp, i),
+                    _ => cs_i,
+                };
                 for h in 0..(if l.nope { 0 } else { n_head }) {
                     rope_cs(&mut qi[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
                 }
@@ -191,6 +196,9 @@ impl Model {
                 );
                 PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             }
+            if let Some(sp) = &l.spark {
+                super::spark25::gate_rows(self, sp, &xn, n, &mut q, &mut att); // Spark-X2.5 (a76): as in `forward` and `forward_batch`
+            }
             self.matmat(&l.wo, &att, n, n_embd, &mut tmp);
             self.lora_rows(&sets, li, lora::O, &att, &mut tmp);
             if let Some(b) = &l.xb {
@@ -206,7 +214,7 @@ impl Model {
             }
 
             for i in 0..n {
-                rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.ffn_norm, c.eps);
+                super::k2h::norm_multi(l.norm_groups, &mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.ffn_norm, c.eps);
             }
             self.matmat(&l.w_gate, &xn, n, c.n_ff, &mut gate);
             self.matmat(&l.w_up, &xn, n, c.n_ff, &mut up);
@@ -216,7 +224,9 @@ impl Model {
                 add_bias_rows(&mut gate, &b.gate);
                 add_bias_rows(&mut up, &b.up);
             }
-            if c.gelu {
+            if l.spark.is_some() {
+                gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| super::spark25::gelu_erf_mul(gc, uc)); // Spark-X2.5 (a76): the exact GELU
+            } else if c.gelu {
                 gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| gelu_mul(gc, uc));
             } else {
                 gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| silu_mul(gc, uc));
@@ -238,7 +248,7 @@ impl Model {
 
         // the logits of ALL rows in one pass over the vocabulary matrix (the biggest matrix of the model)
         for i in 0..n {
-            rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &self.out_norm, c.eps);
+            super::k2h::norm_multi(self.out_groups(), &mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &self.out_norm, c.eps);
         }
         let nv = c.n_vocab;
         let mut lg = vec![0.0f32; n * nv];

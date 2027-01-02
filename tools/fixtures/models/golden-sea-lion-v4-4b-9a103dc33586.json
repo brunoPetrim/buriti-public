@@ -8,14 +8,14 @@
   "catalog_id": "sea-lion-v4-4b"
  },
  "recorded": {
-  "date": "2026-12-16",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "Recorded 2026-12-16 on the owner's Windows 10 x86-64 development machine (Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz), CPU only (processor forced to cpu by the tool), with a COPY of the dev-profile executable (opt-level 3, no debug information) built from the 0.8.4 working tree on top of commit 3d7935cbc65ee42230e6e9edf89077cdf4a98ee2 (uncommitted changes); executable SHA-256 ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1; rustc 1.100.0 (0ef1bc386 2026-11-09); no BURITI_* variable set (the AVX2 path and the default repack, as the program picks them); recorded twice, the two files identical.",
-  "source": null,
-  "executable_sha256": "ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1",
-  "executable_bytes": 53765509,
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
   "buriti_env": {},
   "host": {
    "node": "v26.13.0",
@@ -23,16 +23,23 @@
    "os_release": "10.0.19045",
    "arch": "x64"
   },
-  "model_sha256_argument": "9a103dc33586307001b672fec36e47e406009bd3bc64c4e1f3bb217630feb628",
-  "command": "node tools/models-run.js --bin <bin> --file <file> --label sea-lion-v4-4b --sha256 9a103dc33586307001b672fec36e47e406009bd3bc64c4e1f3bb217630feb628 --kind family --id sea-lion-v4-4b --out <out> --golden-dir <golden-dir> --record --how <how>",
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label sea-lion-v4-4b --id sea-lion-v4-4b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 22, "finish_reason": "stop", "excerpt_40": "The capital of France is Paris.", "digest": "526bd401219db65c", "tokens": [
   ["b344d80e",0,[["b344d80e",0],["5dd272b4",-20.3846],["7a1ca4ef",-33.5515],["2c16f3ca",-36.0604],["b9776d7d",-36.6043]]],

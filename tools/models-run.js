@@ -8,7 +8,13 @@
 //
 // `run`: starts the program on 127.0.0.1 with a temporary data folder, selects the own engine (processor forced to cpu) with the file,
 // waits until it is ready, asks the 3 prompts of tools/fixtures/models/prompts.json through POST /v1/chat/completions (temperature 0,
-// 24 tokens, logprobs with 5 alternatives) and writes <out>/<label>.json. Without --record it compares with the golden of the same
+// 24 tokens, logprobs with 5 alternatives, and since round a76 the fields `sampler_request` of prompts.json: no repeat, frequency or
+// presence penalty, so every token is the PLAIN FIRST CHOICE of the raw logits; the chat default has a repeat penalty of 1.05 even at
+// temperature 0) and writes <out>/<label>.json. The run says which setting it asked with (`sampler`), a recorded file too
+// (`settings.sampler`); a golden of the other setting is never compared (verdict "recorded with the old setting, not compared").
+// --record refuses to write a file whose tokens are not all the first of their own list (the setting did not reach the sampler).
+// A recording goes to a scratch --golden-dir first; it takes the place of the old file only through `node tools/ci-models.js adopt`,
+// after a second run reproduced it. Without --record it compares with the golden of the same
 // SHA-256 (tools/ci-models.js) and writes the verdict; with --record it writes the golden file instead (the owner's Windows machine).
 // `convert`: converts a float folder to GGUF through POST /api/convert/start for each type, hashes each output, deletes it, and compares
 // with tools/fixtures/models/convert-golden.json (or writes it with --record).
@@ -159,8 +165,9 @@ async function runModel(o) {
   }
   const prompts = o.prompts || M.loadPrompts();
   const nTokens = o.nTokens || prompts.n_tokens || 24;
+  const sampler = M.samplerOfPrompts(prompts); // { name: "plain", request: { repeat_penalty: 1, ... } } from prompts.json
   const R = {
-    schema: M.SCHEMA_RUN, kind: o.kind || "family", label: o.label, id: o.id || null, variant: o.variant || "default", file: path.basename(o.file), size: null, sha256: o.sha256 || null,
+    schema: M.SCHEMA_RUN, kind: o.kind || "family", label: o.label, id: o.id || null, variant: o.variant || "default", sampler: sampler.name, file: path.basename(o.file), size: null, sha256: o.sha256 || null,
     platform: process.platform, arch: process.arch, node: process.version, status: "error", error: null, engine_log: [], timings_noisy: {}, runs: [], comparison: null, notes: [],
   };
   let app = null, home = null, A = null;
@@ -212,7 +219,7 @@ async function runModel(o) {
     for (const p of prompts.prompts) {
       const rec = { prompt_id: p.id, ok: false };
       try {
-        const body = { messages: [{ role: "user", content: p.text }], max_tokens: nTokens, temperature: 0, logprobs: true, top_logprobs: prompts.top_logprobs || 5, stream: false };
+        const body = { messages: [{ role: "user", content: p.text }], max_tokens: nTokens, temperature: 0, ...sampler.request, logprobs: true, top_logprobs: prompts.top_logprobs || 5, stream: false };
         const r = await A.call("POST", "/v1/chat/completions", body, { auth: false, key, timeoutMs: o.chatTimeoutMs || 900000 });
         if (r.status !== 200 || !r.j || !r.j.choices || !r.j.choices[0]) throw new Error("status " + r.status + " " + A.redact(r.text).slice(0, 160));
         const ch = r.j.choices[0];
@@ -222,6 +229,8 @@ async function runModel(o) {
         rec.prompt_tokens = r.j.usage ? r.j.usage.prompt_tokens : null;
         rec.excerpt_40 = A.redact(String((ch.message && ch.message.content) || "").replace(/\s+/g, " ")).slice(0, 40); // redact BEFORE cutting: a cut key would no longer match
         rec.digest = M.digestOf(rec.tokens);
+        // asked for the plain first choice, every token must be the top of its own list
+        if (sampler.name === M.SAMPLER_PLAIN) { const nf = M.notFirstChoice(rec.tokens); if (nf >= 0) { rec.not_first_choice_at = nf; R.notes.push(`WARNING: prompt ${p.id}: token ${nf} is not the first of its own list of choices although the request switched every penalty off`); } }
         rec.ok = true;
       } catch (e) { rec.error = A.redact(e && e.message ? e.message : e).slice(0, 300); }
       R.runs.push(rec);
@@ -233,12 +242,14 @@ async function runModel(o) {
     if (R.status !== "ok") R.error = R.runs.filter((x) => !x.ok).map((x) => x.prompt_id + ": " + x.error).join("; ").slice(0, 400);
     if (o.record) {
       if (R.status !== "ok") throw new Error("not recorded: " + R.error);
+      const nf = R.runs.find((x) => x.not_first_choice_at !== undefined);
+      if (nf) throw new Error(`not recorded: prompt ${nf.prompt_id}, token ${nf.not_first_choice_at} is not the first of its own list of choices, so this is not the plain first choice (does the program honor repeat_penalty in the request?)`);
       const prov = await provenance(o);
       for (const w of prov.warnings) { R.notes.push("WARNING: " + w); process.stderr.write("WARNING: " + w + "\n"); }
       const g = {
         schema: M.SCHEMA_GOLDEN, model: { file: R.file, size: R.size, sha256: R.sha256, label: o.label, catalog_id: o.id || null },
         recorded: { date: o.date || new Date().toISOString().slice(0, 10), platform: `${process.platform}/${process.arch}`, processor: "cpu", variant: R.variant, how: prov.how != null ? prov.how : "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; " + (process.env.BURITI_ROPE_F64 === "1" ? "BURITI_ROPE_F64=1 (the RoPE sine and cosine in f64, D176); a dev-profile build of the working tree of 2026-12-06 on Windows x86-64" : "a debug build of the working tree of 2026-12-04 (before D161)"), ...prov.fields, engine_log: R.engine_log },
-        settings: { n_tokens: nTokens, temperature: 0, top_logprobs: prompts.top_logprobs || 5, token_identity: "first 8 hex characters of the SHA-256 of the token bytes" },
+        settings: { n_tokens: nTokens, temperature: 0, ...(sampler.name === M.SAMPLER_PLAIN ? { sampler: sampler.name, sampler_request: sampler.request } : {}), top_logprobs: prompts.top_logprobs || 5, token_identity: "first 8 hex characters of the SHA-256 of the token bytes" },
         prompts: R.runs.map((x) => ({ id: x.prompt_id, prompt_tokens: x.prompt_tokens, finish_reason: x.finish_reason, excerpt_40: x.excerpt_40, digest: x.digest, tokens: x.tokens })),
       };
       const gdir = o.goldenDir || M.FIXTURES;
@@ -340,7 +351,7 @@ async function main() {
   if (cmd === "run") {
     const R = await runModel({ exe, file: arg("file"), label: arg("label"), id: arg("id"), kind: arg("kind", "family"), sha256: arg("sha256"), out: arg("out", "ci-out/models"), goldenDir: arg("golden-dir"), variant: arg("variant", "default"), record: a.includes("--record"), date: arg("date"), how: arg("how"), howFile: arg("how-file"), source: arg("source"), argv: a.slice(1) });
     const c = R.comparison;
-    console.log(`${R.label} [${R.variant}] ${R.status}${R.error ? ": " + R.error : ""}${c ? "; verdict: " + c.verdict + (c.first_divergence != null ? " (first divergence at " + c.first_divergence + ")" : "") : ""}`);
+    console.log(`${R.label} [${R.variant}] ${R.status}${R.error ? ": " + R.error : ""}; sampler: ${R.sampler}${c ? "; verdict: " + c.verdict + (c.first_divergence != null ? " (first divergence at " + c.first_divergence + ")" : "") : ""}`);
     for (const r of R.runs) console.log(`  ${r.prompt_id}: ${r.ok ? r.tokens.length + " tokens, digest " + r.digest : "FAILED " + r.error}`);
     process.exit(R.status === "ok" ? 0 : 1);
   } else if (cmd === "convert") {

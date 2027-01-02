@@ -8,14 +8,14 @@
   "catalog_id": "qwen2.5-coder-0.5b"
  },
  "recorded": {
-  "date": "2026-12-21",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "Recorded 2026-12-21 on the owner's Windows 10 x86-64 development machine (Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz), CPU only (processor forced to cpu by the tool), with a COPY of the dev-profile executable (opt-level 3, no debug information) built from the 0.8.9 working tree (uncommitted changes); no BURITI_* variable set (the AVX2 path and the default repack, as the program picks them); recorded twice, the two files compared.",
-  "source": null,
-  "executable_sha256": "fa64486602b4592f16b08c77e834c5e553e82dd112e9d259c5630ec9d23618cb",
-  "executable_bytes": 76315071,
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
   "buriti_env": {},
   "host": {
    "node": "v26.13.0",
@@ -23,16 +23,23 @@
    "os_release": "10.0.19045",
    "arch": "x64"
   },
-  "model_sha256_argument": "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32",
-  "command": "node tools/models-run.js --bin <bin> --file <file> --label qwen2.5-coder-0.5b --sha256 1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32 --kind family --id qwen2.5-coder-0.5b --out <out> --golden-dir <golden-dir> --record --how <how>",
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label qwen2.5-coder-0.5b --id qwen2.5-coder-0.5b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 42, "finish_reason": "stop", "excerpt_40": "Paris is the capital of France.", "digest": "d3047a694acd5bd1", "tokens": [
   ["5dd272b4",-0.6604,[["5dd272b4",-0.6604],["b344d80e",-0.9959],["7a1ca4ef",-2.9001],["ecc0e7dc",-4.3587],["dad114b6",-5.5156]]],

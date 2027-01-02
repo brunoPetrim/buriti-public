@@ -745,6 +745,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         ds41: None,
         nh: None,
         nc: None,
+        qk: None,
         bl3: None,
         ink: Some(ink),
         kv_q8: std::sync::atomic::AtomicBool::new(false),

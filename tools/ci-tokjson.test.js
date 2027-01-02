@@ -168,3 +168,13 @@ test("the Rust test the workflow runs exists under the name the driver uses, and
   const rust = body[1].split("\n").map((l) => l.trim().replace(/,$/, "")).map((l) => JSON.parse(l.replace(/\\u\{([0-9a-f]+)\}/g, (_, h) => JSON.stringify(String.fromCodePoint(parseInt(h, 16))).slice(1, -1)).replace(/\\'/g, "'")));
   assert.deepStrictEqual(rust, R.TOKEN_TEXTS);
 });
+
+test("a difference that is only the NFC normalizer of the file is reported and does not fail the model; one more real difference does", () => {
+  const model = { id: "qwen3-0.6b", tokenizer_kind: "BPE" };
+  const r = { arch: "qwen3", gguf_tokenizer: "gpt2", texts: 30, equal: 29, equal_unwrapped: 29, different: 1, known_nfc: 1, first: [{ text: 14, at: 1, json_len: 12, gguf_len: 13 }] };
+  const j = C.judge(model, { status: 0, result: r });
+  assert.ok(j.ok && /^SAME {2}qwen3-0\.6b.*29 of 30 texts.*1 more differ only by the NFC normalizer/.test(j.line), j.line);
+  assert.ok(!C.judge(model, { status: 0, result: { ...r, equal: 28, equal_unwrapped: 28, different: 2 } }).ok);
+  assert.ok(!C.judge(model, { status: 0, result: { ...r, known_nfc: 0 } }).ok);
+  assert.ok(!C.judge(model, { status: 0, result: { ...r, known_nfc: 2 } }).ok);
+});

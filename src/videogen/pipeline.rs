@@ -94,6 +94,72 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
+// ------------------------------------------------------------------------------------------------ diagnosis of the latent (a76)
+
+/// Test only: `BURITI_PLANT_A76_VIDDIAG=<n>` plants defect `n` in the two diagnostic helpers below, to prove their test reproves it:
+/// 1 = the latent is read as `[F][C][H][W]` (frame first), 2 = the spread is not centred on the mean, 3 = the last latent frame is left
+/// out, 4 = the shape file names the frames before the channels, 5 = the values are written big-endian. Read once per process.
+#[cfg(test)]
+fn viddiag_plant(n: u32) -> bool {
+    static ENV: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ENV.get_or_init(|| std::env::var("BURITI_PLANT_A76_VIDDIAG").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) == n
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn viddiag_plant(_n: u32) -> bool {
+    false
+}
+
+/// Mean and spread (standard deviation) of every LATENT FRAME of a `[C][F][H][W]` latent, over all its channels: one pair per frame.
+/// Empty when the data does not match `dims`.
+pub(crate) fn latent_frame_stats(x: &[f32], dims: LatentDims) -> Vec<(f64, f64)> {
+    let hw = dims.frame_len();
+    if hw == 0 || dims.c == 0 || x.len() != dims.len() {
+        return Vec::new();
+    }
+    let frames = if viddiag_plant(3) { dims.f.saturating_sub(1) } else { dims.f };
+    let n = (dims.c * hw) as f64;
+    (0..frames)
+        .map(|f| {
+            let at = |c: usize| if viddiag_plant(1) { (f * dims.c + c) * hw } else { dims.index(c, f, 0, 0) };
+            let mut sum = 0f64;
+            for c in 0..dims.c {
+                sum += x[at(c)..at(c) + hw].iter().map(|&a| f64::from(a)).sum::<f64>();
+            }
+            let mean = sum / n;
+            let centre = if viddiag_plant(2) { 0.0 } else { mean };
+            let mut sq = 0f64;
+            for c in 0..dims.c {
+                sq += x[at(c)..at(c) + hw].iter().map(|&a| (f64::from(a) - centre).powi(2)).sum::<f64>();
+            }
+            (mean, (sq / n).sqrt())
+        })
+        .collect()
+}
+
+/// `BURITI_VIDEO_LATENT_OUT=<file>` (environment only, diagnosis): where the final latent is written. Read once per process.
+fn latent_out_path() -> Option<&'static std::path::PathBuf> {
+    static ENV: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    ENV.get_or_init(|| std::env::var_os("BURITI_VIDEO_LATENT_OUT").filter(|v| !v.is_empty()).map(std::path::PathBuf::from)).as_ref()
+}
+
+/// Writes a `[C][F][H][W]` latent as little-endian f32 to `path`, and its shape to `<path>.txt` (first line: `C F H W`).
+pub(crate) fn latent_file_write(path: &Path, x: &[f32], dims: LatentDims) -> Result<(), String> {
+    if x.len() != dims.len() {
+        return Err(format!("{} values do not match the shape {} x {} x {} x {}", x.len(), dims.c, dims.f, dims.h, dims.w));
+    }
+    let mut b = Vec::with_capacity(x.len() * 4);
+    for v in x {
+        b.extend_from_slice(&if viddiag_plant(5) { v.to_be_bytes() } else { v.to_le_bytes() });
+    }
+    std::fs::write(path, b).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".txt");
+    let (a, f) = if viddiag_plant(4) { (dims.f, dims.c) } else { (dims.c, dims.f) };
+    let text = format!("{a} {f} {} {}\nlayout [C][F][H][W] (channels, latent frames, rows, columns; the column runs fastest), little-endian f32, {} values\n", dims.h, dims.w, x.len());
+    std::fs::write(std::path::Path::new(&name), text).map_err(|e| format!("{}: {e}", std::path::Path::new(&name).display()))
+}
+
 /// Guidance is on when the scale is above 1 (1 = the conditional prediction alone).
 pub fn uses_guidance(g: f32) -> bool {
     g > 1.0
@@ -213,6 +279,19 @@ impl<L: Loader> VideoBackend for Pipeline<L> {
             let worst_m = chans.iter().map(|c| c.0.abs()).fold(0.0, f64::max);
             let (lo_s, hi_s) = chans.iter().fold((f64::MAX, 0.0f64), |a, c| (a.0.min(c.1), a.1.max(c.1)));
             eprintln!("[video] diag latent before the decoder: {} values, mean {m:.3}, spread {s:.3}; per channel: largest |mean| {worst_m:.3}, spread {lo_s:.3} to {hi_s:.3}", x.len());
+            // a76: the same two numbers per LATENT FRAME. With a starting picture frame 0 is the encoded picture (the yardstick); frames
+            // that were generated and are far wider than it are over-dispersed, far narrower are collapsed.
+            let fs = latent_frame_stats(&x, dims);
+            let list = |k: usize| fs.iter().map(|p| format!("{:.3}", if k == 0 { p.0 } else { p.1 })).collect::<Vec<_>>().join(", ");
+            eprintln!("[video] diag latent before the decoder, per latent frame: mean [{}], spread [{}]", list(0), list(1));
+        }
+        // a76, diagnosis only (BURITI_VIDEO_LATENT_OUT=<file>, environment only): the final latent as it reaches the decoder, written as
+        // little-endian f32 with its shape in `<file>.txt`. Nothing changes when the variable is not set; a failed write is only reported.
+        if let Some(p) = latent_out_path() {
+            match latent_file_write(p, &x, dims) {
+                Ok(()) => eprintln!("[video] diag: the latent before the decoder was written to {}", p.display()),
+                Err(e) => eprintln!("[video] diag: the latent before the decoder could not be written: {e}"),
+            }
         }
 
         // 4. the VAE decodes the latent, frame by frame

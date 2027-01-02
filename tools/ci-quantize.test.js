@@ -262,3 +262,11 @@ test("the source model of the comparison has a size and a SHA-256 in the reposit
   const man = L.parseManifest(fs.readFileSync(path.join(__dirname, "llama-cpp-ci-manifest.txt"), "utf8"));
   for (const [p, a] of [["linux", "x64"], ["linux", "arm64"], ["darwin", "arm64"]]) assert.ok(man.files[L.assetName(man.tag, p, a)], p + "/" + a);
 });
+
+test("trailing dimensions of one are not a shape difference (llama-quantize writes four dimensions), a real one is", () => {
+  assert.deepStrictEqual(C.trimDims([1024, 1, 1, 1]), [1024]);
+  assert.deepStrictEqual(C.trimDims([1024, 151936, 1, 1]), [1024, 151936]);
+  assert.deepStrictEqual(C.trimDims([1, 1]), [1]);
+  assert.deepStrictEqual(C.trimDims([1, 4]), [1, 4]);
+  assert.notDeepStrictEqual(C.trimDims([1024, 2]), C.trimDims([1024, 2, 3]));
+});

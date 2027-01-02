@@ -546,7 +546,7 @@ impl EmbedModel {
 
 /// Activation memory of an encoder pass per token (bytes): about 8 vectors of the model width plus the feed-forward one.
 fn encoder_bytes_per_token(e: &Encoder) -> u64 {
-    ((8 * e.cfg.n_embd + e.cfg.n_ff) * 4) as u64
+    (e.act_f32_per_token() * 4) as u64
 }
 
 /// `/v1/embeddings` for the encoder models: each text is one bidirectional pass (no KV cache), pooled as the file says (CLS for
@@ -555,7 +555,7 @@ pub fn embed_encoder(enc: &Encoder, job: &EmbedJob) -> Result<EmbedOutput, Strin
     let Output::Pooled(pooling) = enc.output else {
         return Err(format!("{BAD_REQUEST} this model is a reranker, not an embeddings model; use /v1/rerank."));
     };
-    let dim = enc.cfg.n_embd;
+    let dim = enc.out_dim();
     if let Some(d) = job.dimensions {
         if d != dim {
             return Err(format!("{BAD_REQUEST} `dimensions` = {d}: this model produces vectors of {dim} dimensions and Buriti does not truncate vectors (omit `dimensions` or use {dim})."));

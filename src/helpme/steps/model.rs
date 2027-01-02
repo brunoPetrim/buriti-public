@@ -34,7 +34,7 @@ pub struct ModelRef {
 pub struct Outcome {
     pub loaded: bool,
     pub stopped: bool,
-    /// the 3 fixed prompts, as the goldens ask them
+    /// the 3 fixed prompts, as the goldens ask them: the plain first choice at every token (`golden::plain_request`, round a76)
     pub runs: Vec<(String, Vec<Tok>)>,
     /// the same prompts with neutral greedy settings (only when the llama.cpp comparison is on): id, tokens, prompt tokens
     pub neutral: Vec<(String, Vec<Tok>, Option<u64>)>,
@@ -206,13 +206,18 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
     let fixed = golden::fixed();
     let api_name = crate::openai::model_id(&s);
 
-    // ---- the 3 fixed prompts
+    // ---- the 3 fixed prompts, asked the way the goldens are recorded: the plain first choice at every token (no penalty before the pick)
     let mut runs: Vec<(String, Vec<Tok>)> = vec![];
     let mut prompt_tokens: Vec<(String, Option<u64>)> = vec![];
     for p in &fixed.prompts {
-        match ctx.chat(&me, &p.text, fixed.n_tokens, fixed.top_logprobs, None).await {
+        match ctx.chat(&me, &p.text, fixed.n_tokens, fixed.top_logprobs, Some(golden::plain_request())).await {
             Ok(c) => {
                 j.item("models", Status::Pass, &format!("prompt '{}'", p.id), &format!("{} tokens, {} prompt tokens, digest {}, starts: \"{}\"", c.tokens.len(), c.prompt_tokens.map_or("?".to_string(), |x| x.to_string()), golden::digest_of(&c.tokens), clip(&c.content, 40)), g);
+                // asked for the plain first choice, every token must be the top of its own list: one that is not means the setting did not
+                // reach the sampler, and nothing below could be compared with a recording
+                if let Some(n) = golden::not_first_choice(&c.tokens) {
+                    j.item("models", Status::Finding, &format!("plain first choice, prompt '{}'", p.id), &format!("token {n} of the answer is not the first of its own list of choices although the request switched every penalty off: the comparison with the golden below is not the one the recording was made for"), g);
+                }
                 prompt_tokens.push((p.id.clone(), c.prompt_tokens));
                 runs.push((p.id.clone(), c.tokens));
             }
@@ -228,6 +233,11 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
 
     // ---- against the golden
     match golden {
+        // a file recorded with the other sampler setting is a state of its own: never a difference, never compared
+        Some(gd) if golden::old_recording(gd).is_some() => {
+            j.item("models", Status::Skipped, "golden comparison", &golden::old_recording(gd).unwrap_or_default(), g);
+            out.verdict = golden::OLD_RECORDING.into();
+        }
         Some(gd) if !runs.is_empty() => {
             let (cmps, verdict, family) = golden::compare_run_family(gd, &runs, fixed.n_tokens as usize);
             for c in &cmps {
@@ -248,8 +258,11 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
                     if let Some((_, toks)) = runs.iter().find(|(id, _)| id == &c.prompt_id) {
                         // hashes and numbers only (no text of the answer): what `tools/fixtures/models/*.json` keeps for an accepted result
                         j.line("models", &format!("{}: run of prompt '{}', to record it as an accepted result: {}", m.name, c.prompt_id, golden::run_json(toks)));
-                        // the same run as keys only: short enough to survive the cut of a CI notice (`node tools/ci-models.js alt` takes it)
-                        j.line("models", &format!("{}: keys of prompt '{}' in this run: {}", m.name, c.prompt_id, toks.iter().map(|t| t.k.as_str()).collect::<Vec<_>>().join(",")));
+                        // the same run as keys only, on lines short enough to survive the cut of a CI notice (`node tools/ci-models.js alt`
+                        // takes them, one `--keys` per line); the 12 characters after `keys` name the golden file
+                        for l in golden::keys_lines(&gd.sha256, &c.prompt_id, toks) {
+                            j.line("models", &l);
+                        }
                     }
                 }
             }
@@ -288,7 +301,7 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
     let mut same = 0;
     for (id, first_run) in &runs {
         let text = fixed.prompts.iter().find(|p| &p.id == id).map(|p| p.text.as_str()).unwrap_or("");
-        match ctx.chat(&me, text, fixed.n_tokens, fixed.top_logprobs, None).await {
+        match ctx.chat(&me, text, fixed.n_tokens, fixed.top_logprobs, Some(golden::plain_request())).await {
             Ok(c) if golden::digest_of(&c.tokens) == golden::digest_of(first_run) => same += 1,
             Ok(c) => {
                 let cmp = golden::compare_tokens(id, first_run, &c.tokens);

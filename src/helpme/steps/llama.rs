@@ -62,8 +62,9 @@ fn other_chat_format(file: &str) -> Option<&'static str> {
 }
 
 /// Files of the catalog that are base (completion) models without a chat template, by the start of the file name: only for when the header of the
-/// file cannot be read. The 15B instruct file has a template and is compared.
-const BASE_FILES: [&str; 2] = ["starcoder2-3b", "starcoder2-7b"];
+/// file cannot be read. The 15B instruct file has a template and is compared. Since round a76 also the three base code models of D558 (DeepSeek Coder
+/// 1.3B base, Granite 3B Code Base, CodeGemma 2B); the name `deepseek-coder-1.3b-base` does not match the DeepSeek-Coder-V2-Lite instruct file.
+const BASE_FILES: [&str; 5] = ["starcoder2-3b", "starcoder2-7b", "deepseek-coder-1.3b-base", "granite-3b-code-base", "codegemma-2b"];
 const NO_TEMPLATE: &str = "the file has no chat template: llama.cpp falls back to ChatML and the own engine writes the format it knows for this model, or the plain text, so the two chat prompts are different texts";
 
 /// Does the file carry a chat template (`tokenizer.chat_template`, not empty)? `None` = the header could not be read.
@@ -384,7 +385,10 @@ mod a72_tests {
         assert_eq!(chat_skip("starcoder2-15b-instruct-v0.1-Q4_K_M.gguf", None), None);
         assert_eq!(chat_skip("qwen2.5-0.5b-instruct-q4_k_m.gguf", None), None);
         let named: Vec<&str> = crate::catalog::CATALOG.iter().map(|c| c.file).filter(|f| chat_skip(f, None) == Some(NO_TEMPLATE)).collect();
-        assert_eq!(named, ["starcoder2-3b-Q4_K_M.gguf", "starcoder2-7b-Q4_K_M.gguf"]);
+        assert_eq!(named, ["starcoder2-3b-Q4_K_M.gguf", "deepseek-coder-1.3b-base.Q4_K_M.gguf", "granite-3b-code-base.Q4_K_M.gguf", "codegemma-2b-Q4_K_M.gguf", "starcoder2-7b-Q4_K_M.gguf"], "in the order of the catalog");
+        // a76: the instruct files of the same makers have a template and are compared
+        assert_eq!(chat_skip("DeepSeek-Coder-V2-Lite-Instruct-Q2_K.gguf", None), None);
+        assert_eq!(chat_skip("codegemma-2b-Q4_K_M.gguf", Some(false)), Some(NO_TEMPLATE));
         // MobileLLaMA keeps its own reason
         assert!(chat_skip("MobileLLaMA-1.4B-Chat.Q4_K_M.gguf", Some(false)).is_some_and(|w| w.contains("Vicuna")));
         // a file that is not there has no header to read

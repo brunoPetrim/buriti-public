@@ -182,9 +182,30 @@ pub const ROWS: &[Row] = &[
     // a74 (header of the published Q4_K_M, read by range requests): 28 layers, 8 KV heads of 128; 21 layers slide (window 2048), but the own engine keeps the
     // whole cache for them, as for Mellum, so no window here
     r("aion-1.0-2.3b", "aion", 28, 8, 128, 32768, "header"),
+    // a76 (headers of the published Q4_K_M files, read by range requests): 28 layers with 2 KV heads of 256 and 36 layers with 4; three layers in four slide
+    // (window 512), but the own engine keeps the whole cache for them, as for Aion and Mellum, so no window here
+    r("spark-x2.5-1.7b", "spark2_5", 28, 2, 256, 1048576, "header"),
+    r("spark-x2.5-4b", "spark2_5", 36, 4, 256, 1048576, "header"),
+    // a76: K2-Horizon 3.7B, from the header of K2-Horizon-4B-Q4_K_M.gguf (36 layers, 32 query heads on 8 KV heads of 128, context 524288)
+    r("k2-horizon-3.7b", "k2-horizon", 36, 8, 128, 524288, "header"),
+    // HRM-Text (a76): `layers` is the number of KV cache slots (`block_count`: one per layer of every pass), not of weight layers
+    r("dfm-mimir-v1.8-1b", "hrm_text", 128, 12, 128, 4096, "header"),
+    r("dfm-mimir-v1.8-mini", "hrm_text", 48, 8, 128, 4096, "header"),
+    // a76: Maple preview 20B-A1B (header of the TQ1_0 file with the Q4_K head): 24 layers, 16 query heads on 4 KV heads of 128, 256 experts of which 8 work on a
+    // token; 18 layers slide (window 512), but the own engine keeps the whole cache for them, so no window here
+    moe(r("maple-preview-20b-a1b", "maple", 24, 4, 128, 131072, "header")),
+    // a76: Quark 150M (header): 16 layers; the own engine keeps rows of 12 KV heads of 64 for the whole context in every layer (4 of them use 4 heads); the 12
+    // sliding layers keep 3 x 768 f32 of convolution state each (110,592 bytes)
+    hybrid(r("quark-150m", "quark", 16, 12, 64, 1048576, "header"), 16, 110_592),
     r("phi-4", "phi3", 40, 10, 128, 16384, "header"),
     r("starcoder2-3b", "starcoder2", 30, 2, 128, 16384, "header"),
     r("starcoder2-15b-instruct", "starcoder2", 40, 4, 128, 16384, "header"),
+    // a76: the three base code models (D558), read from the headers of the local Q4_K_M files: DeepSeek Coder 1.3B (24 layers, 16 KV heads of 128),
+    // Granite 3B Code Base 2K (32 layers, 32 KV heads of 80, context 2048) and CodeGemma 2B (the first Gemma: 18 layers, 8 query heads on 1 KV head of
+    // 256, no sliding window)
+    r("deepseek-coder-1.3b-base", "llama", 24, 16, 128, 16384, "header"),
+    r("granite-3b-code-base", "llama", 32, 32, 80, 2048, "header"),
+    r("codegemma-2b", "gemma", 18, 1, 256, 8192, "header"),
     swa(r("gemma3-1b", "gemma3", 26, 1, 256, 32768, "header"), 22, 512),
     // a71: every 6th of the 18 layers is global
     swa(r("gemma3-270m", "gemma3", 18, 1, 256, 32768, "header"), 15, 512),
@@ -214,6 +235,9 @@ pub const ROWS: &[Row] = &[
     encoder(r("all-minilm-l6-v2", "bert", 6, 12, 32, 512, "config"), 4_224),
     encoder(r("mxbai-embed-large-v1", "bert", 24, 16, 64, 512, "config"), 11_264),
     encoder(swa(r("embeddinggemma-300m", "gemma-embedding", 24, 1, 256, 2048, "header"), 20, 512), 7_424),
+    // a76: EmbeddingGemma 2 (header of the ggml-org Q8_0 file): 20 sliding layers (2 kv heads of 256, window 1024) and 4 full ones (1 kv head of 512); `act` is
+    // 4 x 512 + 2 x 4 x 512 + 2 x 512 + 2 x 2048 + 2 x 512 + 768 (see fit.rs). The header says 262144 tokens; the own engine stops at the 8192 of the card.
+    encoder(gemma4(r("embeddinggemma-2", "gemma-embedding2", 24, 2, 256, 262144, "header"), 4 * 1024, 20 * 1024, 1024), 13_056),
     // TranslateGemma 4B is documented as Gemma 3 4B; the layout is the one read from the Gemma 3 4B header
     swa(r("translategemma-4b", "gemma3", 34, 4, 256, 131072, "config"), 29, 1024),
     r("qwen3vl-2b", "qwen3vl", 28, 8, 128, 262144, "config"),
@@ -250,6 +274,7 @@ pub fn row_for(id: &str) -> Option<Arch> {
         a.kv_local = r.kv_local_el;
         a.window = r.window;
         a.state_bytes = r.state_bytes; // hybrid rows with a sliding buffer (LFM3, A24); 0 for Gemma 4
+        a.act_per_token = r.act_per_token; // an encoder with two kinds of layer (EmbeddingGemma 2, a76); 0 for every other row of this kind
         return Some(if r.moe { a.moe() } else { a });
     }
     if r.kv_layers > 0 {

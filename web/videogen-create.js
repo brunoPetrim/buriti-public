@@ -8,6 +8,11 @@
 // the server cuts it to the video size and never stores it (a recipe only says `from_picture`).
 // Accessibility: real buttons; a control that cannot be used now is aria-disabled (still focusable) and says why through aria-describedby;
 // state goes through announce() ONLY when the stage or the verdict class changes, never on every tick.
+// a76: the verdicts come from GET /api/videogen/estimate in the names the server really sends ({ time, fit, size_warning }; estOf turns them
+// into what this screen paints): before, the screen asked the catalog route for an `estimate` field the server never sent, so with the real
+// server the time stayed at "Estimating..." and a long run was never confirmed. The time is a RANGE (two measured runs of the model scaled
+// to this computer), shown as "A to B". Sizes below the smallest one that gives a picture (`sizes_small` of the catalog) are offered, marked
+// in the list, and a warning card says before the start that they give repeated tiles; nothing is refused (owner, 2027-01-01).
 (function () {
   "use strict";
   const TICK_MS = 1000;       // one timer: follows a running job, refreshes the catalog slowly, does nothing while the screen is hidden
@@ -37,6 +42,31 @@
     if (s < 172800) return ["vid_dur_hour", Math.round(s / 3600)];
     return ["vid_dur_day", Math.round(s / 86400)];
   }
+  // the answer of GET /api/videogen/estimate as this screen paints it. The time class of the server (minutes, hours, days, hopeless) becomes
+  // ok / slow / hopeless; `seconds` is the slow end of the range (the cautious one: it decides the confirmation), `fast_seconds` the other end
+  function estOf(a) {
+    if (!a || typeof a !== "object" || !a.time || typeof a.time !== "object") return null;
+    const fit = a.fit && typeof a.fit === "object" ? a.fit : {};
+    const secs = Number(a.time.total_s), fast = Number(a.time.fast_total_s), cls = String(a.time.class || "");
+    const tv = !(secs > 0) ? "unknown" : cls === "minutes" ? "ok" : cls === "hours" ? "slow" : cls === "days" || cls === "hopeless" ? "hopeless" : "unknown";
+    return {
+      seconds: secs > 0 ? secs : 0, fast_seconds: fast > 0 && fast < secs ? fast : null, time_verdict: tv,
+      mem_verdict: ["fits", "tight", "no_fit"].includes(fit.verdict) ? fit.verdict : "",
+      mem_mb: fit.needed_mb != null ? Number(fit.needed_mb) : null, free_mb: fit.available_mb != null ? Number(fit.available_mb) : null,
+      small: !!a.size_warning,
+    };
+  }
+  // the sizes of a model for the list: the ones that give a picture first, then the small ones (below `min_size`: repeated tiles), marked
+  function sizeList(e) {
+    if (!e) return [];
+    const marks = {};
+    for (const m of Array.isArray(e.size_marks) ? e.size_marks : []) if (m && m.size != null) marks[String(m.size)] = !!m.below_min;
+    const normal = (e.sizes || []).map(String), small = (e.sizes_small || []).map(String).filter((s) => !normal.includes(s));
+    return normal.map((s) => ({ size: s, small: marks[s] === true })).concat(small.map((s) => ({ size: s, small: marks[s] !== false })));
+  }
+  // the size of a kept recipe: the server stores width and height (an older page expected a "WxH" text it never got)
+  const itemSize = (it) => (it && it.size ? String(it.size) : it && it.width > 0 && it.height > 0 ? it.width + "x" + it.height : "");
+  const isSmallSize = (e, size) => sizeList(e).some((x) => x.size === String(size) && x.small);
   const needsConfirm = (est) => !!est && (est.time_verdict === "hopeless" || Number(est.seconds) > LONG_RUN_S);
   // the file the result is: the format named by the server (header or job), else mp4
   function formatOf(contentType, fallback) {
@@ -58,7 +88,7 @@
   // the negative prompt: the field starts with the default of the model (Wan has a long official one); "reset" puts it back
   const defaultNegative = (e) => String((e && e.default_negative) || "");
   const negBody = (value) => String(value == null ? "" : value).trim();
-  window.vidPure = { framesForSeconds, secondsForFrames, durParts, needsConfirm, formatOf, defaultNegative, negBody };
+  window.vidPure = { framesForSeconds, secondsForFrames, durParts, needsConfirm, formatOf, defaultNegative, negBody, estOf, sizeList, isSmallSize, itemSize };
 
   let CAT = null, CAT_ERR = "";
   let ST = null;                 // last job status of the server
@@ -85,6 +115,8 @@
   const stepsMax = (e) => (e && e.max_steps) || (CAT && CAT.steps_max) || 50;
   const fpsOf = (e) => (e && e.fps) || 16;
   const durText = (s) => { const [k, n] = durParts(s); return T(k, { n }); };
+  // the time of an estimate: one duration, or "A to B" when the two ends of the range read differently
+  const estTimeText = (est) => { const b = durText(est.seconds), a = est.fast_seconds ? durText(est.fast_seconds) : b; return a === b ? b : T("vid_dur_range", { a, b }); };
   const mbText = (m) => (m >= 1000 ? (m / 1024).toFixed(1) + " GB" : Math.round(m) + " MB");
   const sizeLabel = (s) => String(s).replace("x", " x ");
 
@@ -134,12 +166,14 @@
     P.neg.setAttribute("aria-describedby", "vid-neg-hint");
     P.neg_reset = h("button", { type: "button", class: "btn sec sm", id: "vid-neg-reset" }, "");
     P.neg_reset.onclick = () => { P.neg.value = defaultNegative(selected()); NEG_DIRTY = false; paintNeg(); announce(T("vid_neg_reset_done")); P.neg.focus(); };
-    P.size = h("select", { id: "vid-size", onchange: () => wantEstimate() });
+    P.size = h("select", { id: "vid-size", "aria-describedby": "vid-small", onchange: () => { paintSmall(true); wantEstimate(); } });
+    // the warning of a size that gives no picture: shown BEFORE the start, as soon as such a size is chosen
+    P.small = h("div", { class: "card warn", id: "vid-small", role: "group", hidden: "" }, "");
     P.seconds = h("input", { id: "vid-seconds", type: "number", min: "0.5", step: "0.5", inputmode: "decimal", oninput: () => { paintFrames(); wantEstimate(); } });
     P.frames_hint = h("div", { class: "hint", id: "vid-frames-hint" }, "");
     P.seconds.setAttribute("aria-describedby", "vid-frames-hint");
     P.steps = h("input", { id: "vid-steps", type: "number", min: "1", max: "50", inputmode: "numeric", oninput: () => { STEPS_DIRTY = true; wantEstimate(); } });
-    P.guidance = h("input", { id: "vid-guidance", type: "number", min: "0", max: "20", step: "0.1", inputmode: "decimal" });
+    P.guidance = h("input", { id: "vid-guidance", type: "number", min: "0", max: "20", step: "0.1", inputmode: "decimal", oninput: () => wantEstimate() });
     P.seed = h("input", { id: "vid-seed", type: "text", inputmode: "numeric", autocomplete: "off", spellcheck: "false" });
     P.keep = h("input", { id: "vid-keep", type: "checkbox" });
     P.keep_t = h("span", { id: "vid-keep-t" }, "");
@@ -199,6 +233,7 @@
       field("vid-prompt", "vid_prompt", P.prompt),
       field("vid-neg", "vid_neg_label", P.neg), P.neg_hint, h("div", { class: "row" }, P.neg_reset),
       h("div", { class: "row" }, field("vid-size", "vid_size_label", P.size), field("vid-seconds", "vid_seconds", P.seconds), field("vid-steps", "img_steps", P.steps)),
+      P.small,
       P.frames_hint, P.steps_hint,
       h("div", { class: "row" }, field("vid-guidance", "vid_guidance", P.guidance), field("vid-seed", "img_seed", P.seed)),
       P.keep_lab, P.keep_hint,
@@ -246,6 +281,7 @@
     setText(P.keep_hint, T("vid_keep_prompt_hint"));
     setText(P.i2v, T("vid_i2v")); setText(P.i2v_hint, T("vid_i2v_hint")); setText(P.pic_remove, T("vid_i2v_remove")); paintPicture();
     setText(P.verdict_h, T("vid_verdict_h"));
+    paintSizes(); paintSmall(false);
     setText(P.go, T("vid_generate"));
     setText(P.stop, ST && ST.state === "stopping" ? T("img_stopping") : T("cancel"));
     setText(P.conf_go, T("vid_confirm_go")); setText(P.conf_no, T("cancel"));
@@ -296,11 +332,12 @@
   function onModel(userChange) {
     const e = selected();
     if (!e) { P.size.replaceChildren(); P.exp.hidden = true; return; }
-    const sizes = (e.sizes || []).map(String);
+    const list = sizeList(e), sizes = list.map((x) => x.size);
     const cur = P.size.value;
-    P.size.replaceChildren(...sizes.map((s) => h("option", { value: s }, sizeLabel(s))));
+    P.size.replaceChildren(...list.map((x) => h("option", { value: x.size }, sizeOptText(x))));
     const def = sizes.includes(String(e.default_size)) ? String(e.default_size) : sizes[0] || "";
     P.size.value = userChange === false && sizes.includes(cur) ? cur : def;
+    paintSmall(false);
     if (userChange || !P.seconds.value) P.seconds.value = String(secondsForFrames(e.frames_default || 33, fpsOf(e)));
     if (userChange || !STEPS_DIRTY || !P.steps.value) { P.steps.value = String(e.steps || 20); STEPS_DIRTY = false; }
     if (userChange || !P.guidance.value) P.guidance.value = String(e.guidance != null ? e.guidance : 5);
@@ -310,6 +347,22 @@
     P.exp.hidden = !e.experimental;
     setText(P.exp, e.experimental ? T("vidc_experimental_note") : "");
     paintFrames();
+  }
+  // a small size says in the list itself that it gives no picture
+  const sizeOptText = (x) => (x.small ? T("vid_size_small_opt", { size: sizeLabel(x.size) }) : sizeLabel(x.size));
+  // the words of the options in the language of the page (the list itself is rebuilt only when the model changes)
+  function paintSizes() {
+    const list = sizeList(selected());
+    for (const o of Array.from(P.size.children || [])) { const x = list.find((y) => y.size === o.value); if (x) setText(o, sizeOptText(x)); }
+  }
+  // the warning card of a small size; announced once, when the person chooses such a size (not when the page repaints)
+  function paintSmall(byUser) {
+    const e = selected(), small = !!e && isSmallSize(e, P.size.value);
+    const text = small ? T("vid_small_warn", { size: sizeLabel(P.size.value), min: sizeLabel(e.min_size || e.default_size || "") }) : "";
+    const was = !P.small.hidden;
+    setText(P.small, text);
+    P.small.hidden = !small;
+    if (small && byUser && !was) announce(text);
   }
   // "reset" is only useful when the text differs from the default
   function paintNeg() {
@@ -329,7 +382,9 @@
   }
 
   // ---------- the verdicts (asked from the server for the current settings; an old answer is dropped)
-  function estKey() { const e = selected(), f = readFrames(); return e && f != null ? [e.id, P.size.value, f, Math.round(Number(P.steps.value) || 0)].join("|") : ""; }
+  // guidance above 1 means two passes of the model per step: it is part of the question
+  function readGuidance() { const g = Number(String(P.guidance.value).replace(",", ".")); return P.guidance.value !== "" && Number.isFinite(g) && g >= 0 && g <= 20 ? g : null; }
+  function estKey() { const e = selected(), f = readFrames(), g = readGuidance(); return e && f != null ? [e.id, P.size.value, f, Math.round(Number(P.steps.value) || 0), g == null ? "" : g > 1 ? "guided" : "plain"].join("|") : ""; }
   function wantEstimate() {
     if (EST_TIMER) { clearTimeout(EST_TIMER); EST_TIMER = 0; }
     EST_TIMER = setTimeout(() => { EST_TIMER = 0; loadEstimate(); }, ESTIMATE_DELAY_MS);
@@ -339,11 +394,10 @@
     const key = estKey(); if (!key) { EST = null; EST_KEY = ""; paintVerdict(); return; }
     const e = selected(), f = readFrames(), seq = ++EST_SEQ;
     try {
-      const c = await (await api("/videogen/catalog?model=" + encodeURIComponent(e.id) + "&size=" + encodeURIComponent(P.size.value) + "&frames=" + f + "&steps=" + Math.round(Number(P.steps.value) || 0))).json();
+      const g = readGuidance();
+      const c = await (await api("/videogen/estimate?model=" + encodeURIComponent(e.id) + "&size=" + encodeURIComponent(P.size.value) + "&frames=" + f + "&steps=" + Math.round(Number(P.steps.value) || 0) + (g == null ? "" : "&guidance=" + g))).json();
       if (seq !== EST_SEQ) return; // a newer question was asked meanwhile
-      const en = (c.entries || []).find((x) => x.id === e.id);
-      EST = en && en.estimate ? en.estimate : null; EST_KEY = key;
-      if (en && CAT) { const mine = entryOf(e.id); if (mine && en.fit) mine.fit = en.fit; }
+      EST = estOf(c); EST_KEY = key;
     } catch (x) { if (seq === EST_SEQ) { EST = null; EST_KEY = ""; } }
     paintVerdict(); paintForm();
   }
@@ -355,7 +409,7 @@
     let time = "", tk = "none", mem = "", mk = "none";
     if (!fresh) { time = T("vid_time_wait"); mem = ""; }
     else {
-      const tv = fresh.time_verdict || "unknown", d = durText(fresh.seconds);
+      const tv = fresh.time_verdict || "unknown", d = estTimeText(fresh);
       tk = tv;
       time = T(tv === "ok" ? "vidc_time_ok" : tv === "slow" ? "vidc_time_slow" : tv === "hopeless" ? "vidc_time_hopeless" : "vid_time_unknown", { time: d });
       mk = fresh.mem_verdict || "";
@@ -440,7 +494,7 @@
     const fresh = EST && EST_KEY === estKey() ? EST : null;
     if (needsConfirm(fresh) && !CONFIRM_OK) {
       setText(P.conf_h, T(fresh.time_verdict === "hopeless" ? "vid_confirm_h_hopeless" : "vid_confirm_h"));
-      setText(P.conf_t, T(fresh.time_verdict === "hopeless" ? "vid_confirm_t_hopeless" : "vid_confirm_t", { time: durText(fresh.seconds) }));
+      setText(P.conf_t, T(fresh.time_verdict === "hopeless" ? "vid_confirm_t_hopeless" : "vid_confirm_t", { time: estTimeText(fresh) }));
       P.confirm.hidden = false;
       announce(P.conf_h.textContent + ". " + P.conf_t.textContent);
       P.conf_go.focus();
@@ -532,7 +586,7 @@
   const fmtBytes = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(0, Math.round(b / 1024)) + " KB");
   const dateText = (t0) => { try { return new Date(t0 * 1000).toLocaleString(); } catch (e) { return ""; } };
   function itemCard(it) {
-    const meta = T("vid_gal_meta", { model: it.model, size: sizeLabel(it.size), frames: it.frames, steps: it.steps, seed: it.seed, date: dateText(it.created), version: it.engine }) + (it.from_picture ? " \u00b7 " + T("vid_gal_from_picture") : "");
+    const meta = T("vid_gal_meta", { model: it.model, size: sizeLabel(itemSize(it)), frames: it.frames, steps: it.steps, seed: it.seed, date: dateText(it.created), version: it.engine }) + (it.from_picture ? " \u00b7 " + T("vid_gal_from_picture") : "");
     const btn = (key, id, fn, cls) => h("button", { type: "button", class: "btn sm " + (cls || "sec"), id: id + it.id, "aria-label": T(key + "_for", { prompt: String(it.prompt).slice(0, 60) }), onclick: fn }, T(key));
     return h("li", { class: "card", id: "vid-gal-" + it.id },
       h("div", {}, h("strong", {}, it.prompt)),
@@ -556,15 +610,17 @@
     P.gal_list.replaceChildren(...items.map(itemCard));
   }
   async function playItem(it) {
-    LAST = { model: it.model, prompt: it.prompt, size: it.size, frames: it.frames, fps: it.fps || 16, steps: it.steps, guidance: it.guidance, seed: it.seed, from_picture: !!it.from_picture };
-    await showResult("/videogen/gallery/video?id=" + encodeURIComponent(it.id), it.format);
+    LAST = { model: it.model, prompt: it.prompt, size: itemSize(it), frames: it.frames, fps: it.fps || 16, steps: it.steps, guidance: it.guidance, seed: it.seed, from_picture: !!it.from_picture };
+    // a kept clip is served by the result route under the id of its recipe (there is no other route for it)
+    await showResult("/videogen/result?id=" + encodeURIComponent(it.id), formatOf(it.content_type, it.format));
     if (P.video.focus) P.save.focus();
   }
   // put a recipe back in the form (the same seed gives the same video again; another seed gives a new one)
   function useRecipe(it, sameSeed) {
     const has = (sel, v) => Array.from(sel.children).some((o) => o.getAttribute("value") === String(v));
     if (has(P.model, it.model)) { P.model.value = it.model; onModel(true); }
-    if (has(P.size, it.size)) P.size.value = String(it.size);
+    if (has(P.size, itemSize(it))) P.size.value = itemSize(it);
+    paintSmall(false);
     const e = selected(), fps = it.fps || fpsOf(e);
     P.seconds.value = String(secondsForFrames(it.frames, fps));
     P.steps.value = String(it.steps); STEPS_DIRTY = true;

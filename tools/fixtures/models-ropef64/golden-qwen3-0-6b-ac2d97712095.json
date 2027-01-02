@@ -8,19 +8,40 @@
   "catalog_id": "qwen3-0.6b"
  },
  "recorded": {
-  "date": "2026-12-06",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; BURITI_ROPE_F64=1 (the RoPE sine and cosine in f64, D176); a dev-profile build of the working tree of 2026-12-06 on Windows x86-64",
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens; BURITI_ROPE_F64=1 (the RoPE sine and cosine in f64)",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
+  "buriti_env": {
+   "BURITI_ROPE_F64": "1"
+  },
+  "host": {
+   "node": "v26.13.0",
+   "os": "win32",
+   "os_release": "10.0.19045",
+   "arch": "x64"
+  },
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label qwen3-0-6b --id qwen3-0.6b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 21, "finish_reason": "length", "excerpt_40": "<think> Okay, the user is asking for the", "digest": "1bf141f6d79ac47e", "tokens": [
   ["7d329bb7",-0.0015,[["7d329bb7",-0.0015],["d6b60b51",-10.0931],["17a9ea43",-10.1106],["d5574f0e",-10.1967],["728a629e",-10.4137]]],
@@ -48,7 +69,7 @@
   ["cdb4ee2a",-0.097,[["cdb4ee2a",-0.097],["0f6e662c",-3.0468],["ab5df625",-3.6082],["0673d69f",-4.0424],["88eb5a7e",-9.2675]]],
   ["c4dff3e2",-0.6593,[["c4dff3e2",-0.6593],["e594dbea",-0.828],["2c16f3ca",-3.4846],["ddd14a27",-4.5299],["d59705bf",-6.4051]]]
  ]},
- {"id": "code", "prompt_tokens": 20, "finish_reason": "length", "excerpt_40": "<think> Okay, I need to write a Python f", "digest": "ed3786c06fa06e0a", "tokens": [
+ {"id": "code", "prompt_tokens": 20, "finish_reason": "length", "excerpt_40": "<think> Okay, I need to write a Python f", "digest": "112c2725506b5380", "tokens": [
   ["7d329bb7",-0.001,[["7d329bb7",-0.001],["17a9ea43",-9.1615],["d6b60b51",-9.6873],["728a629e",-10.5744],["27a729a0",-10.7452]]],
   ["01ba4719",0,[["01ba4719",0],["7eb70257",-14.8555],["75a11da4",-17.9932],["84873854",-18.7571],["6a3cf519",-19.1205]]],
   ["16584052",-0.0103,[["16584052",-0.0103],["2b1ee291",-5.0578],["bdc7e965",-6.3924],["a83dd0cc",-6.6425],["b344d80e",-8.7949]]],
@@ -63,16 +84,16 @@
   ["5278bc4f",-0.0126,[["5278bc4f",-0.0126],["84d0f765",-4.3856],["d68a917b",-9.9127],["d71f1557",-11.4842],["a3fa3964",-12.2132]]],
   ["d406acc5",-0.0004,[["d406acc5",-0.0004],["80a5d67b",-8.4386],["2a52cea1",-9.8421],["8d96f403",-9.9474],["c997f51a",-10.2913]]],
   ["fe0663fd",0,[["fe0663fd",0],["719a0adf",-14.7122],["ac5b2b82",-14.8283],["2c16f3ca",-17.1411],["7de598b3",-17.2296]]],
-  ["54434b59",-1.0414,[["ac5b2b82",-0.4355],["54434b59",-1.0414],["258ff223",-8.9907],["0557e855",-11.8888],["36a9e7f1",-14.4378]]],
-  ["0557e855",0,[["0557e855",0],["03660f2f",-11.9668],["87865735",-13.5887],["5b39965a",-13.7571],["71e3deb0",-13.9614]]],
-  ["57f6cb13",0,[["57f6cb13",0],["bf8904be",-12.8177],["00aba6f9",-14.405],["16e9c545",-15.0994],["d6a2790c",-16.1219]]],
-  ["cdb4ee2a",0,[["cdb4ee2a",0],["0673d69f",-14.6844],["d03502c4",-15.0022],["a3fa3964",-15.459],["eb4bd64f",-16.2428]]],
-  ["0f8c6817",-0.3074,[["0f8c6817",-0.3074],["18cee9d8",-1.3326],["8f9adc01",-7.733],["b449541c",-8.0776],["5436f9db",-10.2318]]],
-  ["516f64fe",-0.228,[["516f64fe",-0.228],["edc00d4d",-1.5904],["2744ccd1",-11.3944],["2e6659aa",-13.153],["9a8105d7",-14.4138]]],
-  ["4344237b",-0.0044,[["4344237b",-0.0044],["4e662cea",-5.4613],["8ba3d925",-9.2104],["4130714a",-11.3449],["be2d2fd7",-11.9883]]],
-  ["0f6e662c",-0.0095,[["0f6e662c",-0.0095],["cdb4ee2a",-4.7008],["ab5df625",-8.2239],["0673d69f",-9.752],["8dc6a825",-11.4284]]],
-  ["8dc6a825",-0.0079,[["8dc6a825",-0.0079],["ea91ecc2",-5.5543],["fe0663fd",-5.5643],["5c6074c6",-10.091],["a2c05aff",-10.5505]]],
-  ["84d0f765",-0.0593,[["84d0f765",-0.0593],["0557e855",-3.1046],["fe0663fd",-4.5994],["ea91ecc2",-6.3761],["c4dff3e2",-8.4271]]]
+  ["ac5b2b82",-0.4355,[["ac5b2b82",-0.4355],["54434b59",-1.0414],["258ff223",-8.9907],["0557e855",-11.8888],["36a9e7f1",-14.4378]]],
+  ["0762d36f",0,[["0762d36f",0],["6bde0b83",-11.2239],["237c95e3",-13.6135],["3973e022",-13.9526],["a11d1f9c",-14.8303]]],
+  ["0557e855",0,[["0557e855",0],["03660f2f",-11.9267],["5b39965a",-13.7787],["71e3deb0",-14.2244],["faa28386",-14.7191]]],
+  ["57f6cb13",0,[["57f6cb13",0],["bf8904be",-12.0835],["00aba6f9",-14.5094],["16e9c545",-14.9289],["8b719da7",-16.1441]]],
+  ["cdb4ee2a",0,[["cdb4ee2a",0],["0673d69f",-14.6194],["d03502c4",-14.919],["a3fa3964",-15.0111],["eb4bd64f",-16.2489]]],
+  ["0f8c6817",-0.2952,[["0f8c6817",-0.2952],["18cee9d8",-1.3666],["b449541c",-8.211],["8f9adc01",-8.3571],["5436f9db",-10.0944]]],
+  ["516f64fe",-0.2257,[["516f64fe",-0.2257],["edc00d4d",-1.5993],["2744ccd1",-11.5477],["2e6659aa",-13.1721],["9a8105d7",-14.3004]]],
+  ["4344237b",-0.0035,[["4344237b",-0.0035],["4e662cea",-5.7146],["8ba3d925",-8.9996],["4130714a",-11.0209],["be2d2fd7",-12.3882]]],
+  ["0f6e662c",-0.0059,[["0f6e662c",-0.0059],["cdb4ee2a",-5.1987],["ab5df625",-8.3093],["0673d69f",-9.5973],["8dc6a825",-11.791]]],
+  ["8dc6a825",-0.0078,[["8dc6a825",-0.0078],["ea91ecc2",-5.4393],["fe0663fd",-5.707],["5c6074c6",-10.0306],["a2c05aff",-10.7547]]]
  ]},
  {"id": "pt", "prompt_tokens": 23, "finish_reason": "length", "excerpt_40": "<think> Okay, the user wants to translat", "digest": "7e155a4e4d4d93bf", "tokens": [
   ["7d329bb7",-0.0004,[["7d329bb7",-0.0004],["17a9ea43",-10.4368],["d6b60b51",-10.625],["4a29344e",-10.6419],["11ec4fd2",-11.6838]]],

@@ -59,7 +59,16 @@ const arg = (a, n, d) => { const i = a.indexOf("--" + n); return i >= 0 && a[i +
 const flag = (a, n, d = false) => { const i = a.indexOf("--" + n); if (i < 0) return d; const v = a[i + 1]; return v === undefined || v.startsWith("--") ? true : /^(1|true|yes|on)$/i.test(v); };
 const log = (...x) => console.log("[compare]", ...x);
 function freeGiB(dir) { try { const s = fs.statfsSync(dir); return (s.bavail * s.bsize) / GiB; } catch (_) { return Infinity; } }
-const loadModels = () => JSON.parse(fs.readFileSync(path.join(__dirname, "ci-compare-models.json"), "utf8"));
+// The big models and the float controls of compare-llama-big.yml (a76) live in their own manifest, tools/ci-big-manifest.json (same entry shape,
+// checked by tools/ci-big.js); they are added to the table here so that `run --model <id>` finds them. An id of ci-compare-models.json always
+// wins: the big manifest can add a model, never change one (tools/ci-big.js refuses a manifest that repeats an id).
+function loadModels() {
+  const base = JSON.parse(fs.readFileSync(path.join(__dirname, "ci-compare-models.json"), "utf8"));
+  const bigPath = path.join(__dirname, "ci-big-manifest.json");
+  if (!fs.existsSync(bigPath)) return base;
+  const big = JSON.parse(fs.readFileSync(bigPath, "utf8"));
+  return { ...base, models: { ...(big.models || {}), ...base.models } };
+}
 function tryRun(cmd, args) { try { return execFileSync(cmd, args, { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] }); } catch (_) { return null; } }
 function machineNow() {
   return C.collectMachine({ platform: process.platform, arch: process.arch, cpus: os.cpus(), totalmem: os.totalmem(), readFile: (p) => { try { return fs.readFileSync(p, "utf8"); } catch (_) { return null; } }, run: tryRun });
@@ -374,17 +383,19 @@ async function runVariant(ctx, spec, label, file, { floatRef = null, speed = tru
   let ldata, odata, ltok = null;
   const server = new L.LlamaServer({ bin: ctx.llama.server, root: ctx.llama.root, args: llamaArgs });
   try {
-    await server.start({ readyMs: 600000 });
+    await server.start({ readyMs: spec.llama_ready_ms || 600000 }); // a76: a big file may ask for longer (tools/ci-big-manifest.json)
     v.llama_ready_seconds = server.ready_seconds;
     ldata = await collectLlama(server, plan, spec, tokenTextsFor(spec), tokens);
   } catch (e) {
     v.skipped.push("llama.cpp side failed: " + e.message.slice(0, 240));
     log("llama.cpp side failed:", e.message);
   } finally { await server.stop(); }
-  const app = new OwnApp({ exe: ctx.exe, home: ctx.home, threads: ctx.threads });
+  // a76: `own_env` (for example BURITI_NO_REPACK=1 on a file near the RAM of the runner) and `own_ready_ms` come from the entry; absent = as before
+  const app = new OwnApp({ exe: ctx.exe, home: ctx.home, threads: ctx.threads, env: spec.own_env });
   try {
     await app.start();
-    v.own_load_seconds_noise = await app.loadModel(ctx.local && ctx.local[label] ? file : path.basename(file));
+    if (spec.own_env) v.own_engine_env = Object.entries(spec.own_env).map(([k, x]) => `${k}=${x}`).join(" ");
+    v.own_load_seconds_noise = await app.loadModel(ctx.local && ctx.local[label] ? file : path.basename(file), { readyMs: spec.own_ready_ms || 600000 });
     odata = await collectOwn(app, plan);
     if (ldata) {
       const cl = compareLogits(odata, ldata, plan);

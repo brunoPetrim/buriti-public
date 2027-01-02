@@ -448,6 +448,22 @@
    },
    "min_ram_gib": 3
   },
+  "embeddinggemma-2": {
+   "title": "EmbeddingGemma 2 Q8_0 (text; own engine written in round a76, never compared before this job)",
+   "suite": "embed-rerank",
+   "kind": "embed",
+   "files": {
+    "Q8_0": {
+     "file": "embeddinggemma-2-Q8_0.gguf",
+     "url": "https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/resolve/main/embeddinggemma-2-Q8_0.gguf",
+     "revision": "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+     "bytes": 309855456,
+     "sha256": "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135",
+     "source": "catalog:embeddinggemma-2"
+    }
+   },
+   "min_ram_gib": 3
+  },
   "qwen3-reranker-0.6b": {
    "title": "Qwen3-Reranker 0.6B Q8_0",
    "suite": "embed-rerank",

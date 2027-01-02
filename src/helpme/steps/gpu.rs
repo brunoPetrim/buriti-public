@@ -216,7 +216,8 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, way:
     let mut ok_runs = 0;
     for p in &fixed.prompts {
         let Some((_, cpu_toks)) = cpu.runs.iter().find(|(id, _)| id == &p.id) else { continue };
-        match ctx.chat(t, &p.text, fixed.n_tokens, fixed.top_logprobs, None).await {
+        // the CPU answers it is compared with were asked with the plain first choice (the model step): the GPU is asked the same way
+        match ctx.chat(t, &p.text, fixed.n_tokens, fixed.top_logprobs, Some(golden::plain_request())).await {
             Ok(c) => {
                 let cmp = golden::compare_tokens(&p.id, cpu_toks, &c.tokens);
                 match cmp.first_divergence {

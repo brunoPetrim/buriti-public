@@ -8,14 +8,14 @@
   "catalog_id": "granite-4.2-3b"
  },
  "recorded": {
-  "date": "2026-12-16",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "Recorded 2026-12-16 on the owner's Windows 10 x86-64 development machine (Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz), CPU only (processor forced to cpu by the tool), with a COPY of the dev-profile executable (opt-level 3, no debug information) built from the 0.8.4 working tree on top of commit 3d7935cbc65ee42230e6e9edf89077cdf4a98ee2 (uncommitted changes); executable SHA-256 ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1; rustc 1.100.0 (0ef1bc386 2026-11-09); no BURITI_* variable set (the AVX2 path and the default repack, as the program picks them); recorded twice, the two files identical.",
-  "source": null,
-  "executable_sha256": "ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1",
-  "executable_bytes": 53765509,
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
   "buriti_env": {},
   "host": {
    "node": "v26.13.0",
@@ -23,16 +23,23 @@
    "os_release": "10.0.19045",
    "arch": "x64"
   },
-  "model_sha256_argument": "e0406663965846ae22a403456eb826ccce5f450840491f71952f18a7cb78e7d5",
-  "command": "node tools/models-run.js --bin <bin> --file <file> --label granite-4.2-3b --sha256 e0406663965846ae22a403456eb826ccce5f450840491f71952f18a7cb78e7d5 --kind family --id granite-4.2-3b --out <out> --golden-dir <golden-dir> --record --how <how>",
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label granite-4.2-3b --id granite-4.2-3b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 28, "finish_reason": "length", "excerpt_40": "The user asks: \"What is the capital of F", "digest": "27f824bff81edc36", "tokens": [
   ["b344d80e",-0.715,[["b344d80e",-0.715],["f3fe997b",-1.5587],["b512d97e",-1.8286],["16584052",-1.9678],["aa78ff00",-12.0135]]],
@@ -60,7 +67,7 @@
   ["84d0f765",0,[["84d0f765",0],["e7ac0786",-23.6123],["7de598b3",-25.4263],["01ba4719",-26.3818],["663ea1bf",-26.9977]]],
   ["7ff5e848",-0.0233,[["7ff5e848",-0.0233],["857ee154",-3.7758],["ff178f29",-10.1118],["e7ac0786",-10.5244],["368e19fe",-12.2971]]]
  ]},
- {"id": "code", "prompt_tokens": 28, "finish_reason": "length", "excerpt_40": "Okay, the user asked for a Python functi", "digest": "ecaa81264e60962e", "tokens": [
+ {"id": "code", "prompt_tokens": 28, "finish_reason": "length", "excerpt_40": "Okay, the user asked for a Python functi", "digest": "4c3d46ddbf7cfb93", "tokens": [
   ["16584052",-0.1468,[["16584052",-0.1468],["f3fe997b",-2.0848],["b344d80e",-4.4177],["b512d97e",-8.8184],["565339bc",-10.5146]]],
   ["d03502c4",0,[["d03502c4",0],["7114b6b6",-11.3693],["fe0663fd",-12.7265],["7de598b3",-14.5904],["e8690553",-14.9376]]],
   ["fe0663fd",-0.0009,[["fe0663fd",-0.0009],["c4dff3e2",-7.0425],["0aa0076a",-12.8715],["947a501a",-13.6538],["16357692",-13.6816]]],
@@ -73,18 +80,18 @@
   ["5278bc4f",-0.0001,[["5278bc4f",-0.0001],["84d0f765",-9.3167],["8e7fc023",-18.8341],["a5965002",-19.63],["d406acc5",-21.0511]]],
   ["d406acc5",0,[["d406acc5",0],["00bcf657",-20.9086],["153b2a38",-20.9837],["36a9e7f1",-25.4974],["a5965002",-26.3193]]],
   ["fe0663fd",0,[["fe0663fd",0],["36a9e7f1",-25.4767],["01ba4719",-26.2775],["b9776d7d",-26.3727],["7de598b3",-32.357]]],
-  ["54434b59",-1.6097,[["ac5b2b82",-0.2231],["54434b59",-1.6097],["258ff223",-14.5452],["36a9e7f1",-18.6151],["1b16b1df",-22.9405]]],
-  ["0557e855",0,[["0557e855",0],["03660f2f",-17.3551],["ffa68cee",-27.1637],["36a9e7f1",-28.3664],["5b39965a",-28.6715]]],
-  ["57f6cb13",0,[["57f6cb13",0],["bf8904be",-22.5587],["a8df4050",-23.4128],["12886f9d",-23.4575],["00aba6f9",-24.2909]]],
-  ["cdb4ee2a",0,[["cdb4ee2a",0],["b5280e40",-19.6553],["d092bea4",-19.7005],["d84e7279",-20.7975],["12aca9f6",-21.3305]]],
-  ["0f8c6817",-0.3834,[["0f8c6817",-0.3834],["01ba4719",-1.4139],["c4dff3e2",-2.6408],["18cee9d8",-5.5385],["b449541c",-13.7944]]],
-  ["516f64fe",0,[["516f64fe",0],["edc00d4d",-14.6608],["2744ccd1",-18.823],["d30af076",-19.8912],["0733a3f8",-20.7212]]],
-  ["8ba3d925",-0.4953,[["8ba3d925",-0.4953],["4344237b",-0.9405],["4130714a",-8.6637],["d0cb7e2a",-14.4457],["a4963158",-15.5743]]],
-  ["8dc6a825",-0.0097,[["8dc6a825",-0.0097],["fe0663fd",-5.0672],["5c6074c6",-5.7104],["0557e855",-12.0348],["cdb4ee2a",-16.1513]]],
-  ["0557e855",-0.031,[["0557e855",-0.031],["84d0f765",-3.5074],["fe0663fd",-7.5275],["03660f2f",-12.3445],["f54afed4",-16.8779]]],
-  ["93952640",-0.2331,[["93952640",-0.2331],["a8bdfde1",-1.572],["bf8904be",-8.1804],["f8ef6146",-10.1881],["d659dc49",-12.0342]]],
-  ["cdb4ee2a",-0.0001,[["cdb4ee2a",-0.0001],["e7ac0786",-9.814],["bda05058",-13.6207],["d092bea4",-16.593],["86b73f81",-16.8454]]],
-  ["2c16f3ca",-1.8021,[["01ba4719",-0.1809],["2c16f3ca",-1.8021],["461ce893",-7.9188],["0557e855",-8.8974],["d9b1e4a1",-11.219]]]
+  ["ac5b2b82",-0.2231,[["ac5b2b82",-0.2231],["54434b59",-1.6097],["258ff223",-14.5452],["36a9e7f1",-18.6151],["1b16b1df",-22.9405]]],
+  ["3973e022",0,[["3973e022",0],["876890b5",-16.8513],["6bde0b83",-21.1198],["236b57c0",-23.771],["d2e2adf7",-23.8178]]],
+  ["6bde0b83",0,[["6bde0b83",0],["b9776d7d",-21.7757],["6d437c08",-24.4179],["dd20955d",-24.4415],["ab8dd5f4",-24.7399]]],
+  ["0557e855",0,[["0557e855",0],["03660f2f",-19.0545],["36a9e7f1",-25.5887],["01ba4719",-27.5866],["ffa68cee",-27.6581]]],
+  ["57f6cb13",0,[["57f6cb13",0],["bf8904be",-21.7436],["12886f9d",-23.8469],["a8df4050",-24.1151],["00aba6f9",-24.9313]]],
+  ["cdb4ee2a",0,[["cdb4ee2a",0],["d092bea4",-18.1499],["b5280e40",-19.5606],["12aca9f6",-20.2225],["d84e7279",-20.3348]]],
+  ["0f8c6817",-0.4273,[["0f8c6817",-0.4273],["01ba4719",-1.3424],["c4dff3e2",-2.4817],["18cee9d8",-5.8497],["5436f9db",-13.6812]]],
+  ["516f64fe",0,[["516f64fe",0],["edc00d4d",-16.0248],["2744ccd1",-18.9319],["d30af076",-20.148],["0733a3f8",-20.3554]]],
+  ["4344237b",-0.4317,[["4344237b",-0.4317],["8ba3d925",-1.0484],["4130714a",-9.1043],["d0cb7e2a",-14.3156],["a4963158",-15.404]]],
+  ["0f6e662c",-0.0035,[["0f6e662c",-0.0035],["cdb4ee2a",-5.7325],["8dc6a825",-8.2425],["a4262e1c",-13.4103],["673ebd98",-13.847]]],
+  ["8dc6a825",0,[["8dc6a825",0],["ea91ecc2",-12.5764],["fe0663fd",-15.8443],["12275d26",-18.4309],["8044aae1",-18.8292]]],
+  ["84d0f765",0,[["84d0f765",0],["663ea1bf",-19.1953],["01ba4719",-21.2732],["36a9e7f1",-22.5318],["98aa8c57",-22.6179]]]
  ]},
  {"id": "pt", "prompt_tokens": 30, "finish_reason": "length", "excerpt_40": "Okay, the user asked me to translate \"bo", "digest": "1e368f859f7fcf5e", "tokens": [
   ["16584052",-0.0001,[["16584052",-0.0001],["b344d80e",-9.1648],["b512d97e",-11.0861],["f3fe997b",-11.1993],["843ac011",-14.4141]]],

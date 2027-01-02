@@ -17,6 +17,19 @@ pub const PROMPTS_JSON: &str = include_str!("../../tools/fixtures/models/prompts
 const NEAR_TIE: f64 = 0.05;
 const TOP: usize = 5;
 
+/// The sampler setting of a recording (round a76). `plain`: the plain first choice at every token, asked with the request fields of
+/// `prompts.json` (`sampler_request`: no repeat, frequency or presence penalty). The chat default of the own engine applies a repeat penalty
+/// of 1.05 over the last 64 tokens (prompt included) BEFORE the pick even at temperature 0, so an answer recorded with it can emit a token
+/// that is not the raw first choice; the log-probabilities of the files are always the raw ones. A file that does not name its setting is
+/// an old recording (`default`).
+pub const SAMPLER_PLAIN: &str = "plain";
+pub const SAMPLER_OLD: &str = "default";
+/// The verdict of a file that was recorded with the other setting: a named state, never a difference.
+pub const OLD_RECORDING: &str = "recorded with the old setting, not compared";
+/// No line of keys of the report is longer than this (the short report of a CI job keeps 160 characters of a line of the model sections).
+pub const KEYS_LINE_MAX: usize = 150;
+const KEYS_PER_LINE: usize = 12;
+
 #[derive(Clone, Debug)]
 pub struct Tok {
     pub k: String,
@@ -39,6 +52,8 @@ pub struct Golden {
     pub sha256: String,
     pub platform: String,
     pub date: String,
+    /// `SAMPLER_PLAIN` or `SAMPLER_OLD`: the sampler setting the answer was recorded with (`settings.sampler` of the file)
+    pub sampler: String,
     pub prompts: Vec<GPrompt>,
     /// Other accepted answers of the same file, one per class of machines (the float summation order of the non-AVX2 paths, ARM64...); see
     /// `compare_run_family`. Only the ones that passed `alt_problems` are here.
@@ -78,6 +93,10 @@ pub struct FixedPrompt {
 pub struct Fixed {
     pub n_tokens: u32,
     pub top_logprobs: u32,
+    /// the sampler setting every golden request of this program asks for (`sampler` of `prompts.json`)
+    pub sampler: String,
+    /// the request fields of that setting (`sampler_request` of `prompts.json`), merged into the body of the chat request
+    pub request: Value,
     pub prompts: Vec<FixedPrompt>,
 }
 
@@ -89,9 +108,56 @@ pub fn fixed() -> &'static Fixed {
         Fixed {
             n_tokens: v["n_tokens"].as_u64().unwrap_or(24) as u32,
             top_logprobs: v["top_logprobs"].as_u64().unwrap_or(5) as u32,
+            sampler: v["sampler"].as_str().unwrap_or(SAMPLER_OLD).to_string(),
+            request: if v["sampler_request"].is_object() { v["sampler_request"].clone() } else { Value::Object(Default::default()) },
             prompts: v["prompts"].as_array().map(|a| a.iter().map(|p| FixedPrompt { id: p["id"].as_str().unwrap_or("").to_string(), text: p["text"].as_str().unwrap_or("").to_string() }).collect()).unwrap_or_default(),
         }
     })
+}
+
+/// The request fields that ask for the plain first choice: what the recorder (`tools/models-run.js`), `validate-models` and this battery all
+/// send with the 3 fixed prompts, read from the one `prompts.json`. Merge it into the chat body (`Ctx::chat`, the `extra` argument).
+pub fn plain_request() -> Value {
+    let mut v = fixed().request.clone();
+    if a76_gold_plant(2) {
+        if let Some(o) = v.as_object_mut() {
+            o.remove("repeat_penalty");
+        }
+    }
+    v
+}
+
+/// `Some(words)` when the file was recorded with another sampler setting than the one this program asks for: it is NOT compared (the two
+/// answers can differ without any defect), and the words say so. `None` = compare.
+pub fn old_recording(g: &Golden) -> Option<String> {
+    if g.sampler == fixed().sampler || a76_gold_plant(1) {
+        return None;
+    }
+    Some(format!(
+        "{OLD_RECORDING}: the answer of this file was recorded on {} with the sampler setting '{}' (the chat default, a repeat penalty of 1.05 before the pick) and this program asks for '{}' (the plain first choice at every token); the two can differ without any defect, so nothing is compared until the file is recorded again",
+        g.date,
+        g.sampler,
+        fixed().sampler
+    ))
+}
+
+/// The first token of an answer that is NOT its own first choice (the emitted token is below the top of its own list of raw choices), if
+/// any. With the plain setting there is none; two choices with the same rounded number are a tie and pass. A token without a list passes.
+pub fn not_first_choice(toks: &[Tok]) -> Option<usize> {
+    if a76_gold_plant(5) {
+        return None;
+    }
+    toks.iter().position(|t| t.top.first().is_some_and(|top| top.0 != t.k && top.1 > t.lp))
+}
+
+/// The keys of a run as SHORT lines, `keys <first 12 of the file's SHA-256> <prompt> <part>/<parts>: k,k,...`: no line is longer than
+/// `KEYS_LINE_MAX`, so the cut of a CI notice never takes a key away. `node tools/ci-models.js alt` takes the parts in order (one `--keys` each).
+pub fn keys_lines(sha: &str, prompt_id: &str, toks: &[Tok]) -> Vec<String> {
+    let keys: Vec<&str> = toks.iter().map(|t| t.k.as_str()).collect();
+    let per = if a76_gold_plant(3) { keys.len().max(1) } else { KEYS_PER_LINE };
+    let parts = keys.len().div_ceil(per).max(1);
+    let tag: String = sha.chars().take(12).collect();
+    keys.chunks(per).enumerate().map(|(i, c)| format!("keys {tag} {prompt_id} {}/{parts}: {}", i + 1, c.join(","))).collect()
 }
 
 fn parse_prompts(list: &Value) -> Option<Vec<GPrompt>> {
@@ -124,11 +190,15 @@ fn parse_prompts(list: &Value) -> Option<Vec<GPrompt>> {
 fn parse(v: &Value) -> Option<Golden> {
     let m = &v["model"];
     let prompts = parse_prompts(&v["prompts"])?;
+    let sampler = if v["settings"]["sampler"].as_str() == Some(SAMPLER_PLAIN) { SAMPLER_PLAIN } else { SAMPLER_OLD };
     let (mut alternatives, mut refused) = (vec![], vec![]);
     for x in v["alternatives"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
         let s = |k: &str| x[k].as_str().unwrap_or("").trim().to_string();
         let alt = Alt { family: s("family"), note: s("note"), machines: s("machines"), source: s("source"), threshold: x["threshold"].as_f64().unwrap_or(f64::NAN), prompts: parse_prompts(&x["prompts"]).unwrap_or_default() };
-        let first = alt_problems(&prompts, &alt).into_iter().next();
+        // an alternate is exact tokens of ONE sampler setting: in a file recorded with the plain first choice, one that does not say it was
+        // taken the same way is a leftover of the old recording (`tools/ci-models.js adopt` moves those to `stale_alternatives`)
+        let stale = sampler == SAMPLER_PLAIN && x["sampler"].as_str() != Some(SAMPLER_PLAIN) && !a76_gold_plant(4);
+        let first = if stale { Some("it was taken with the old sampler setting and the main answer was recorded again with the plain first choice".to_string()) } else { alt_problems(&prompts, &alt).into_iter().next() };
         match first {
             None => alternatives.push(alt),
             Some(why) => refused.push(format!("{}: {why}", if alt.family.is_empty() { "(no family)" } else { alt.family.as_str() })),
@@ -141,6 +211,7 @@ fn parse(v: &Value) -> Option<Golden> {
         sha256: m["sha256"].as_str()?.to_string(),
         platform: v["recorded"]["platform"].as_str().unwrap_or("").to_string(),
         date: v["recorded"]["date"].as_str().unwrap_or("").to_string(),
+        sampler: sampler.to_string(),
         prompts,
         alternatives,
         refused,
@@ -393,6 +464,26 @@ fn plant_alt(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_A74_ALTGOLD").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
 
+/// Test-only, `BURITI_PLANT_A76_GOLD=<n>` (read once per process): 1 a file recorded with the old sampler setting is compared anyway, 2 the
+/// request does not switch the repeat penalty off, 3 the keys of a run go on one long line, 4 an alternate taken with the old setting is used
+/// in a file recorded with the plain first choice, 5 a token that is not its own first choice is not seen.
+fn a76_gold_plant(n: u32) -> bool {
+    #[cfg(test)]
+    {
+        static P: OnceLock<Option<u32>> = OnceLock::new();
+        *P.get_or_init(|| std::env::var("BURITI_PLANT_A76_GOLD").ok().and_then(|v| v.parse::<u32>().ok())) == Some(n)
+    }
+    #[cfg(not(test))]
+    {
+        let _ = n;
+        false
+    }
+}
+
 #[cfg(test)]
 #[path = "golden_alt_tests.rs"]
 mod alt_tests;
+
+#[cfg(test)]
+#[path = "golden_plain_tests.rs"]
+mod plain_tests;

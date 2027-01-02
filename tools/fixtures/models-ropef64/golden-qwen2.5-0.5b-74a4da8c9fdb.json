@@ -1,26 +1,47 @@
 {
  "schema": "buriti-model-golden/1",
  "model": {
-  "file": "qwen25-05b-q4km.gguf",
+  "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
   "size": 491400032,
   "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
   "label": "qwen2.5-0.5b",
   "catalog_id": "qwen2.5-0.5b"
  },
  "recorded": {
-  "date": "2026-12-09",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; BURITI_ROPE_F64=1 (the RoPE sine and cosine in f64, D176); the dev-profile executable of the 0.6.1 tree (base8, built 2026-12-09 01:06) on Windows x86-64 (i7-7500U, AVX2, CPU only); the model file (downloaded from the catalog URL) had its SHA-256 checked against src/catalog.rs first; recorded twice, the two recordings are byte-identical (agent m23)",
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens; BURITI_ROPE_F64=1 (the RoPE sine and cosine in f64)",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
+  "buriti_env": {
+   "BURITI_ROPE_F64": "1"
+  },
+  "host": {
+   "node": "v26.13.0",
+   "os": "win32",
+   "os_release": "10.0.19045",
+   "arch": "x64"
+  },
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label qwen2.5-0.5b --id qwen2.5-0.5b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 42, "finish_reason": "stop", "excerpt_40": "The capital of France is Paris.", "digest": "526bd401219db65c", "tokens": [
   ["b344d80e",-0.1097,[["b344d80e",-0.1097],["5dd272b4",-2.4053],["7a1ca4ef",-5.2613],["ed6b96ed",-5.6057],["a83dd0cc",-7.1683]]],
@@ -31,7 +52,7 @@
   ["3ca6a054",-0.0077,[["3ca6a054",-0.0077],["089dd492",-6.0529],["e263e1ac",-6.6684],["5dd272b4",-7.1338],["0ae74be4",-7.7148]]],
   ["cdb4ee2a",-0.0256,[["cdb4ee2a",-0.0256],["d03502c4",-3.7353],["4f5a2ada",-6.7259],["d6b60b51",-9.4475],["08fb833d",-11.0537]]]
  ]},
- {"id": "code", "prompt_tokens": 41, "finish_reason": "length", "excerpt_40": "Certainly! Here's a Python function that", "digest": "4786d411129d2828", "tokens": [
+ {"id": "code", "prompt_tokens": 41, "finish_reason": "length", "excerpt_40": "Certainly! Here's a Python function that", "digest": "d2e1963c48c19a0b", "tokens": [
   ["1770c1b8",-0.5776,[["1770c1b8",-0.5776],["f1b90184",-1.738],["f4b06ef6",-2.0511],["c54cbee2",-2.4716],["aa3b1760",-3.5949]]],
   ["bb7208bc",-0.0019,[["bb7208bc",-0.0019],["d03502c4",-6.3018],["3f10a7e5",-10.0896],["76e5424b",-10.5919],["631157c1",-11.5082]]],
   ["7ac865d0",-0.9059,[["7ac865d0",-0.9059],["1f3e3814",-1.016],["f30c92c1",-2.4257],["2c16f3ca",-2.9365],["c4dff3e2",-3.9007]]],
@@ -47,15 +68,15 @@
   ["0557e855",-0.0028,[["0557e855",-0.0028],["57f6cb13",-6.109],["87865735",-8.4578],["c060ae81",-9.1016],["4f5a2ada",-9.1988]]],
   ["57f6cb13",0,[["57f6cb13",0],["bf8904be",-11.2293],["f8ef6146",-11.2705],["4f5a2ada",-12.5275],["00aba6f9",-13.7415]]],
   ["c87fa1a0",-0.8263,[["c87fa1a0",-0.8263],["c7bb4763",-0.9745],["d03502c4",-2.3228],["f3743a0a",-3.1826],["cdb4ee2a",-4.1518]]],
-  ["719a0adf",-1.6173,[["7de598b3",-1.3485],["719a0adf",-1.6173],["3b80302e",-1.7202],["fe0663fd",-1.7914],["e41db168",-2.972]]],
-  ["5e6de547",-0.0267,[["5e6de547",-0.0267],["a9f4cbf3",-4.3642],["8f6b9ac6",-5.3891],["b4f72191",-6.6032],["7f596a2f",-7.0149]]],
-  ["fc7dfed6",-0.016,[["fc7dfed6",-0.016],["1a02933c",-4.3927],["7f596a2f",-6.6571],["83328e26",-7.3108],["20fb14ff",-8.2899]]],
-  ["c7bb4763",-0.127,[["c7bb4763",-0.127],["f3743a0a",-3.3361],["d03502c4",-3.3591],["cdb4ee2a",-3.9503],["6a413b57",-4.5246]]],
-  ["f1b90184",-0.0028,[["f1b90184",-0.0028],["059b8502",-6.787],["56dc6d47",-7.5015],["18885f27",-8.0478],["6b86b273",-8.7675]]],
-  ["11a4a60b",-0.0002,[["11a4a60b",-0.0002],["18885f27",-9.6571],["16d32e33",-9.7059],["6e491c02",-10.5884],["b8e26396",-11.7429]]],
-  ["01ba4719",0,[["01ba4719",0],["75a11da4",-10.4508],["e16f1596",-11.5832],["4e074085",-13.4352],["63ad8e85",-13.6546]]],
-  ["cb8379ac",-0.0025,[["cb8379ac",-0.0025],["d942f648",-6.3156],["334359b9",-8.1519],["0889113e",-8.9844],["1b16b1df",-9.4166]]],
-  ["5b39965a",-0.1341,[["5b39965a",-0.1341],["54434b59",-2.9244],["639b1940",-3.3203],["0557e855",-4.6158],["afdf58a5",-4.9677]]]
+  ["7de598b3",-1.3485,[["7de598b3",-1.3485],["719a0adf",-1.6173],["3b80302e",-1.7202],["fe0663fd",-1.7914],["e41db168",-2.972]]],
+  ["1eb26573",-0.9988,[["1eb26573",-0.9988],["6035e85c",-1.1486],["f88ce9e4",-2.4562],["30e9b1c6",-2.5537],["56363c8f",-3.5884]]],
+  ["fc7dfed6",-0.0162,[["fc7dfed6",-0.0162],["52d1fa15",-5.0319],["1a02933c",-5.8131],["7f596a2f",-6.0034],["a35b6f2e",-6.6207]]],
+  ["c7bb4763",-0.0967,[["c7bb4763",-0.0967],["f3743a0a",-3.1283],["cdb4ee2a",-4.0798],["d03502c4",-4.1089],["6a413b57",-5.2023]]],
+  ["f1b90184",-0.0042,[["f1b90184",-0.0042],["059b8502",-6.069],["56dc6d47",-7.5983],["18885f27",-8.0011],["cb8379ac",-8.2146]]],
+  ["11a4a60b",-0.0001,[["11a4a60b",-0.0001],["18885f27",-9.6615],["16d32e33",-10.0009],["6e491c02",-11.024],["b8e26396",-11.8509]]],
+  ["01ba4719",-0.0001,[["01ba4719",-0.0001],["75a11da4",-10.1783],["e16f1596",-11.17],["63ad8e85",-13.4312],["8855c611",-13.752]]],
+  ["cb8379ac",-0.0015,[["cb8379ac",-0.0015],["d942f648",-6.9132],["334359b9",-8.313],["0889113e",-8.6594],["1b16b1df",-9.9196]]],
+  ["5b39965a",-0.0502,[["5b39965a",-0.0502],["639b1940",-3.8127],["0557e855",-4.368],["54434b59",-5.081],["4c124beb",-6.1102]]]
  ]},
  {"id": "pt", "prompt_tokens": 44, "finish_reason": "stop", "excerpt_40": "Good morning, how are you?", "digest": "c2d7c13e1f988169", "tokens": [
   ["c939327c",-0.212,[["c939327c",-0.212],["185f8db3",-2.5306],["8a331fdd",-3.4653],["df7e70e5",-3.8025],["e9376a28",-4.8093]]],

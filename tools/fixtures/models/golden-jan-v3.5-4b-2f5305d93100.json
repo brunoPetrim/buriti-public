@@ -8,14 +8,14 @@
   "catalog_id": "jan-v3.5-4b"
  },
  "recorded": {
-  "date": "2026-12-16",
+  "date": "2027-01-01",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "Recorded 2026-12-16 on the owner's Windows 10 x86-64 development machine (Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz), CPU only (processor forced to cpu by the tool), with a COPY of the dev-profile executable (opt-level 3, no debug information) built from the 0.8.4 working tree on top of commit 3d7935cbc65ee42230e6e9edf89077cdf4a98ee2 (uncommitted changes); executable SHA-256 ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1; rustc 1.100.0 (0ef1bc386 2026-11-09); no BURITI_* variable set (the AVX2 path and the default repack, as the program picks them); recorded twice, the two files identical.",
-  "source": null,
-  "executable_sha256": "ea2ed7086449d04470d8ad3ec7cd84872bbffd8dd7f91c38df84cc773b691dd1",
-  "executable_bytes": 53765509,
+  "how": "tools/models-run.js run --record with the plain first choice (request fields repeat_penalty 1, frequency_penalty 0, presence_penalty 0; round a76, ROADMAP 187), own engine on the CPU through /v1/chat/completions; a dev-profile build of Buriti 0.9.13 on Windows x86-64 (i7-7500U, AVX2), RAYON_NUM_THREADS=2; recorded twice and adopted only because the second run gave the same tokens",
+  "source": "a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
+  "executable_sha256": "7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e",
+  "executable_bytes": 110001830,
   "buriti_env": {},
   "host": {
    "node": "v26.13.0",
@@ -23,16 +23,23 @@
    "os_release": "10.0.19045",
    "arch": "x64"
   },
-  "model_sha256_argument": "2f5305d93100ad9105eeb47c45ef1af99ba6d568c734fc267b0628b3be41c07a",
-  "command": "node tools/models-run.js --bin <bin> --file <file> --label jan-v3.5-4b --sha256 2f5305d93100ad9105eeb47c45ef1af99ba6d568c734fc267b0628b3be41c07a --kind family --id jan-v3.5-4b --out <out> --golden-dir <golden-dir> --record --how <how>",
+  "model_sha256_argument": null,
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label jan-v3.5-4b --id jan-v3.5-4b --kind family --out <out> --golden-dir <golden-dir> --record --how-file <how-file> --source a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257",
   "engine_log": []
  },
  "settings": {
   "n_tokens": 24,
   "temperature": 0,
+  "sampler": "plain",
+  "sampler_request": {
+   "repeat_penalty": 1,
+   "frequency_penalty": 0,
+   "presence_penalty": 0
+  },
   "top_logprobs": 5,
   "token_identity": "first 8 hex characters of the SHA-256 of the token bytes"
  },
+ "reproduced": {"same_tokens":true,"prompts":3,"max_abs_dlogprob":0,"second_run":{"date":"2027-01-01","executable_sha256":"7904e2b46ff9c74f2824c2b3e6049a4b81be5560102c80185a9755e28a67f67e","source":"a56eaa9f76bbad1cdf24fdb4186f1c9356e1f257"}},
  "prompts": [
  {"id": "capital", "prompt_tokens": 21, "finish_reason": "stop", "excerpt_40": "The capital of France is Paris.", "digest": "526bd401219db65c", "tokens": [
   ["b344d80e",-0.0578,[["b344d80e",-0.0578],["5dd272b4",-2.8815],["fdc96ffb",-10.8888],["ecc0e7dc",-10.9319],["7a1ca4ef",-10.9544]]],
@@ -69,15 +76,14 @@
   ["840ae7de",-0.0014,[["840ae7de",-0.0014],["e7ac0786",-6.5537],["570f71ae",-14.2047],["f3743a0a",-14.2324],["f4bbd8dc",-14.6466]]],
   ["0aad7da7",0,[["0aad7da7",0],["36a9e7f1",-15.6207],["90a512a5",-19.6521],["63ad8e85",-19.6702],["b57224da",-19.8013]]]
  ]},
- {"id": "pt", "prompt_tokens": 23, "finish_reason": "stop", "excerpt_40": "Good morning! How are you doing?", "digest": "8d501f762f67b0e7", "tokens": [
+ {"id": "pt", "prompt_tokens": 23, "finish_reason": "stop", "excerpt_40": "Good morning, how are you?", "digest": "c2d7c13e1f988169", "tokens": [
   ["c939327c",-0.0215,[["c939327c",-0.0215],["e9376a28",-3.8518],["185f8db3",-10.3805],["3639efcd",-10.7109],["770e6076",-11.8424]]],
   ["3fc780d5",-0.0019,[["3fc780d5",-0.0019],["4b6a5d3d",-6.3109],["cd71ef63",-9.2368],["09c25b51",-12.0756],["e8eee232",-12.3079]]],
-  ["bb7208bc",-1.2769,[["d03502c4",-0.3979],["bb7208bc",-1.2769],["cdb4ee2a",-3.012],["8dc6a825",-8.8451],["75ff18ee",-11.0392]]],
-  ["e68a91e6",-0.0001,[["e68a91e6",-0.0001],["54532232",-9.4143],["7470bd3b",-10.9543],["36a9e7f1",-11.7359],["8dc6a825",-12.1632]]],
-  ["2cd01b8b",-0.0019,[["2cd01b8b",-0.0019],["edc00d4d",-6.4299],["8e9138e9",-8.4094],["3f0d5db6",-10.4861],["a8bdfde1",-10.5874]]],
-  ["225affe3",-0.0008,[["225affe3",-0.0008],["e80d04d7",-7.2166],["d2300699",-11.2819],["9d8e41cc",-11.4811],["82a70308",-12.9682]]],
-  ["ea69786e",-1.391,[["8a8de823",-0.2895],["ea69786e",-1.391],["c514d734",-6.6744],["7a3c51cf",-7.363],["545f940d",-8.5685]]],
-  ["8a8de823",-0.0014,[["8a8de823",-0.0014],["c514d734",-6.7247],["545f940d",-9.333],["e270aeb3",-11.0999],["5e1de2e6",-11.4988]]]
+  ["d03502c4",-0.3979,[["d03502c4",-0.3979],["bb7208bc",-1.2769],["cdb4ee2a",-3.012],["8dc6a825",-8.8451],["75ff18ee",-11.0392]]],
+  ["8dc6a825",-0.0012,[["8dc6a825",-0.0012],["e68a91e6",-6.7934],["5c6074c6",-9.1878],["1ed7ac8f",-12.1823],["8044aae1",-12.9135]]],
+  ["2cd01b8b",-0.0002,[["2cd01b8b",-0.0002],["edc00d4d",-8.8794],["8e9138e9",-10.1154],["a8bdfde1",-11.8857],["3f0d5db6",-12.8502]]],
+  ["225affe3",-0.0003,[["225affe3",-0.0003],["e80d04d7",-8.232],["d2300699",-11.797],["9d8e41cc",-12.7772],["bb0347a4",-13.8822]]],
+  ["8a8de823",-0.0333,[["8a8de823",-0.0333],["ea69786e",-3.4275],["7a3c51cf",-8.5671],["c514d734",-10.2257],["545f940d",-10.5295]]]
  ]}
  ]
 }

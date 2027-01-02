@@ -30,6 +30,7 @@ use crate::{
 };
 
 mod i2v;
+mod small_size;
 
 const TOKEN: &str = "tok-videogen-test";
 const KEY: &str = "key-videogen-test";
@@ -229,10 +230,11 @@ async fn the_catalog_carries_the_video_fields_the_verdicts_and_keeps_unconfirmed
     assert_eq!(sizes, ["480x256", "640x352", "832x480"]);
     assert_eq!(wan["size"].as_u64(), Some(3_433_116_000 + 3_655_145_312 + 1_409_400_960 + 4_548_313 + 11_357));
     assert!(wan["seconds_note"].as_str().unwrap().contains("4k+1"));
-    // the time verdict is in the catalog, in words, BEFORE anything starts, and says it is a lower bound and an assumption
+    // the time verdict is in the catalog, in words, BEFORE anything starts: since a76 a range from two measured runs, not a lower bound
     let t = &wan["time"];
-    assert_eq!((t["size"].as_str(), t["frames"].as_u64(), t["steps"].as_u64(), t["lower_bound"].clone()), (Some("480x256"), Some(9), Some(30), json!(true)));
+    assert_eq!((t["size"].as_str(), t["frames"].as_u64(), t["steps"].as_u64(), t["lower_bound"].clone()), (Some("480x256"), Some(9), Some(30), json!(false)));
     assert!(t["total_s"].as_u64().unwrap() > 60);
+    assert!(t["fast_total_s"].as_u64().unwrap() <= t["total_s"].as_u64().unwrap(), "{t}");
     assert!(code(t["words"].as_str().unwrap()).starts_with("err_vid_time_"), "{}", t["words"]);
     assert!(wan["fit"]["verdict"].is_string() && wan["fit"]["needed_mb"].as_u64().unwrap() > 3000);
     // data rows and the unconfirmed licence are listed but never downloadable

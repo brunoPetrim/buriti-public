@@ -1,0 +1,81 @@
+{#- Quark chat format. Every tag is one special token. Text inside a turn has tag look-alikes broken with a zero-width
+    space, so it cannot open or close a turn. Roles: system, user, monologue (private thinking), assistant, tool_call,
+    tool_result ("tool" is accepted for tool_result). An assistant message may carry reasoning_content (rendered as a
+    monologue first) and tool_calls (rendered as tool_call turns). add_generation_prompt opens [ASSISTANT], or
+    [MONOLOGUE] with enable_thinking=true; without it the model chooses how to continue (a thought, a tool call or an
+    answer). -#}
+{%- macro esc(text) -%}
+{%- set z = '​' -%}
+{{- text | replace('<|endoftext|>', '<' ~ z ~ '|endoftext|>') | replace('<|pad|>', '<' ~ z ~ '|pad|>')
+    | replace('[SYSTEM]', '[' ~ z ~ 'SYSTEM]') | replace('[/SYSTEM]', '[' ~ z ~ '/SYSTEM]')
+    | replace('[USER]', '[' ~ z ~ 'USER]') | replace('[/USER]', '[' ~ z ~ '/USER]')
+    | replace('[MONOLOGUE]', '[' ~ z ~ 'MONOLOGUE]') | replace('[/MONOLOGUE]', '[' ~ z ~ '/MONOLOGUE]')
+    | replace('[ASSISTANT]', '[' ~ z ~ 'ASSISTANT]') | replace('[/ASSISTANT]', '[' ~ z ~ '/ASSISTANT]')
+    | replace('[TOOL_CALL]', '[' ~ z ~ 'TOOL_CALL]') | replace('[/TOOL_CALL]', '[' ~ z ~ '/TOOL_CALL]')
+    | replace('[TOOL_RESULT]', '[' ~ z ~ 'TOOL_RESULT]') | replace('[/TOOL_RESULT]', '[' ~ z ~ '/TOOL_RESULT]') -}}
+{%- endmacro -%}
+{%- macro tool_json(tool) -%}
+{%- set t = tool.function if tool.function is defined else tool -%}
+{%- set params = t.parameters if t.parameters is defined and t.parameters else {} -%}
+{%- set props = params.properties if params.properties is defined else params -%}
+{{- '{"name": ' ~ (t.name | tojson) ~ ', "description": ' ~ ((t.description if t.description is defined else '') | tojson) ~ ', "parameters": {' -}}
+{%- for arg in props -%}
+{%- set p = props[arg] -%}
+{{- (arg | tojson) ~ ': {"type": ' ~ ((p.type if p is mapping and p.type is defined else 'string') | tojson) ~ '}' ~ (', ' if not loop.last else '') -}}
+{%- endfor -%}
+{{- '}}' -}}
+{%- endmacro -%}
+{%- macro tools_section(tools) -%}
+{%- set t0 = tools[0].function if tools[0].function is defined else tools[0] -%}
+{%- set p0 = t0.parameters if t0.parameters is defined and t0.parameters else {} -%}
+{%- set a0 = p0.properties if p0.properties is defined else p0 -%}
+{{- '[TOOLS]\nYou have the following tools available:\n[\n' -}}
+{%- for tool in tools -%}
+{{- esc(tool_json(tool)) ~ (',\n' if not loop.last else '') -}}
+{%- endfor -%}
+{{- '\n]\n\nTo use a tool, write a tool call in this format:\n[TOOL_CALL]\n{"name": <tool name>, "arguments": {<argument>: <value>, ...}}\n[/TOOL_CALL]\n\nExample:\n[TOOL_CALL]\n{"name": ' ~ (t0.name | tojson) ~ ', "arguments": {' -}}
+{%- for arg in a0 -%}
+{{- (arg | tojson) ~ ': ' ~ (('<' ~ arg ~ '>') | tojson) ~ (', ' if not loop.last else '') -}}
+{%- endfor -%}
+{{- '}}\n[/TOOL_CALL]\n\nThe result comes back in a [TOOL_RESULT] block. Then call another tool, or answer in [ASSISTANT]. You may think in [MONOLOGUE] before or after a call.\nOnly call the tools listed above, with exactly their arguments. Never write a [TOOL_RESULT] yourself. If no tool is needed, answer directly.\n[/TOOLS]' -}}
+{%- endmacro -%}
+{%- macro turn(tag, body) -%}
+{{- '[' ~ tag ~ ']\n' ~ body ~ '\n[/' ~ tag ~ ']\n' -}}
+{%- endmacro -%}
+{{- bos_token -}}
+{%- set has_tools = tools is defined and tools -%}
+{%- if has_tools and (messages | length == 0 or messages[0].role != 'system') -%}
+{{- turn('SYSTEM', 'You are quark, a helpful assistant made by Empero AI\n\n' ~ tools_section(tools)) -}}
+{%- endif -%}
+{%- for m in messages -%}
+{%- set role = 'tool_result' if m.role == 'tool' else m.role -%}
+{%- if role not in ['system', 'user', 'monologue', 'assistant', 'tool_call', 'tool_result'] -%}
+{{- raise_exception('Unknown role ' ~ m.role) -}}
+{%- endif -%}
+{%- set content = (m.content if m.content is string else '') | trim -%}
+{%- if role == 'system' and loop.first and has_tools -%}
+{{- turn('SYSTEM', (esc(content) ~ '\n\n' if content else '') ~ tools_section(tools)) -}}
+{%- elif role == 'assistant' -%}
+{%- set thought = (m.reasoning_content if m.reasoning_content is defined and m.reasoning_content is string else '') | trim -%}
+{%- if thought -%}
+{{- turn('MONOLOGUE', esc(thought)) -}}
+{%- endif -%}
+{%- if m.tool_calls is defined and m.tool_calls -%}
+{%- for call in m.tool_calls -%}
+{%- set f = call.function if call.function is defined else call -%}
+{%- set args = f.arguments if f.arguments is string else (f.arguments | tojson) -%}
+{{- turn('TOOL_CALL', '{"name": ' ~ (f.name | tojson) ~ ', "arguments": ' ~ args ~ '}') -}}
+{%- endfor -%}
+{%- if content -%}
+{{- turn('ASSISTANT', esc(content)) -}}
+{%- endif -%}
+{%- else -%}
+{{- turn('ASSISTANT', esc(content)) -}}
+{%- endif -%}
+{%- else -%}
+{{- turn(role | upper, esc(content)) -}}
+{%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+{{- '[MONOLOGUE]\n' if (enable_thinking is defined and enable_thinking) else '[ASSISTANT]\n' -}}
+{%- endif -%}

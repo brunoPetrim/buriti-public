@@ -210,7 +210,8 @@ fn outside(q: &str, it: &Intents) -> Option<&'static str> {
 
 // ------------------------------------------------------------------------------------------------ the models
 
-pub(crate) const COMPLETION_ONLY: &[&str] = &["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b"];
+/// base code models (completion and fill-in-the-middle): never offered for chat or for "write code", only for autocomplete
+pub(crate) const COMPLETION_ONLY: &[&str] = &["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b", "deepseek-coder-1.3b-base", "granite-3b-code-base", "codegemma-2b"];
 /// built to read scans and pages
 const READS_DOCUMENTS: &[&str] = &["glm-ocr", "granite-docling-258m", "qwen3vl-2b", "qwen3vl-4b"];
 /// image models that are not for general chat

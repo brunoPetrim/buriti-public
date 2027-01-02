@@ -96,27 +96,28 @@ fn the_comparison_says_same_late_and_early_like_the_ci_report() {
 #[test]
 fn a_second_numerical_family_is_accepted_only_when_it_matches_every_prompt() {
     // Qwen3 0.6B Q4_K_M: Linux ARM64, macOS and the generic path flip a near-tie of prompt 'capital' at token 13 (2026-12-25)
+    // Round a76: the files are being recorded again with the plain first choice, and a file recorded again carries no alternate until one
+    // is derived again from a run (`tools/ci-models.js adopt` moves the old ones to `stale_alternatives`). So this test takes the alternate of
+    // the real file only while the file still has one; the same scenarios on a made-up file are in `golden_alt_tests.rs`, always.
     let g = golden::by_sha("ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a").unwrap();
-    assert_eq!(g.alternatives.len(), 1);
-    let alt_runs: Vec<(String, Vec<golden::Tok>)> = g.alternatives[0].prompts.iter().map(|p| (p.id.clone(), p.tokens.clone())).collect();
-    assert_eq!(alt_runs.len(), 3);
-    // the main golden alone calls it a divergence (this is what the CI reported as a finding)
-    assert_eq!(golden::compare_run(g, &alt_runs, 24).1, "diverges late");
-    let (cmps, v, fam) = golden::compare_run_family(g, &alt_runs, 24);
-    assert_eq!((v, cmps.len()), ("same", 3));
-    assert_eq!(fam.map(|a| a.family.as_str()), Some("non-avx2 float order"));
-    // the AVX2 result is the main golden: same, and no family is named
+    // the recorded answer is the main golden: same, and no family is named
     let (_, v, fam) = golden::compare_run_family(g, &runs_of(g), 24);
     assert_eq!((v, fam.is_none()), ("same", true));
+    let Some(alt) = g.alternatives.first() else { return };
+    // the prompts the alternate lists, the main answer for the others
+    let alt_runs: Vec<(String, Vec<golden::Tok>)> = g.prompts.iter().map(|m| (m.id.clone(), alt.prompts.iter().find(|p| p.id == m.id).map_or(m.tokens.clone(), |p| p.tokens.clone()))).collect();
+    assert_eq!(alt_runs.len(), 3);
+    // the main golden alone calls it a divergence (this is what the CI reported as a finding)
+    assert!(golden::compare_run(g, &alt_runs, 24).1.starts_with("diverges"));
+    let (cmps, v, fam) = golden::compare_run_family(g, &alt_runs, 24);
+    assert_eq!((v, cmps.len()), ("same", 3));
+    assert_eq!(fam.map(|a| a.family.as_str()), Some(alt.family.as_str()));
     // one changed token in the second family's run: it equals neither, so it stays a finding
     let mut bad = alt_runs.clone();
     bad[1].1[5].k = "deadbeef".into();
     let (_, v, fam) = golden::compare_run_family(g, &bad, 24);
     assert_ne!(v, "same");
     assert!(fam.is_none());
-    // a file without alternatives behaves as before
-    let plain = golden::by_sha("e0aee85060f168f0f2d8473d7ea41ce2f3230c1bc1374847505ea599288a7787").unwrap();
-    assert!(plain.alternatives.is_empty());
 }
 
 // ------------------------------------------------------------------------------------------------ pure: the report
@@ -236,8 +237,12 @@ impl Engine for Arc<Fake> {
                 let tok = format!("t{}", (seed + i) % 5);
                 let mut choice = json!({ "index": 0, "delta": { "content": tok }, "finish_reason": null });
                 if let Some(top) = want {
-                    let alts: Vec<Value> = (0..top.max(1)).map(|k| json!({ "token": format!("a{k}"), "logprob": -1.0 - k as f64, "bytes": format!("a{k}").as_bytes() })).collect();
-                    choice["logprobs"] = json!({ "content": [{ "token": tok, "logprob": -0.1 * (i as f64 + 1.0), "bytes": tok.as_bytes(), "top_logprobs": alts }] });
+                    // as a real engine asked for the plain first choice (round a76): the token is the first of its own list of choices
+                    let lp = -0.1 * (i as f64 + 1.0);
+                    let alts: Vec<Value> = (0..top.max(1))
+                        .map(|k| if k == 0 { json!({ "token": tok, "logprob": lp, "bytes": tok.as_bytes() }) } else { json!({ "token": format!("a{k}"), "logprob": lp - 1.0 - k as f64, "bytes": format!("a{k}").as_bytes() }) })
+                        .collect();
+                    choice["logprobs"] = json!({ "content": [{ "token": tok, "logprob": lp, "bytes": tok.as_bytes(), "top_logprobs": alts }] });
                 }
                 json!({ "choices": [choice] })
             } else {

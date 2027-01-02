@@ -154,6 +154,16 @@ pub fn json_meta(dir: &Path, cfg_vocab: usize) -> Result<Vec<(String, Value)>, S
         push_eos(ids_of(gen.as_ref(), "eos_token_id"));
     }
     if eos_ids.is_empty() {
+        // an encoder (BERT, WordPiece) has no end-of-generation token: the separator the files name ends a text there
+        let sep = [config_text.as_deref(), map_text.as_deref()].into_iter().flatten().find_map(|t| {
+            let j: Json = serde_json::from_str(t).ok()?;
+            let v = j.get("sep_token")?;
+            let text = v.as_str().or_else(|| v.get("content").and_then(|c| c.as_str()))?;
+            tok.token_to_id(text)
+        });
+        eos_ids.extend(sep.filter(in_vocab));
+    }
+    if eos_ids.is_empty() {
         return Err(file_err("tokenizer_config.json", "no end-of-generation token (eos_token of tokenizer_config.json or eos_token_id of config.json)"));
     }
 

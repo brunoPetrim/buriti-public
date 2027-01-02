@@ -111,9 +111,30 @@ mod new_arch_tests;
 // Aion 1.0 Instruct (a74, experimental): the Qwen3 layer with sliding and full layers, and its tests
 #[path = "aion.rs"]
 pub(crate) mod aion;
+/// Quark 150M (a76, experimental): value residual, convolution blended with sliding attention, ReLU squared, depth-scaled residuals; its tests are `quark_tests.rs`.
+#[path = "quark.rs"]
+pub(crate) mod quark;
 #[cfg(test)]
 #[path = "aion_tests.rs"]
 mod aion_tests;
+// Spark-X2.5 (a76, experimental): the gate of the attention heads, the exact GELU, one rotary plan per kind of layer and the pre-tokenizer, and its tests
+#[path = "spark25.rs"]
+pub(crate) mod spark25;
+#[cfg(test)]
+#[path = "spark25_tests.rs"]
+mod spark25_tests;
+// K2-Horizon 3.7B (a76, experimental): the plain dense layer with a group RMS norm, its refusals, its pre-tokenizer, and its tests
+#[path = "k2h.rs"]
+pub(crate) mod k2h;
+#[cfg(test)]
+#[path = "k2h_tests.rs"]
+mod k2h_tests;
+// HRM-Text (DFM Mimir, a76, experimental): the low/high cycle schedule over a gated layer, in the causal mode of llama.cpp, and its tests
+#[path = "hrm.rs"]
+pub(crate) mod hrm;
+#[cfg(test)]
+#[path = "hrm_tests.rs"]
+mod hrm_tests;
 // Mellum 2.1 (a71, experimental): layer kinds, refusals and chat history of the architecture, and its tests
 #[path = "mellum.rs"]
 pub(crate) mod mellum;
@@ -123,6 +144,12 @@ mod a71_moe_kit;
 #[cfg(test)]
 #[path = "mellum_tests.rs"]
 mod mellum_tests;
+// Maple preview 20B-A1B (a76, experimental): layer kinds, refusals and the clamped SwiGLU of the experts, and its tests
+#[path = "maple.rs"]
+pub(crate) mod maple;
+#[cfg(test)]
+#[path = "maple_tests.rs"]
+mod maple_tests;
 // Hunyuan dense (Hy-MT3 1.8B, a70): the plan of the architecture and its tests
 #[path = "hunyuan.rs"]
 pub(crate) mod hunyuan;
@@ -577,6 +604,8 @@ struct Layer {
     local: bool,
     /// SmolLM3: this layer has no RoPE (llama.cpp: no_rope_layer_step = 4, so layers 3, 7, 11, ...)
     nope: bool,
+    /// K2-Horizon (`k2h.rs`): the norms of this layer are taken over this many contiguous slices; 1 (the ordinary RMS norm) for every other model
+    norm_groups: usize,
     attn_norm: Vec<f32>,
     wq: Tensor,
     bq: Vec<f32>,
@@ -597,6 +626,8 @@ struct Layer {
     moe: Option<Moe>,
     /// Muse Glimmer (ROADMAP item 128): the attention output gate and the epsilon of the norms after attention and FFN
     muse: Option<MuseLayer>,
+    /// Spark-X2.5 (a76): the gate of the attention heads and the rotary frequencies of this layer (`spark25.rs`); `None` for every other model
+    spark: Option<spark25::Extra>,
     /// a74: Granite Code (arch `llama`): the biases of the attention output and of the feed-forward matrices; `None` for every other model
     xb: Option<LinBias>,
 }
@@ -695,6 +726,8 @@ pub struct Model {
     nh: Option<nh::Nh>,
     /// Mistral 5 Nano (experimental): `Some` switches `forward*` to `nemochonk/nc.rs` (then `layers` is empty)
     nc: Option<nc::Nc>,
+    /// Quark (experimental): weights and layer kinds; `Some` switches `forward*` to `quark.rs` (then `layers` is empty)
+    qk: Option<quark::Quark>,
     /// `kv_type = "q8_0"` was asked for (set once after loading, read by `new_session`): see `kvq8.rs` and `set_kv_type`
     kv_q8: std::sync::atomic::AtomicBool,
     /// the same for `kv_type = "q4_0"` (`kvq4.rs`); at most one of the two is set
@@ -937,9 +970,11 @@ impl Model {
     fn from_gguf_parts(g: Gguf, repack: bool, range: Option<(usize, usize)>, repack_from: usize) -> Result<Model, String> {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
+        // HRM-Text (a76): float activations by default for this architecture alone (`hrm.rs`), and a repacked tensor has only 8-bit kernels
+        let repack = hrm::repack_allowed(&g, repack);
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
         super::hadamard::check_arch(&g, &arch)?;
-        let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "mistral4" || arch == "laguna" || arch == mellum::ARCH || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer" || arch == "inkling2" || arch == "inkling2_loop") && too_big_to_copy(g.mmap.len());
+        let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "mistral4" || arch == "laguna" || arch == mellum::ARCH || arch == maple::ARCH || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer" || arch == "inkling2" || arch == "inkling2_loop") && too_big_to_copy(g.mmap.len());
         if repack && by_size {
             eprintln!("[native] not repacking the weights: the model file is larger than half of the RAM. The model runs from the file, more slowly.");
         }
@@ -988,6 +1023,10 @@ impl Model {
         if arch == "nemotron_h" || arch == "nemotron_h_moe" {
             return nh::load(g, repack, &arch);
         }
+        // Quark 150M (a76, experimental, never run on real weights): its own loader and forward pass (`quark.rs`)
+        if arch == quark::ARCH {
+            return quark::load(g, repack);
+        }
         if arch == "nemochonk" {
             return nc::load(g, repack);
         }
@@ -1010,6 +1049,12 @@ impl Model {
             "gemma" => false,
             // Aion 1.0 (a74, experimental): the Qwen3 layer, NeoX pairs, YaRN on the full layers only (`aion.rs`)
             aion::ARCH => false,
+            // Spark-X2.5 (a76, experimental): NeoX pairs, a partial rotation whose size and base depend on the kind of layer (`spark25.rs`)
+            spark25::ARCH => false,
+            // K2-Horizon 3.7B (a76, experimental): the plain dense layer, NeoX pairs (llama.cpp b13683 `llama_model_rope_type`), a group RMS norm (`k2h.rs`)
+            k2h::ARCH => false,
+            // HRM-Text (a76, experimental): NeoX pairs (llama.cpp b13683 `llama_model_rope_type`); planted 10: adjacent pairs
+            hrm::ARCH => hrm::plant(10),
             // GLM-OCR (D-draft): M-RoPE with NeoX pairing (`LLAMA_ROPE_TYPE_MROPE`: `rotate_pairs` with offset n_dims/2)
             "glm4" => false,
             "llama" => true,
@@ -1017,6 +1062,8 @@ impl Model {
             "olmoe" | "qwen3moe" => false,
             // Mellum 2.1 (a71, experimental): NeoX pairs, YaRN on the full layers only (`mellum.rs`)
             mellum::ARCH => false,
+            // Maple preview (a76, experimental): NeoX pairs on the first `rope.dimension_count` dimensions, in the sliding layers only (`maple.rs`)
+            maple::ARCH => false,
             // gpt-oss (D171): NeoX pairs with YaRN
             "gpt-oss" => false,
             "granitemoe" | "granite" => true,
@@ -1042,6 +1089,9 @@ impl Model {
         let n_layer = g.u64(&key("block_count"))? as usize;
         // GLM-OCR: the last `nextn_predict_layers` blocks are the multi-token-prediction head, not part of the forward pass (llama.cpp skips them)
         let n_layer = if arch == "glm4" { n_layer.saturating_sub(g.u64(&key("nextn_predict_layers")).unwrap_or(0) as usize) } else { n_layer };
+        // HRM-Text (a76): `block_count` counts the KV cache slots; the file holds `2 * layers_per_stack` weight layers (`hrm.rs`)
+        let hrm_plan = if arch == hrm::ARCH { Some(hrm::plan(&g, n_layer)?) } else { None };
+        let n_layer = hrm_plan.as_ref().map_or(n_layer, |p| p.weight_layers());
         let span = match range {
             Some((lo, hi)) => Some(stage::Span::new(lo, hi, n_layer)?),
             None => None,
@@ -1056,6 +1106,9 @@ impl Model {
         // Muse Glimmer: only the sliding layers rotate, so their base (`freq_base_swa`, when the file has it) is the only one used
         let is_muse = arch == "muse-glimmer";
         let theta = if is_muse { g.f64(&key("rope.freq_base_swa")).map_or(theta, |v| v as f32) } else { theta };
+        // Maple preview (a76): the Qwen3-MoE layer; only the sliding layers rotate, with their own base when the file names one (`maple.rs`)
+        let maple_plan = if arch == maple::ARCH { Some(maple::plan(&g, n_layer)?) } else { None };
+        let theta = maple_plan.as_ref().map_or(theta, |pl| pl.rope_base(theta));
         if n_head == 0 || n_kv == 0 || n_head % n_kv != 0 {
             return Err("inconsistent hyperparameters in the model".into());
         }
@@ -1121,6 +1174,8 @@ impl Model {
         } else {
             1.0
         };
+        // HRM-Text (a76): `embedding_scale` of the file, when it is not zero
+        let embed_scale = hrm_plan.as_ref().map_or(embed_scale, |p| p.embed_scale(embed_scale));
         let att_scale = if granite {
             g.f64(&key("attention.scale")).unwrap_or(0.0) as f32
         } else if gemma2 && n_layer == 46 {
@@ -1157,9 +1212,13 @@ impl Model {
         };
         // Mellum 2.1 (a71): the Qwen3-MoE layer with sliding and full layers; the layer kinds and the refusals are in `mellum.rs`
         let mellum_plan = if arch == mellum::ARCH { Some(mellum::plan(&g, n_layer)?) } else { None };
-        let qwen_moe = arch == "qwen3moe" || mellum_plan.is_some();
+        let qwen_moe = arch == "qwen3moe" || mellum_plan.is_some() || maple_plan.is_some();
         // Aion 1.0 (a74): the dense Qwen3 layer with the same two kinds of layer; the kinds and the refusals are in `aion.rs`
         let aion_plan = if arch == aion::ARCH { Some(aion::plan(&g, n_layer)?) } else { None };
+        // Spark-X2.5 (a76): a dense layer with a gate per attention head and two kinds of layer; the kinds, the rotary plans and the refusals are in `spark25.rs`
+        let spark_plan = if arch == spark25::ARCH { Some(spark25::plan(&g, n_layer, head_dim)?) } else { None };
+        // K2-Horizon (a76): the number of groups of every norm (1 for every other architecture); the refusals are in `k2h.rs`
+        let k2_groups = if arch == k2h::ARCH { k2h::plan(&g, n_embd, n_layer)? } else { 1 };
         // gpt-oss (D171): MoE with biases, sinks and YaRN; its forward pass lives in `gptoss/oss.rs`
         let is_oss = arch == "gpt-oss";
         let moe_arch = granite_moe || qwen_moe || is_oss || arch == "olmoe";
@@ -1202,6 +1261,8 @@ impl Model {
 
         let t = |name: &str| load_tensor(&g, name);
         let v = |name: &str| load_vec(&g, name);
+        // HRM-Text (a76): the norms have no weights; a vector of ones gives the same bits (`x * inv * 1.0`), and `hrm::plan` refused a file with norm tensors
+        let v = |name: &str| if hrm_plan.is_some() && name.ends_with("_norm.weight") { Ok(vec![1.0f32; n_embd]) } else { v(name) };
         // vieses de Q/K/V: o Qwen2 tem, o Llama não (vetor vazio = sem viés)
         let vopt = |name: &str| if g.tensors.contains_key(name) { load_vec(&g, name) } else { Ok(Vec::new()) };
 
@@ -1228,6 +1289,8 @@ impl Model {
         let phi3 = arch == "phi3";
         let window = if phi3 || is_oss || is_muse || mellum_plan.is_some() { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize } else { window };
         let window = aion_plan.as_ref().map_or(window, |pl| pl.window());
+        let window = spark_plan.as_ref().map_or(window, |pl| pl.window());
+        let window = maple_plan.as_ref().map_or(window, |pl| pl.window());
         // Phi-3 keeps the window of its config, as Transformers does; llama.cpp b12606 turns it off (PR 13676). Only Phi-3 mini 4k
         // (2047) is affected (D430).
         #[cfg(test)]
@@ -1314,6 +1377,11 @@ impl Model {
             } else {
                 None
             };
+            // HRM-Text (a76): the same attention gate as Muse Glimmer, read from `attn_gate.weight` of the weight layer
+            let muse_layer = match &hrm_plan {
+                Some(_) => hrm::gate(t(&p("attn_gate.weight"))?, n_embd, q_dim, i, eps)?,
+                None => muse_layer,
+            };
             let mut l = Layer {
                 // gpt-oss: `post_attention_norm` is the norm BEFORE the MoE (our `ffn_norm`), not Gemma's norm after the attention
                 post_attn_norm: if is_oss { Vec::new() } else { vopt(&p("post_attention_norm.weight"))? },
@@ -1323,6 +1391,7 @@ impl Model {
                 swa: window > 0 && (phi3 || (is_oss && crate::native::gptoss::attn::layer_is_sliding(i)) || (swa_pattern > 0 && i % swa_pattern < swa_pattern - 1)),
                 local: gemma && window > 0 && swa_pattern > 0 && i % swa_pattern < swa_pattern - 1,
                 nope: arch == "smollm3" && (i + 1) % 4 == 0,
+                norm_groups: k2_groups,
                 attn_norm: v(&p("attn_norm.weight"))?,
                 wq,
                 q_norm: vopt(&p("attn_q_norm.weight"))?,
@@ -1342,6 +1411,7 @@ impl Model {
                 w_down,
                 moe,
                 muse: muse_layer,
+                spark: None,
                 xb,
             };
             if let Some(pl) = &mellum_plan {
@@ -1349,6 +1419,14 @@ impl Model {
             }
             if let Some(pl) = &aion_plan {
                 (l.swa, l.local) = pl.kind(i);
+            }
+            if let Some(pl) = &spark_plan {
+                l.swa = pl.sliding(i);
+                let extra = pl.layer(&g, &l, i, n_embd, n_head)?;
+                l.spark = Some(extra);
+            }
+            if let Some(pl) = &maple_plan {
+                (l.swa, l.nope) = pl.kind(i);
             }
             if is_muse {
                 let sliding = muse_sliding[i];
@@ -1515,6 +1593,8 @@ impl Model {
             inv_freq.clone()
         };
 
+        // HRM-Text (a76): `Config::n_layer` counts the cache slots (one per layer of every pass); `layers` holds each weight layer once
+        let (n_layer, n_loops) = hrm_plan.as_ref().map_or((n_layer, n_loops), |p| (p.slots(), 1));
         let oss = if is_oss { Some(oss::Oss::from_gguf(&g, &key, n_rot, theta, n_ctx_train)?) } else { None };
         Ok(Model {
             cfg: Config { n_layer: n_layer * n_loops, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2 || (gemma1 && !super::tokenizer::a74_code3_plant(15)), window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite_moe || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
@@ -1544,6 +1624,7 @@ impl Model {
             ds41: None,
             nh: None,
             nc: None,
+            qk: None,
             kv_q8: std::sync::atomic::AtomicBool::new(false),
             kv_q4: std::sync::atomic::AtomicBool::new(false),
         })
@@ -1675,12 +1756,17 @@ impl Model {
         let n_phys = self.layers.len();
         let loops = if n_phys == 0 { 1 } else { (self.cfg.n_layer / n_phys).max(1) };
         let norm = loops > 1 && !self.gguf.meta.get("nanbeige.skip_loop_final_norm").and_then(Value::as_bool).unwrap_or(false);
+        // HRM-Text (a76): the slots are walked stack by stack (`lps` layers per pass); the norm at the end of a pass is `hrm::Run::end_slot`
+        if let Some(p) = hrm::plan_of(&self.gguf) {
+            return (p.lps, p.passes(), false);
+        }
         (n_phys, loops, norm)
     }
 
     /// Muse Glimmer (every layer carries the gate). Planted bug 1: the embedding norm is forgotten.
     pub(crate) fn is_muse(&self) -> bool {
-        self.layers.first().is_some_and(|l| l.muse.is_some()) && !crate::native::muse::plant(1)
+        // HRM-Text (a76) has the gate of Muse Glimmer and not its embedding norm
+        self.layers.first().is_some_and(|l| l.muse.is_some()) && !crate::native::muse::plant(1) && !hrm::runs(self)
     }
 
     /// Does layer `i` keep a KV cache? (every layer, except the Gated DeltaNet layers of Qwen3.5)
@@ -1696,7 +1782,7 @@ impl Model {
     /// Can this model keep its KV cache as 8-bit blocks? Needs `head_dim` a multiple of 32 and the plain attention of
     /// `forward*` here or in StarCoder2 (Qwen3.5 and gpt-oss keep the f16 cache).
     pub fn supports_kv_q8(&self) -> bool {
-        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.ink.is_some() || self.g4.is_some() || self.ds41.is_some() || self.nh.is_some() || self.nc.is_some())
+        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.ink.is_some() || self.g4.is_some() || self.ds41.is_some() || self.qk.is_some() || self.nh.is_some() || self.nc.is_some())
     }
 
     /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, `"q4_0"` = 4-bit blocks, anything
@@ -1753,7 +1839,7 @@ impl Model {
             adapters: None,
             expert_card: None,
             spans: Vec::new(),
-            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))).or_else(|| self.ink.as_ref().map(|k| inkling2::new_rec(k, ctx))).or_else(|| self.nh.as_ref().map(|n| nh::new_rec(n, ctx))).or_else(|| self.nc.as_ref().map(|n| nc::new_rec(n, ctx))),
+            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))).or_else(|| self.ink.as_ref().map(|k| inkling2::new_rec(k, ctx))).or_else(|| self.nh.as_ref().map(|n| nh::new_rec(n, ctx))).or_else(|| self.qk.as_ref().map(|q| quark::new_rec(q, ctx))).or_else(|| self.nc.as_ref().map(|n| nc::new_rec(n, ctx))),
             ix: (0..c.n_layer).map(|i| vec![0u16; self.q4x.as_ref().map_or(0, |q| q.ix_len(i, ctx))]).collect(),
             g4_base: 0,
             g4_window: self.g4.as_ref().map_or_else(|| self.q35.as_ref().map_or(0, |q| q.ring_window(ctx)), |g| g.ring_window(ctx)),
@@ -1808,7 +1894,8 @@ impl Model {
         debug_assert!(out.len() <= t.rows);
         let mm = &self.gguf.mmap[..];
         let ta = std::time::Instant::now();
-        let act = ac.get(t.dtype, x); // entrada quantizada em int8
+        // HRM-Text (a76): this model multiplies with float activations (`hrm::float_act` reads the metadata of THIS model, not a process switch)
+        let act = if hrm::float_act(&self.gguf) { None } else { ac.get(t.dtype, x) }; // entrada quantizada em int8
         PH_NS[0].fetch_add(ta.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
         let t0 = std::time::Instant::now();
         if let Some(rp) = &t.rep {
@@ -1870,6 +1957,10 @@ impl Model {
     /// limitado pela banda da RAM.
     fn matmat(&self, t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32]) {
         // a72: on a Mac the loaded model may carry its own choice between the kernels and Apple's library (`macauto.rs`); `None` everywhere else
+        // HRM-Text (a76): float activations, the same row product as `matvec` without a quantized activation (`hrm::matmat_float`)
+        if hrm::float_act(&self.gguf) {
+            return hrm::matmat_float(&self.gguf.mmap[..], t, xs, n, rows_out, out);
+        }
         matmat_mm_lib(&self.gguf.mmap[..], t, xs, n, rows_out, out, None, self.gguf.mac_read.library_for(n))
     }
 
@@ -1929,6 +2020,9 @@ impl Model {
         if self.nc.is_some() {
             return Err("embeddings are not supported for Mistral 5 Nano in the own engine".into());
         }
+        if self.qk.is_some() {
+            return Err("embeddings are not supported for Quark in the own engine".into());
+        }
         if let Some(l) = &self.lag {
             return Err(format!("embeddings are not supported for {} in the own engine", l.family()));
         }
@@ -1979,6 +2073,9 @@ impl Model {
         }
         if self.nc.is_some() {
             return Err("Mistral 5 Nano");
+        }
+        if self.qk.is_some() {
+            return Err("Quark");
         }
         if let Some(l) = &self.lag {
             return Err(l.family());
@@ -2046,6 +2143,10 @@ impl Model {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Mistral 5 Nano");
             return self.forward_batch_nc(n, s, tokens, start, want_logits);
         }
+        if let Some(q) = &self.qk {
+            assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Quark");
+            return self.forward_batch_qk(q, s, tokens, start, want_logits);
+        }
         if let Some(d) = &self.ds2 {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for DeepSeek-V2");
             return self.forward_batch_ds2(d, s, tokens, start, want_logits);
@@ -2108,6 +2209,7 @@ impl Model {
         let ml = self.local_mscale();
         let mut cs = vec![(0f32, 0f32); n * half];
         let mut cs_local = vec![(0f32, 0f32); if has_local { n * half } else { 0 }]; // camadas locais (Gemma 3)
+        let spark_cs = spark25::Tables::batch(&self.layers, start, n); // Spark-X2.5 (a76): each kind of layer rotates another number of pairs; `None` for every other model
         for i in 0..n {
             if let Some(mr) = &self.mrope {
                 mrope_cs(&mut cs[i * half..(i + 1) * half], mrope_position(&s.spans, start + i), inv_g, mr.sections, mr.interleaved, m);
@@ -2125,6 +2227,7 @@ impl Model {
 
         let set = self.lora_of(s);
         let (n_phys, loops, loop_norm) = self.loop_plan();
+        let mut hrm_run = hrm::Run::begin(self, &mut x); // HRM-Text (a76): zH, zL and the input of the first pass; `None` for every other model
         // Nothing but the logits reads the last layer's output here: no hidden states, no tap, not a middle pipeline stage
         let skip_ok = !last_skip_off() && hidden.is_none() && tap.is_none() && stage_io.as_ref().map_or(true, |st| st.last);
         #[cfg(test)]
@@ -2134,12 +2237,14 @@ impl Model {
 
         for li in 0..n_phys * loops {
             let l = &self.layers[li % n_phys];
+            let l = hrm_run.as_ref().map_or(l, |r| r.layer(self, li)); // HRM-Text (a76): the low or the high stack
             super::vmath::set_attn_layer(li); // diagnosis only (BURITI_DIAG_NEON_LAYERS): which layer the attention calls belong to
             // planted bug 3 of the Nanbeige tests: a later pass writes into (and reads) the KV slot of the first one
             #[cfg(test)]
             let kli = if a28_plant() == 3 { li % n_phys } else { li };
             #[cfg(not(test))]
             let kli = li;
+            let kli = hrm::kv_slot(hrm_run.as_ref(), kli); // HRM-Text (a76): its own slot (a planted bug shares it)
             #[cfg(test)]
             let scale = a26_deep_scale(li, scale, hd);
             let is_last = li + 1 == n_phys * loops;
@@ -2162,7 +2267,7 @@ impl Model {
             }
             // ---- atenção
             for i in 0..n {
-                rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.attn_norm, c.eps);
+                k2h::norm(l.norm_groups, &mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.attn_norm, c.eps);
             }
             let q_in = out_from;
             #[cfg(test)]
@@ -2200,6 +2305,10 @@ impl Model {
                 }
                 let table = if l.local { &cs_local } else { &cs };
                 let cs_i = &table[i * half..(i + 1) * half];
+                let cs_i = match (&spark_cs, &l.spark) {
+                    (Some(t), Some(sp)) => t.row(sp, i),
+                    _ => cs_i,
+                };
                 for h in 0..(if l.nope { 0 } else { n_head }) {
                     rope_cs(&mut qi[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
                 }
@@ -2308,6 +2417,10 @@ impl Model {
             // rows `out_from..n` of this layer (all of them, except in the last layer of a prefill)
             let (xo, no) = (out_from * n_embd, out_from * c.n_ff);
             let mut post_eps = c.eps;
+            if let Some(sp) = &l.spark {
+                // Spark-X2.5 (a76): one sigmoid gate per head, read from the normed attention input; `q` is free after the attention
+                spark25::gate_rows(self, sp, &xn[xo..], rows, &mut q, &mut att[out_from * q_dim..]);
+            }
             if let Some(m) = &l.muse {
                 // the gate reads the normed attention input (`xn`, still unchanged); `q` is free after the attention
                 self.matmat(&m.gate, &xn, n, q_dim, &mut q);
@@ -2333,7 +2446,7 @@ impl Model {
 
             // ---- feed-forward (SwiGLU, ou GeGLU no Gemma; MoE: os especialistas de cada token)
             for i in out_from..n {
-                rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.ffn_norm, c.eps);
+                k2h::norm(l.norm_groups, &mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.ffn_norm, c.eps);
             }
             if let Some(moe) = &l.moe {
                 self.moe_batch_l(set.as_deref(), li, moe, &xn[xo..], rows, &mut tmp[xo..]);
@@ -2351,7 +2464,9 @@ impl Model {
                 add_bias_rows(&mut up[no..], &b.up);
             }
             let t_silu = std::time::Instant::now();
-            if c.gelu {
+            if l.spark.is_some() {
+                gate[no..].par_chunks_mut(2048).zip(up[no..].par_chunks(2048)).for_each(|(gc, uc)| spark25::gelu_erf_mul(gc, uc)); // Spark-X2.5 (a76): the exact GELU
+            } else if c.gelu {
                 gate[no..].par_chunks_mut(2048).zip(up[no..].par_chunks(2048)).for_each(|(gc, uc)| gelu_mul(gc, uc));
             } else {
                 gate[no..].par_chunks_mut(2048).zip(up[no..].par_chunks(2048)).for_each(|(gc, uc)| silu_mul(gc, uc));
@@ -2377,6 +2492,10 @@ impl Model {
                     let part = &v[(li + 1) * n_embd..(li + 2) * n_embd];
                     x[i * n_embd..(i + 1) * n_embd].iter_mut().zip(part).for_each(|(a, b)| *a += b);
                 }
+            }
+            // HRM-Text (a76): the end of a low or a high pass (`hrm.rs`)
+            if let Some(r) = hrm_run.as_mut() {
+                r.end_slot(self, li, &mut x);
             }
             // Nanbeige4.3: the output norm on the residual stream between two passes (the last pass gets it from the normal final norm)
             #[cfg(test)]
@@ -2409,12 +2528,12 @@ impl Model {
             let base = h.len();
             h.resize(base + n * n_embd, 0.0);
             for i in 0..n {
-                rmsnorm(&mut h[base + i * n_embd..base + (i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &self.out_norm, c.eps);
+                k2h::norm(self.out_groups(), &mut h[base + i * n_embd..base + (i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &self.out_norm, c.eps);
             }
         }
         if want_logits {
             // só o último token precisa dos logits (a matriz do vocabulário é a maior de todas)
-            rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
+            k2h::norm(self.out_groups(), &mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
             self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
             self.scale_logits(&mut s.logits);
         }
@@ -2447,6 +2566,7 @@ impl Model {
         let mut scores = moe_logits(&moe.gate_inp, h);
         self.lora_router(set, li, h, &mut scores);
         let picks = moe_select(&scores, c.n_expert_used, c.moe_norm);
+        let maple_clamp = maple::layer_clamp(&self.gguf, li); // one token; 0 = no clamp (every architecture but Maple)
         if super::expert_load::enabled() && li != usize::MAX {
             // DS-6: only reads the decision; the result below does not depend on it
             super::expert_load::record_token(li, c.n_expert, &picks);
@@ -2465,6 +2585,7 @@ impl Model {
             self.matvec(&x.up, h, &mut up, &mut ac_h);
             self.lora_expert(set, li, e, 0, h, 1, &mut gate);
             self.lora_expert(set, li, e, 1, h, 1, &mut up);
+            maple::clamp_gate_up(maple_clamp, &mut gate, &mut up);
             silu_mul(&mut gate, &up);
             self.matvec(&x.down, &gate, &mut down, &mut ActCache::default());
             if lora::a44_plant() != 9 {
@@ -2494,6 +2615,7 @@ impl Model {
         let c = &self.cfg;
         let n_embd = c.n_embd;
         let mut users: Vec<Vec<(usize, f32)>> = vec![Vec::new(); c.n_expert];
+        let maple_clamp = maple::layer_clamp(&self.gguf, li); // a batch; the same value as the one-token path
         for i in 0..n {
             let h = &xn[i * n_embd..(i + 1) * n_embd];
             let mut scores = moe_logits(&moe.gate_inp, h);
@@ -2521,6 +2643,7 @@ impl Model {
             self.matmat(&x.up, &h, m, c.n_ff, &mut up);
             self.lora_expert(set, li, e, 0, &h, m, &mut gate);
             self.lora_expert(set, li, e, 1, &h, m, &mut up);
+            maple::clamp_gate_up_rows(maple_clamp, &mut gate, &mut up);
             gate.par_chunks_mut(c.n_ff).zip(up.par_chunks(c.n_ff)).for_each(|(g, u)| silu_mul(g, u));
             self.matmat(&x.down, &gate, m, n_embd, &mut down);
             self.lora_expert(set, li, e, 2, &gate, m, &mut down);
@@ -2569,6 +2692,9 @@ impl Model {
         if let Some(n) = &self.nc {
             return self.forward_batch_nc(n, s, &[token], pos, want_logits);
         }
+        if let Some(q) = &self.qk {
+            return self.forward_qk(q, s, token, pos, want_logits);
+        }
         if let Some(d) = &self.ds41 {
             return self.forward_ds41(d, s, token, pos, want_logits);
         }
@@ -2612,19 +2738,22 @@ impl Model {
         });
 
         let (n_phys, loops, loop_norm) = self.loop_plan();
+        let mut hrm_run = hrm::Run::begin(self, &mut s.x); // HRM-Text (a76): zH, zL and the input of the first pass; `None` for every other model
         for li in 0..n_phys * loops {
             if stage_io.as_ref().is_some_and(|st| st.skips(li)) {
                 continue;
             }
             let l = &self.layers[li % n_phys];
+            let l = hrm_run.as_ref().map_or(l, |r| r.layer(self, li)); // HRM-Text (a76): the low or the high stack
             super::vmath::set_attn_layer(li); // diagnosis only (BURITI_DIAG_NEON_LAYERS): which layer the attention calls belong to
             self.ls_begin(li % n_phys); // layer streaming (P12)
             #[cfg(test)]
             let kli = if a28_plant() == 3 { li % n_phys } else { li };
             #[cfg(not(test))]
             let kli = li;
+            let kli = hrm::kv_slot(hrm_run.as_ref(), kli); // HRM-Text (a76): its own slot (a planted bug shares it)
             // ---- atenção
-            rmsnorm(&mut s.xn, &s.x, &l.attn_norm, c.eps);
+            k2h::norm(l.norm_groups, &mut s.xn, &s.x, &l.attn_norm, c.eps);
             ac.clear();
             self.matvec(&l.wq, &s.xn, &mut s.q, &mut ac);
             self.matvec(&l.wk, &s.xn, &mut s.kk, &mut ac);
@@ -2648,6 +2777,10 @@ impl Model {
                 s.kk.chunks_mut(l.k_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
             }
             let (inv, ms) = if l.local { (&self.inv_freq_local[..], self.local_mscale()) } else { (self.inv_global(ctx_cfg), c.rope_mscale) };
+            let (inv, ms) = match &l.spark {
+                Some(sp) => (sp.inv(), 1.0), // Spark-X2.5 (a76): the pairs and the base of this kind of layer
+                None => (inv, ms),
+            };
             for h in 0..(if l.nope { 0 } else { n_head }) {
                 let v = &mut s.q[h * hd..(h + 1) * hd];
                 match &mrope {
@@ -2691,6 +2824,9 @@ impl Model {
             }
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             let mut post_eps = c.eps;
+            if let Some(sp) = &l.spark {
+                spark25::gate_one(self, sp, &s.xn, &mut s.q, &mut s.att, &mut ac); // Spark-X2.5 (a76): as in the prompt pass
+            }
             if let Some(m) = &l.muse {
                 ac.clear();
                 self.matvec(&m.gate, &s.xn, &mut s.q, &mut ac);
@@ -2713,7 +2849,7 @@ impl Model {
             }
 
             // ---- feed-forward (SwiGLU, ou GeGLU no Gemma; MoE: os especialistas do token)
-            rmsnorm(&mut s.xn, &s.x, &l.ffn_norm, c.eps);
+            k2h::norm(l.norm_groups, &mut s.xn, &s.x, &l.ffn_norm, c.eps);
             if let Some(moe) = &l.moe {
                 match (&s.expert_card, &set) {
                     (Some(card), None) => self.moe_token_card(card, li, moe, &s.xn, &mut s.tmp), // a72
@@ -2734,7 +2870,9 @@ impl Model {
                 add_bias_rows(&mut s.up, &b.up);
             }
             let t_silu = std::time::Instant::now();
-            if c.gelu {
+            if l.spark.is_some() {
+                spark25::gelu_erf_mul(&mut s.gate, &s.up); // Spark-X2.5 (a76): the exact GELU
+            } else if c.gelu {
                 gelu_mul(&mut s.gate, &s.up); // gelu(g) * u
             } else {
                 silu_mul(&mut s.gate, &s.up); // silu(g) * u
@@ -2752,6 +2890,10 @@ impl Model {
             for (x, d) in s.x.iter_mut().zip(&s.tmp) {
                 *x += c.residual_scale * d;
             }
+            // HRM-Text (a76): the end of a low or a high pass (`hrm.rs`)
+            if let Some(r) = hrm_run.as_mut() {
+                r.end_slot(self, li, &mut s.x);
+            }
             #[cfg(test)]
             let between = a28_loop_norm(loop_norm, li, n_phys, n_phys * loops, false);
             #[cfg(not(test))]
@@ -2762,7 +2904,7 @@ impl Model {
         }
 
         if want_logits {
-            rmsnorm(&mut s.xn, &s.x, &self.out_norm, c.eps);
+            k2h::norm(self.out_groups(), &mut s.xn, &s.x, &self.out_norm, c.eps);
             // só as linhas do vocabulário (o tensor pode ter mais)
             ac.clear();
             self.matvec(&self.output, &s.xn, &mut s.logits, &mut ac);
@@ -4163,9 +4305,16 @@ impl Tensor {
 impl Model {
     /// The weights and norms for the GPU path. StarCoder2 (its own forward) is not covered yet (task G11).
     pub(crate) fn gpu_view(&self) -> Result<GpuView<'_>, String> {
+        if hrm::runs(self) {
+            return Err("HRM-Text (DFM Mimir) models run on the CPU only".into());
+        }
         // first: Muse Glimmer also has layers without RoPE, which the next check would report as SmolLM3
         if self.layers.iter().any(|l| l.muse.is_some()) {
             return Err("Muse Glimmer models run on the CPU only".into());
+        }
+        // Maple preview: full layers without rotation and a clamped SwiGLU in the experts, neither of which the GPU pass computes
+        if self.gguf.meta.get("general.architecture").and_then(Value::as_str) == Some(maple::ARCH) {
+            return Err("Maple models run on the CPU only".into());
         }
         if self.layers.iter().any(|l| l.nope) {
             return Err("SmolLM3 (layers without RoPE) runs on the CPU only".into());
@@ -4173,12 +4322,20 @@ impl Model {
         if self.layers.iter().any(|l| l.norm_after_rope) {
             return Err("Hunyuan (Hy-MT3) models run on the CPU only".into());
         }
+        // K2-Horizon: the norms are taken over groups, which the GPU pass does not compute
+        if self.layers.iter().any(|l| l.norm_groups > 1) {
+            return Err("K2-Horizon models (group RMS norm) run on the CPU only".into());
+        }
         // the GPU pass has one rotation magnitude for both kinds of layer
         if self.gguf.meta.get("general.architecture").and_then(Value::as_str) == Some(mellum::ARCH) {
             return Err("Mellum models run on the CPU only".into());
         }
         if self.gguf.meta.get("general.architecture").and_then(Value::as_str) == Some(aion::ARCH) {
             return Err("Aion models run on the CPU only".into());
+        }
+        // Spark-X2.5 (a76): the gate of the heads, the exact GELU and the two rotary plans do not exist in the shaders
+        if self.layers.iter().any(|l| l.spark.is_some()) {
+            return Err("Spark-X2.5 models run on the CPU only".into());
         }
         if self.loop_plan().1 > 1 {
             return Err("Nanbeige (looped layers) runs on the CPU only".into());
@@ -4216,6 +4373,9 @@ impl Model {
         }
         if self.nc.is_some() {
             return Err("Mistral 5 Nano (gated delta products) runs on the CPU only".into());
+        }
+        if self.qk.is_some() {
+            return Err("Quark models run on the CPU only".into());
         }
         if self.g4.is_some() {
             return Err("Gemma 4 models run on the CPU only".into());
@@ -4425,7 +4585,7 @@ impl Model {
     /// Can the state of a session go back to ANY earlier position by cutting `s.tokens`? What a draft MODEL needs (`draft.rs`: it follows the chat model
     /// over many passes, `spec_rewind` only goes back over the last one).
     pub(crate) fn cut_supported(&self) -> bool {
-        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && (self.ds2.is_none() || self.ds_mtp_on()) && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.ink.is_none() && self.g4.is_none() && self.ds41.is_none() && self.nh.is_none() && self.nc.is_none()
+        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && (self.ds2.is_none() || self.ds_mtp_on()) && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.ink.is_none() && self.g4.is_none() && self.qk.is_none() && self.ds41.is_none() && self.nh.is_none() && self.nc.is_none()
     }
 
     /// The logits that follow one row of the normalized hidden states `forward_hidden` returns (the `result_norm` row of a

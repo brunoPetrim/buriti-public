@@ -425,3 +425,8 @@ mod a71_tests;
 #[cfg(test)]
 #[path = "catalog_a74_h2_tests.rs"]
 mod a74_h2_tests;
+
+// a76: the three base code models proven on the own engine (DeepSeek Coder 1.3B base, Granite 3B Code Base 2K, CodeGemma 2B)
+#[cfg(test)]
+#[path = "catalog_a76_tests.rs"]
+mod a76_tests;

@@ -160,6 +160,7 @@ impl Tokenizer {
             think_history: false,
             think_after_query: false,
             gen_tag_lines: false,
+            k2_pre: false,
             q4_tpl: None,
             ignore_merges: false,
             minicpm5_pre: false,

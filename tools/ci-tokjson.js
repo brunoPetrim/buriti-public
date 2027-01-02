@@ -115,8 +115,11 @@ function judge(model, run) {
   const r = run && run.result;
   if (!run || run.fetch_error) return { ok: false, line: `SKIP  ${model.id} (${model.tokenizer_kind}): the files were not fetched: ${(run && run.fetch_error) || "no fetch step"}` };
   if (!r) return { ok: plant(3), line: `ERROR ${model.id} (${model.tokenizer_kind}): the test printed no result (exit ${run.status}); ${String(run.tail || "").slice(-300)}` };
-  const same = r.texts > 0 && r.equal === r.texts && r.different === 0;
+  // known_nfc = texts that differ only because the file normalizes to NFC and llama.cpp does not (the test proved it text by text)
+  const nfc = Number.isInteger(r.known_nfc) && r.known_nfc > 0 ? r.known_nfc : 0;
+  const same = r.texts > 0 && r.equal + nfc === r.texts && r.different === nfc;
   const line = `${same ? "SAME " : "DIFF "} ${model.id} (${model.tokenizer_kind}; GGUF tokenizer ${r.gguf_tokenizer}, architecture ${r.arch}): ${r.equal} of ${r.texts} texts give the same ids from tokenizer.json and from the GGUF` +
+    (nfc ? `; ${nfc} more differ only by the NFC normalizer of the file (known: llama.cpp does not normalize)` : "") +
     (same ? "" : `; ${r.equal_unwrapped} are equal apart from a wrapping special token; first differences: ${(r.first || []).slice(0, 5).map((d) => `text ${d.text} at ${d.at} (${d.json_len} against ${d.gguf_len} ids)`).join(", ")}`);
   return { ok: same && run.status === 0, line };
 }

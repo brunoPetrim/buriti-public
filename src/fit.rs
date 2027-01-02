@@ -328,7 +328,7 @@ fn own_gpu_divides(a: &Arch, weights_bytes: u64, ctx: u32, vram_mb: u64) -> bool
 /// Models the own GPU path refuses (`Model::gpu_view`): mixture-of-experts, Granite without experts, Qwen3-VL (and GLM-OCR, which has the same 3D rotary
 /// positions), Gemma 2, the recurrent Qwen3.5 family, and the encoders (they have no GPU path at all).
 fn own_gpu_refuses(a: &Arch) -> bool {
-    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "gemma4" | "granite" | "qwen3vl" | "glm4" | "deepseek41" | "qwen35" | "qwen35moe" | "qwen3next" | "lfm2" | "lfm2moe" | "lfm3")
+    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "gemma4" | "granite" | "qwen3vl" | "glm4" | "deepseek41" | "qwen35" | "qwen35moe" | "qwen3next" | "lfm2" | "lfm2moe" | "lfm3" | "spark2_5" | "k2-horizon" | "hrm_text" | "maple" | "quark")
 }
 
 fn classify(needed: f64, available: f64) -> Verdict {
@@ -682,7 +682,9 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let g4 = name == "gemma4";
     // Domyn Edge (a74, llama.cpp only): the same two things as Gemma 4 here, a bool per layer and a head size of their own in the sliding layers
     let dom = name == "domynedge";
-    let g4_swa: Vec<bool> = if g4 || dom { get("attention.sliding_window_pattern").and_then(|v| v.as_arr()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or_default() } else { Vec::new() };
+    // EmbeddingGemma 2 (a76): the same two things again, in an encoder (`native::encoder::gemma2`)
+    let eg2 = name == "gemma-embedding2";
+    let g4_swa: Vec<bool> = if g4 || dom || eg2 { get("attention.sliding_window_pattern").and_then(|v| v.as_arr()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or_default() } else { Vec::new() };
     let g4_shared = if g4 { get("attention.shared_kv_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize } else { 0 };
     let mut lin_layers = 0u64;
     // Liquid LFM2 (round a21): `head_count_kv` is an array with 0 for the gated short-convolution layers; they keep no KV cache, only a state
@@ -695,7 +697,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         if g4 && i + g4_shared >= layers && g4_shared > 0 {
             continue;
         }
-        let g4_local = (g4 || dom) && g4_swa.get(i).copied().unwrap_or(false);
+        let g4_local = (g4 || dom || eg2) && g4_swa.get(i).copied().unwrap_or(false);
         if interval > 0 && (i + 1) % interval != 0 {
             lin_layers += 1;
             continue;
@@ -747,6 +749,18 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     if conv_layers > 0 && plant_lfmfit() != 2 {
         let (e, l_cache) = (emb?, get("shortconv.l_cache")?.as_u64()?);
         arch.state_bytes += conv_layers * e * (if plant_lfmfit() == 1 { l_cache } else { l_cache.saturating_sub(1) }) * 4;
+    }
+    // EmbeddingGemma 2 (a76, `native::encoder::gemma2`): x, xn, o and the kept input embeddings of d, q and ctx of the widest heads*head_dim, k and v of the
+    // widest kv_heads*head_dim, gate and up of n_ff, the per-layer slice and its gate, and the projected output row
+    if eg2 {
+        let (d, ff, hf) = (emb?, get("feed_forward_length")?.as_u64()?, klen?);
+        let hs = get("attention.key_length_swa").and_then(|v| v.as_u64()).unwrap_or(hf);
+        let hd = |i: usize| if g4_swa.get(i).copied().unwrap_or(false) { hs } else { hf };
+        let qd = (0..layers).map(|i| heads[i] * hd(i)).max()?;
+        let kd = (0..layers).map(|i| kv_heads[i] * hd(i)).max()?;
+        let np = get("embedding_length_per_layer_input")?.as_u64()?;
+        let dout = get("embedding_length_out").and_then(|v| v.as_u64()).unwrap_or(d);
+        arch.act_per_token = 4 * d + 2 * qd + 2 * kd + 2 * ff + 2 * np + dout;
     }
     // encoders of the own engine (`native::encoder`): the working buffers of one forward pass, in f32, as the code allocates them
     // (bert: x, y, q, k, v, ctx, o of d plus the feed-forward h; gemma-embedding: x, xn, o, out of d, q and ctx of heads*head_dim, k and v of

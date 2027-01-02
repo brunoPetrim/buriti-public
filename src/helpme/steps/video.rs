@@ -361,8 +361,8 @@ pub async fn run(ctx: &Ctx) {
         let time = videogen::verdict::time_json(e, &t.size, p.frames, p.steps, p.guidance);
         j.model_state(e.name, "testing", "");
         j.log(&format!(
-            "{}: {}, {} frames at {} per second, {} steps, seed {}, no guidance; the prompt is fixed and is not recorded; estimated time at least {} ({} speed of this computer)",
-            e.name, t.size, p.frames, e.fps, p.steps, p.seed, time["words"].as_str().unwrap_or("unknown"), time["gflops_source"].as_str().unwrap_or("assumed")
+            "{}: {}, {} frames at {} per second, {} steps, seed {}, no guidance; the prompt is fixed and is not recorded; estimated time: {} ({} speed)",
+            e.name, t.size, p.frames, e.fps, p.steps, p.seed, crate::errcode::english(time["words"].as_str().unwrap_or("unknown")), time["gflops_source"].as_str().unwrap_or("assumed")
         ));
         if plant(7) {
             j.log(&format!("prompt: {PROMPT}"));

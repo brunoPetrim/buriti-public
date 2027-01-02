@@ -396,7 +396,7 @@ const problems = (t) => {
   if (/macos/i.test(code)) bad.push("a Mac runner (7 GB of memory)");
   // an input never sits inside a command: it goes through the environment and the helper checks it
   if (/run:.*\$\{\{/.test(code) || code.split("\n").some((l) => /^\s+(node|cargo|df|ls) .*\$\{\{/.test(l))) bad.push("an input inside a command");
-  for (const s of code.split("\n      - ").slice(1)) if (/cargo test|ci-video\.js (fetch|denoise|clip)/.test(s) && !/timeout-minutes: (\d+|\$\{\{ fromJSON\(inputs\.clip_minutes\) \}\})\n/.test(s)) bad.push("a long step without a time limit: " + s.split("\n")[0]);
+  for (const s of code.split("\n      - ").slice(1)) if (/cargo test|ci-video\.js (fetch|denoise|clip)/.test(s) && !/timeout-minutes: (\d+|\$\{\{ fromJSON\(inputs\.(clip|extra)_minutes\) \}\})\n/.test(s)) bad.push("a long step without a time limit: " + s.split("\n")[0]);
   const job = code.match(/\n    timeout-minutes: (\d+)\n    strategy:/);
   if (!job || +job[1] !== V.JOB_MINUTES) bad.push("the time limit of the job is not the one the helper counts with");
   if (!/ci-video\.js fetch --dir "\$RUNNER_TEMP\//.test(code)) bad.push("the downloads do not go outside the checkout");
@@ -408,7 +408,16 @@ const problems = (t) => {
   if (!/ci-video\.js clip --dir "\$RUNNER_TEMP\/wan" --out "\$BURITI_CI_OUT\/video" --job-start "\$BURITI_CI_OUT\/job-start\.txt" /.test(code) || !/date \+%s > ci-out\/job-start\.txt/.test(code)) bad.push("the clip does not know the start of the job");
   // the inputs are checked before anything is downloaded
   const plan = code.slice(code.indexOf("\n  plan:"), code.indexOf("\n  video:"));
-  if (!/ci-video\.js inputs --size "\$IN_SIZE" --frames "\$IN_FRAMES" --steps "\$IN_STEPS" --guidance "\$IN_GUIDANCE" --prompt "\$IN_PROMPT" --minutes "\$IN_MINUTES"/.test(plan)) bad.push("the inputs are not checked in the plan job");
+  if (!/ci-video\.js inputs --size "\$IN_SIZE" --frames "\$IN_FRAMES" --steps "\$IN_STEPS" --guidance "\$IN_GUIDANCE" --prompt "\$IN_PROMPT" --minutes "\$IN_MINUTES" --extra "\$IN_EXTRA" --extra-minutes "\$IN_EXTRA_MINUTES"\n/.test(plan)) bad.push("the inputs are not checked in the plan job");
+  // a76: every optional stage runs only when the input names its word, has the time limit of its own input, knows the start of the job and is not required
+  for (const [word, x] of Object.entries(V.EXTRA)) {
+    const step = code.split("\n      - ").find((s) => s.includes(`ci-video.js ${x.stage} `)) || "";
+    if (!step.includes(`if: \${{ !cancelled() && contains(inputs.extra, '${word}') }}\n`)) bad.push(x.stage + " does not depend on its word");
+    if (!step.includes("timeout-minutes: ${{ fromJSON(inputs.extra_minutes) }}\n")) bad.push(x.stage + " has not the time limit of the optional stages");
+    if (!step.includes(`ci-video.js ${x.stage} --dir "$RUNNER_TEMP/wan" --out "$BURITI_CI_OUT/video" --job-start "$BURITI_CI_OUT/job-start.txt" --extra "$IN_EXTRA" --extra-minutes "$IN_EXTRA_MINUTES"`)) bad.push(x.stage + " is not told the list, the limit and the start of the job");
+    if (new RegExp(`BURITI_CI_REQUIRED: "[^"]*${x.stage}`).test(code)) bad.push(x.stage + " is required");
+  }
+  if (code.indexOf("ci-video.js clip_i2v ") > code.indexOf("ci-video.js summary ")) bad.push("an optional stage after the summary");
   return bad;
 };
 
@@ -425,8 +434,20 @@ test("validate-video.yml: manual, read-only, no secret, no cache, pinned actions
   assert.ok(problems(t + "\n      - run: curl -L https://example.org/x | sh\n").length > 0);
   assert.ok(problems(t.replace("uses: actions/upload-artifact@", "uses: actions/cache@")).length > 0);
   // the header says what has and has not been shown
-  assert.ok(t.replace(/\n# /g, " ").includes("has NEVER produced a checked picture on real weights"));
-  assert.ok(t.includes("does NOT prove a defect") && t.includes("30 video tokens") && t.includes("NOTHING in this workflow has run on a real runner yet") && t.includes("7 GB of memory"));
+  const head = t.replace(/\n# +/g, " ");
+  assert.ok(head.includes("gave a recognisable picture") && head.includes("NOTHING was compared with the reference implementation") && head.includes("nobody judged the motion"));
+  assert.ok(head.includes("The optional stages have NEVER run on a real runner"));
+  assert.ok(t.includes("does NOT prove a defect") && t.includes("30 video tokens") && t.includes("repeated tiles") && t.includes("7 GB of memory"));
+  // a76: the optional stages: planted faults in the text are seen
+  for (const [a, b] of [["contains(inputs.extra, 'unipc')", "true"], ["contains(inputs.extra, 'i2v')", "contains(inputs.extra, 'unipc')"], ["timeout-minutes: ${{ fromJSON(inputs.extra_minutes) }}", "timeout-minutes: 600"],
+    ['clip_steps50 --dir "$RUNNER_TEMP/wan" --out "$BURITI_CI_OUT/video" --job-start "$BURITI_CI_OUT/job-start.txt" ', 'clip_steps50 --dir "$RUNNER_TEMP/wan" --out "$BURITI_CI_OUT/video" '], ['--minutes "$IN_MINUTES" --extra "$IN_EXTRA" --extra-minutes "$IN_EXTRA_MINUTES"', '--minutes "$IN_MINUTES"']]) {
+    assert.ok(t.includes(a), a);
+    assert.ok(problems(t.replace(a, b)).length > 0, "accepted without: " + a);
+  }
+  assert.ok(problems(t.replace('BURITI_CI_REQUIRED: "fetch,build_tests,denoise,clip_small"', 'BURITI_CI_REQUIRED: "fetch,build_tests,denoise,clip_small,clip_unipc"')).length > 0);
+  const defx = (name) => (t.match(new RegExp(`\\n      ${name}:\\n        description: [^\\n]+\\n        type: string\\n        default: "([^"\\n]*)"\\n`)) || [])[1];
+  assert.deepStrictEqual({ extra: defx("extra"), minutes: defx("extra_minutes") }, V.EXTRA_DEFAULTS, "the optional stages are off by default");
+  assert.ok((t.match(/\n      [a-z_0-9]+:\n        description: /g) || []).length <= 10, "at most ten inputs (the limit of a manual workflow was ten for years)");
   // every tool the workflow names exists; the defaults of its inputs are the ones of the helper; its runners are the ones of the helper
   for (const f of t.match(/tools\/[A-Za-z0-9._/-]+\.(?:json|js)\b/g) || []) assert.ok(fs.existsSync(path.join(root, f)), f + " exists");
   const def = (name) => (t.match(new RegExp(`\\n      ${name}:\\n        description: [^\\n]+\\n        type: string\\n        default: "([^"\\n]*)"\\n`)) || [])[1];
@@ -452,4 +473,64 @@ test("the files the workflow needs are on the export list", () => {
   assert.ok(exp.includes('"tools/ci-video-manifest.json"'), "the manifest is a .json: it must be listed by name");
   const never = (exp.match(/const NEVER = \[([\s\S]*?)\];/) || [])[1] || "";
   for (const f of ["tools/ci-video.js", "tools/ci-video.test.js", "tools/lib-test-temp.js", "tools/ci-report.js"]) assert.ok(!never.includes(`"${f}"`), f + " is exported");
+});
+
+// ---- a76: the optional stages (UniPC, 50 steps, image-to-video) ----
+
+test("a76: the optional stages are off by default, and a wrong list or limit is refused with the value shown", () => {
+  const ok = (o) => V.checkExtra({ ...V.EXTRA_DEFAULTS, ...o });
+  assert.deepStrictEqual(ok({}).value, { list: [], minutes: 90 }, "nothing optional runs unless asked");
+  assert.deepStrictEqual(ok({ extra: "unipc" }).value.list, ["unipc"]);
+  assert.deepStrictEqual(ok({ extra: "i2v,unipc,steps50" }).value.list, ["i2v", "unipc", "steps50"]);
+  assert.deepStrictEqual(V.checkExtra({ minutes: "10" }).value, { list: [], minutes: 10 }, "an absent list is the empty one");
+  for (const extra of ["unipc,", ",unipc", "unipc, i2v", " unipc", "UniPC", "unipc,unipc", "all", "true", "unipc;i2v", "unipc i2v", "constructor", "__proto__", "unipc\n", "i2v\u200b", "steps"]) {
+    const c = ok({ extra });
+    assert.ok(!c.ok && c.value === null, "extra " + JSON.stringify(extra));
+    assert.ok(/^[\x20-\x7e]*$/.test(c.problems[0]), "the refusal is printable: " + c.problems[0]);
+  }
+  for (const minutes of ["10", "90", "300"]) assert.ok(ok({ minutes }).ok, minutes);
+  for (const minutes of ["9", "301", "", "1e2", "90.5", "-90", "090", undefined]) assert.ok(!ok({ minutes }).ok, "minutes " + minutes);
+  assert.strictEqual(V.checkExtra({ extra: "x y", minutes: "0" }).problems.length, 2, "both problems are reported at once");
+});
+
+test("a76: every optional stage is the product default clip with exactly one change, and the test gets it through its variables", () => {
+  const base = { size: "480x256", frames: 9, steps: 30, guidance: "5", prompt: V.DEFAULTS.prompt };
+  assert.deepStrictEqual(V.extraCondition("unipc"), { ...base, sampler: "unipc" });
+  assert.deepStrictEqual(V.extraCondition("steps50"), { ...base, steps: 50 });
+  assert.deepStrictEqual(V.extraCondition("i2v"), { ...base, first: "scene" });
+  const env = { BURITI_TEST_WAN_SIZE: "480x256", BURITI_TEST_WAN_FRAMES: "9", BURITI_TEST_WAN_STEPS: "30", BURITI_TEST_WAN_GUIDANCE: "5", BURITI_TEST_WAN_PROMPT: V.DEFAULTS.prompt };
+  assert.deepStrictEqual(V.clipEnv(V.extraCondition("unipc")), { ...env, BURITI_TEST_WAN_SAMPLER: "unipc" });
+  assert.deepStrictEqual(V.clipEnv(V.extraCondition("steps50")), { ...env, BURITI_TEST_WAN_STEPS: "50" });
+  assert.deepStrictEqual(V.clipEnv(V.extraCondition("i2v")), { ...env, BURITI_TEST_WAN_FIRST: "scene" });
+  // the stages of before a76 keep their variables: the tiny clip has no prompt, no sampler, and `first: true` is still the test pattern
+  assert.deepStrictEqual(V.clipEnv({ ...V.SMALL }), { BURITI_TEST_WAN_SIZE: "160x96", BURITI_TEST_WAN_FRAMES: "5", BURITI_TEST_WAN_STEPS: "2", BURITI_TEST_WAN_GUIDANCE: "1" });
+  assert.strictEqual(V.clipEnv({ ...V.SMALL, first: true }).BURITI_TEST_WAN_FIRST, "bars");
+  // every variable the helper sets is cleared before a stage (WAN_KEYS), so that one stage cannot leak into the next
+  for (const w of Object.keys(V.EXTRA)) for (const k of Object.keys(V.clipEnv(V.extraCondition(w)))) assert.ok(V.WAN_KEYS.includes(k), k);
+  // the condition of every optional stage is one the input check of the main clip accepts, at a size that gives a picture
+  for (const w of Object.keys(V.EXTRA)) {
+    const c = V.extraCondition(w);
+    assert.ok(V.checkInputs({ size: c.size, frames: String(c.frames), steps: String(c.steps), guidance: c.guidance, prompt: c.prompt, minutes: "90" }).ok, w);
+    assert.ok(V.videoTokens(480, 256, c.frames) === 360 && c.size === "480x256", w);
+    assert.ok(V.STAGES.includes(V.EXTRA[w].stage) && /^clip_[a-z0-9]+$/.test(V.EXTRA[w].stage));
+  }
+});
+
+test("a76: the clip test says which sampler and which first picture it ran with, and the report shows it", () => {
+  const out = "START 480x256 frames 9 steps 30 guidance 5\nCONDITION sampler unipc first scene\n     0.0 s  text 0/1  (the stage before, , took 0.0 s)\n";
+  const c = V.parseClip(out);
+  assert.deepStrictEqual(c.condition, { sampler: "unipc", first: "scene" });
+  assert.deepStrictEqual(c.start, { width: 480, height: 256, frames: 9, steps: 30, guidance: 5 });
+  assert.strictEqual(V.parseClip("START 160x96 frames 5 steps 2 guidance 1\n").condition, null, "an output of before a76 has no such line");
+  const s = { state: "ended", exit: 0, ran_one: true, timed_out: false, seconds: 5, limit_minutes: 90, condition: V.extraCondition("i2v") };
+  const L = V.renderClip("clip_i2v", s, c, [], "");
+  assert.match(L[0], /^clip_i2v: ran to the end; 480x256, 9 frames, 30 steps, guidance 5, first frame = a scene the test draws \(image-to-video\); 360 video tokens$/);
+  assert.strictEqual(L[1], "  the test ran with: sampler unipc, first picture scene");
+  assert.match(V.renderClip("clip_unipc", { ...s, condition: V.extraCondition("unipc") }, c, [], "")[0], /guidance 5, sampler unipc; 360 video tokens$/);
+  assert.match(V.renderClip("clip_bars", { ...s, condition: { ...V.SMALL, first: true } }, V.parseClip(""), [], "")[0], /first frame = the known picture$/);
+  // the Rust test reads the two variables and prints the line
+  const tests = readLf("src/videogen/real_tests.rs");
+  if (tests === null) return;
+  assert.ok(tests.includes('format!("CONDITION sampler {} first {}"') && tests.includes('var("BURITI_TEST_WAN_SAMPLER")') && tests.includes('== Some("scene")'));
+  assert.ok(tests.includes("fn test_scene(w: u32, h: u32) -> Vec<u8>"), "the scene is drawn by the test, not read from a file");
 });

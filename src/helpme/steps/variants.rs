@@ -174,7 +174,8 @@ async fn one(ctx: &Ctx, m: &ModelRef, gd: &golden::Golden, label: &str, envs: &[
     let fixed = golden::fixed();
     let mut runs: Vec<(String, Vec<golden::Tok>)> = vec![];
     for p in &fixed.prompts {
-        match ctx.chat(&t, &p.text, fixed.n_tokens, fixed.top_logprobs, None).await {
+        // asked as the golden was recorded and as the run of the model step was (the plain first choice)
+        match ctx.chat(&t, &p.text, fixed.n_tokens, fixed.top_logprobs, Some(golden::plain_request())).await {
             Ok(c) => runs.push((p.id.clone(), c.tokens)),
             Err(e) if is_stop(&e) => return Err(e),
             Err(e) => j.item("models", Status::Fail, &format!("variant '{label}', prompt '{}'", p.id), &clip(&e, 200), g),

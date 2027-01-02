@@ -127,6 +127,14 @@ function parseGguf(buf, fileSize) {
   return { version, align, dataStart, meta, tensors };
 }
 
+/** Dimensions without the trailing ones: llama-quantize b13683 writes every tensor with four dimensions ([1024] as [1024,1,1,1]),
+  * the own quantizer writes the dimensions the tensor has. The same shape either way (first run of compare-quantize, 2027-01-01). */
+function trimDims(d) {
+  const v = d.map(Number);
+  while (v.length > 1 && v[v.length - 1] === 1) v.pop();
+  return v;
+}
+
 /**
  * Two files tensor by tensor. `a` is OURS, `b` the reference; each is { header: parseGguf(..), read: (offset, length) => Buffer }.
  * Equal = the same type, the same dimensions and the same bytes. Metadata is not compared (the two programs write different keys).
@@ -143,7 +151,7 @@ function compareTensors(a, b, { chunk = 4 << 20, firstN = 8 } = {}) {
     out.types[tn] = (out.types[tn] || 0) + 1;
     let why = null, blocksDiff = 0, firstByte = -1;
     if (ta.type !== tb.type && !plant(2)) why = `type ${typeName(ta.type)} against ${tn}`;
-    else if (JSON.stringify(ta.dims) !== JSON.stringify(tb.dims)) why = `shape [${ta.dims}] against [${tb.dims}]`;
+    else if (JSON.stringify(trimDims(ta.dims)) !== JSON.stringify(trimDims(tb.dims))) why = `shape [${ta.dims}] against [${tb.dims}]`;
     else if (ta.bytes !== tb.bytes) why = `${ta.bytes} bytes against ${tb.bytes}`;
     else {
       const blk = ta.block || 1, step = Math.max(blk, Math.floor(chunk / blk) * blk);
@@ -446,4 +454,4 @@ if (require.main === module) {
   })().catch((e) => { notice("error", String(part), String(e.message || e)); console.error(String(e.stack || e)); process.exit(1); });
 }
 
-module.exports = { KNOWN_TYPES, DEFAULT_TYPES, QSORT_TYPES, ANSWER_TYPES, MODEL, GGML, planTypes, modesFor, matrix, parseGguf, compareTensors, cmpLine, qsortVerdict, render, allDefaultSame, checkQuantizeBinary, runLlamaQuantize, openGguf, compareFiles };
+module.exports = { KNOWN_TYPES, DEFAULT_TYPES, QSORT_TYPES, ANSWER_TYPES, MODEL, GGML, planTypes, modesFor, matrix, parseGguf, compareTensors, trimDims, cmpLine, qsortVerdict, render, allDefaultSame, checkQuantizeBinary, runLlamaQuantize, openGguf, compareFiles };

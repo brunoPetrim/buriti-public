@@ -142,14 +142,30 @@ async function llama(o, save) {
   return out;
 }
 
-/** The verdict of one case: same text, or where the two differ. */
-function judge(a, b) {
+// What the own engine never prints: the code markers (it stops there, llama-server prints them and goes on) and a rewritten suffix
+// (its FIM stopper cuts at the first 24 characters of the suffix when 8 of them are visible: SUFFIX_HEAD_CHARS and
+// SUFFIX_HEAD_MIN_VISIBLE of src/native/stopper.rs). The bracket guard of the stopper is NOT imitated here.
+const MARK = /<\|file_separator\|>|<\|file_sep\|>|<file_sep>|<\|fim_(prefix|suffix|middle|pad)\|>|<fim_(prefix|suffix|middle|pad)>|<\|endoftext\|>|<eos>/;
+function likeOwn(text, suffix) {
+  let t = String(text);
+  const m = MARK.exec(t);
+  if (m) t = t.slice(0, m.index);
+  const head = Array.from(suffix || "").slice(0, 24).join("");
+  if (Array.from(head).filter((c) => !/\s/.test(c)).length >= 8) { const i = t.indexOf(head); if (i >= 0) t = t.slice(0, i); }
+  return t;
+}
+
+/** The verdict of one case: same text, or where the two differ. `suffix` = the suffix of the case; `up_to_own_stop` says whether
+ *  the llama.cpp text, cut where the own engine would have stopped, is the own text (the raw verdict is never changed by it). */
+function judge(a, b, suffix) {
   if (!a || !b || a.error || b.error) return { verdict: "could not run", why: (a && a.error) || (b && b.error) || "missing" };
   const sameTokens = a.prompt_tokens === b.prompt_tokens;
-  if (a.text === b.text) return { verdict: sameTokens ? "same" : "same text, other prompt length", prompt_tokens: [a.prompt_tokens, b.prompt_tokens] };
+  if (a.text === b.text) return { verdict: sameTokens ? "same" : "same text, other prompt length", prompt_tokens: [a.prompt_tokens, b.prompt_tokens], up_to_own_stop: true };
   let i = 0;
   while (i < a.text.length && i < b.text.length && a.text[i] === b.text[i]) i++;
-  return { verdict: i === 0 ? "differs from the first character" : "differs after " + i + " characters", prompt_tokens: [a.prompt_tokens, b.prompt_tokens], same_prompt_length: sameTokens };
+  const cut = likeOwn(b.text, suffix);
+  const upTo = cut === a.text || cut.trimEnd() === a.text.trimEnd();
+  return { verdict: i === 0 ? "differs from the first character" : "differs after " + i + " characters", prompt_tokens: [a.prompt_tokens, b.prompt_tokens], same_prompt_length: sameTokens, up_to_own_stop: upTo };
 }
 
 async function main() {
@@ -163,10 +179,10 @@ async function main() {
     for (const c of CASES) {
       const l = R.llama.cases[c.id];
       // compared with the layout the own engine uses (no "filename" line) when llama-server added one
-      R.verdicts[c.id] = l && l.plain && !l.plain.error ? { ...judge(R.own.cases[c.id], l.plain), against: "the same layout without the filename line" } : judge(R.own.cases[c.id], l);
+      R.verdicts[c.id] = l && l.plain && !l.plain.error ? { ...judge(R.own.cases[c.id], l.plain, c.suffix), against: "the same layout without the filename line" } : judge(R.own.cases[c.id], l, c.suffix);
     }
     const v = Object.values(R.verdicts);
-    R.summary = `${v.filter((x) => x.verdict === "same").length} of ${v.length} cases with the same text and the same prompt length`;
+    R.summary = `${v.filter((x) => x.verdict === "same").length} of ${v.length} cases with the same text and the same prompt length; ${v.filter((x) => x.up_to_own_stop && x.same_prompt_length !== false).length} of ${v.length} the same up to where the own engine stops (a code marker or the rewritten suffix)`;
   }
   write();
   console.log(R.model + ": " + (R.summary || "one engine only") + (R.own && R.own.error ? "; own: " + R.own.error : "") + (R.llama && R.llama.error ? "; llama.cpp: " + R.llama.error : ""));

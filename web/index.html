@@ -2165,12 +2165,15 @@ function renderSetup() {
 }
 
 // ---------- catálogo
+// round a76: chat models whose own-engine code was tested on a synthetic model only and never compared on the real file. They are listed, marked
+// experimental and can be chosen, but the page never recommends one of them by itself (take an id out when its comparison passes)
+const NEVER_COMPARED = ["spark-x2.5-1.7b", "spark-x2.5-4b", "k2-horizon-3.7b", "maple-preview-20b-a1b", "dfm-mimir-v1.8-1b", "dfm-mimir-v1.8-mini", "quark-150m"];
 function recommended() {
   if (!SYS || !CATALOG.length) return null;
   const ramGB = SYS.ram_mb / 1024, th = SYS.cpu_threads;
   const maxSize = th <= 4 ? 1.2e9 : th <= 8 ? 2.2e9 : 1e13;
   // não recomenda sozinho um modelo de licença não comercial (ele continua no catálogo, com o aviso)
-  const ok = CATALOG.filter((e) => !e.coding && !e.embedding && !e.translation && !e.audio && !e.vision && e.min_ram_gb <= ramGB / 2 && e.size <= maxSize && !e.non_commercial);
+  const ok = CATALOG.filter((e) => !e.coding && !e.embedding && !e.translation && !e.audio && !e.vision && e.min_ram_gb <= ramGB / 2 && e.size <= maxSize && !e.non_commercial && !NEVER_COMPARED.includes(e.id));
   // D132: where the server says whether it fits, a model that does not fit is not recommended and one with room comes first;
   // "unknown" (no data) keeps today's rule
   const verdictOf = (e) => (e.fit && e.fit.verdict) || "unknown";
@@ -2280,7 +2283,7 @@ const catFit = makeFitFilter(() => renderCatalog());
 // show everything again (a model that is picked from somewhere else must not stay hidden by a filter)
 function catShowAll() { CAT_USES.forEach((u) => catOn.add(u)); catFit.on.add("fits"); catFit.on.add("nofit"); renderCatalog(); }
 // completion-only code models and the tiny vision one are not offered as conversation
-const NOT_CHAT = ["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b", "smolvlm-500m"];
+const NOT_CHAT = ["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b", "deepseek-coder-1.3b-base", "granite-3b-code-base", "codegemma-2b", "smolvlm-500m"];
 // models that read documents (scans, pages, tables) count under "Documents" too
 const DOC_MODELS = ["qwen3vl-2b", "qwen3vl-4b", "glm-ocr", "granite-docling-258m"];
 function usesOf(e) {

@@ -30,7 +30,7 @@ Object.assign(KEYS, {
   hm_img_hint: "Image models you already downloaded. One picture at the smallest size; on a slow computer it can take more than an hour.",
   hm_s_clip: "Test the photo search model on six drawn pictures",
   hm_s_img: "Draw one picture with each of {n} image model(s) and check that it is not blank",
-  hm_vid_hint: "Video models you already downloaded. One tiny clip each (the smallest size, a few frames, 2 steps). The estimate is a lower bound and can be hours on a slow computer. A model whose clip does not fit this computer's memory is not offered.",
+  hm_vid_hint: "Video models you already downloaded. One tiny clip each (the smallest size that gives a picture, a few frames, 2 steps). The time shown is an estimate from two measured runs of the model, not a measurement of this computer. A model whose clip does not fit this computer's memory is not offered.",
   hm_vid_label: "Make one tiny clip with {name}",
   hm_vid_info: "{disk}; clip {size}, {frames} frames; estimated time at least {time}",
   hm_vid_nofit: "{name} is not offered: {reason}",

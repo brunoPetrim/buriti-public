@@ -69,7 +69,7 @@ pub(super) fn model_identity(path: &Path) -> Option<String> {
 /// The diagnostic switches and the CPU path that change the values of the cache (same bits are only promised for the same path).
 fn compute_path() -> String {
     let mut s = String::new();
-    for v in ["BURITI_FLOAT_ACT", "BURITI_FORCE_GENERIC", "BURITI_ROPE_F64", "BURITI_ACT_GGML", "BURITI_NO_REPACK", "BURITI_NO_REPACK_Q6", "BURITI_NEON_MODE"] {
+    for v in ["BURITI_FLOAT_ACT", "BURITI_FORCE_GENERIC", "BURITI_ROPE_F64", "BURITI_ACT_GGML", "BURITI_NO_REPACK", "BURITI_NO_REPACK_Q6", "BURITI_NEON_MODE", "BURITI_HRM_INT_ACT"] {
         s.push_str(&format!("{v}={};", std::env::var(v).unwrap_or_default()));
     }
     s.push_str(std::env::consts::ARCH);

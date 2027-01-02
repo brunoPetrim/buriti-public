@@ -234,6 +234,13 @@ test("every family hash comes from src/catalog/data.json and the Hub tables are 
     fs.writeFileSync(path.join(dir, ".github", "workflows", "validate-models.yml"), wf);
   };
   put(cs, fmts, WF);
+  // round a76: the check also reads how the 3 prompts are asked (teeth: without the file, or with the old setting, it says so)
+  assert.ok(M.checkAll(dir).problems.some((p) => /prompts\.json does not ask for the plain first choice/.test(p)), "a copy without prompts.json is reported");
+  const pj = path.join(dir, "tools", "fixtures", "models", "prompts.json");
+  const prompts = M.loadPrompts();
+  fs.writeFileSync(pj, JSON.stringify({ ...prompts, sampler_request: { ...prompts.sampler_request, repeat_penalty: 1.05 } }));
+  assert.ok(M.checkAll(dir).problems.some((p) => /sampler_request is not/.test(p)), "a request that keeps the penalty is reported");
+  fs.writeFileSync(pj, JSON.stringify(prompts));
   assert.deepStrictEqual(M.checkAll(dir).problems, [], "the copy is clean first");
   const bad = cs.replace(new RegExp('("id": "qwen3-0.6b",[\\s\\S]*?"sha256": )"[0-9a-f]{64}"'), '$1""');
   put(bad, fmts, WF);
