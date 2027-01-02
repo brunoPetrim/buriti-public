@@ -211,7 +211,9 @@ function renderComparisonMd(c) {
       if (v.tokens && v.tokens.status !== "skipped") L.push(`  - token ids: texts ${v.tokens.texts_identical}/${v.tokens.texts_total} identical, chat prompts ${v.tokens.chat_identical}/${v.tokens.chat_total} identical${v.tokens.first_difference ? "; first difference: " + v.tokens.first_difference : ""}`);
       else if (v.tokens) L.push(`  - token ids: skipped (${v.tokens.why})`);
       for (const [k, a] of Object.entries(v.logits || {})) if (a && a.positions !== undefined) L.push(`  - logits ${k}: positions ${a.positions}, mean|dlp| ${a.mean_abs_dlogprob}, max ${a.max_abs_dlogprob}, KL ${a.kl_mean}, top1 ${a.top1} (${a.top1_pct}%), top-${a.k} overlap ${a.topk_overlap_pct}%, same order ${a.same_order_pct}%`);
-      if (v.error_vs_float) L.push(`  - against the float model: own ${v.error_vs_float.own && v.error_vs_float.own.mean_abs_dlogprob}, llama.cpp ${v.error_vs_float.llama && v.error_vs_float.llama.mean_abs_dlogprob}, ratio own/llama ${v.error_vs_float.ratio}`);
+      if (v.chat_thinking) L.push(`  - chat prompts asked with thinking ${v.chat_thinking}`);
+      if (v.error_vs_float) L.push(`  - against the float model${v.error_vs_float.kind ? ` (${v.error_vs_float.kind}${v.error_vs_float.positions !== undefined ? ", " + v.error_vs_float.positions + " positions" : ""})` : ""}: own ${v.error_vs_float.own && v.error_vs_float.own.mean_abs_dlogprob}, llama.cpp ${v.error_vs_float.llama && v.error_vs_float.llama.mean_abs_dlogprob}, ratio own/llama ${v.error_vs_float.ratio}${v.error_vs_float.dropped_note ? "; " + v.error_vs_float.dropped_note : ""}`);
+      else if (v.error_vs_float_not_computed) L.push(`  - against the float model: ${v.error_vs_float_not_computed}`);
       const sp = v.speed;
       if (sp && sp.status === "measured") {
         for (const [k, s] of [["prefill", sp.prefill], ["generation", sp.generation]]) if (s && s.n) L.push(`  - ${k}: ${s.ratio_of_medians_pct}% of llama.cpp (median of ${s.n} rounds; rounds ${s.ratio_min_pct} to ${s.ratio_max_pct}%, spread ${s.spread_pct}%); llama.cpp ${s.llama_median_tok_s_noise} / own ${s.own_median_tok_s_noise} tok/s (noise)`);

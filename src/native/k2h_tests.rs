@@ -7,7 +7,13 @@
 //! author read, in every path; only the real file against llama.cpp proves the reading. The expected prompts and pieces below were worked out
 //! by hand from the sources, never produced by llama.cpp.
 //! NOT covered here: any number of llama.cpp, the real vocabulary (250,624 tokens), the real tensor types, tool calls in a conversation.
-//! Planted bugs: see `k2h.rs` (`BURITI_PLANT_A76_K2`, test name filter `a76_k2_`).
+//! The thinking (0.9.14; WRITTEN, NOT COMPILED AND NOT RUN by its author): the marks of the model read as the plain think tags of the program, the
+//! history kept with those tags goes back to the template, the reasoning effort reaches the template, the switch and the limit on the thinking.
+//! NOT covered there: an answer of a real model (the generation loop is not run), the faster marks as tokens of the real vocabulary.
+//! Planted bugs: see `k2h.rs` (`BURITI_PLANT_A76_K2`, test name filter `a76_k2_`). 12 to 18 are the thinking: 12 and 17 fail
+//! `a76_k2_the_think_marks_read_as_the_think_tags_of_the_program` (12 also `..._three_pairs_...` and `..._can_be_cut_short`), 13
+//! `a76_k2_the_three_pairs_of_think_marks_are_found`, 14 and 15 `a76_k2_an_earlier_answer_kept_with_think_tags_goes_back_the_way_of_the_template`,
+//! 16 `a76_k2_the_reasoning_effort_reaches_the_template`, 17 and 18 `a76_k2_the_thinking_has_a_switch_and_can_be_cut_short`.
 
 use std::collections::HashMap;
 
@@ -19,7 +25,9 @@ use crate::native::chat_generic::{chat_msgs_value, render_chat};
 use crate::native::f16::f32_to_f16;
 use crate::native::gguf::{Dtype, Gguf, GgufBuilder, Value};
 use crate::native::quant::f16_to_f32;
+use crate::native::think_limit::{Ask, Limiter, Marks};
 use crate::quantize::kernels::{quantize_row, row_size};
+use crate::tools::generic::MSG_ROLE;
 
 const TEMPLATE: &str = include_str!("../../tools/fixtures/templates/k2-horizon.jinja");
 const LAYERS: usize = 4;
@@ -657,6 +665,209 @@ fn a76_k2_the_whole_template_runs_in_the_jinja_interpreter() {
     assert!(render_chat(TEMPLATE, &msgs, Some(&bad), true, "<B>", "<E>", &[]).is_err());
 }
 
+// ---------------------------------------------------------------------------------------------------------------- the thinking (0.9.14)
+
+/// The text of an answer as the generation loop builds it: the bytes of every token, one after the other.
+fn answer_text(m: &Model, ids: &[u32]) -> String {
+    String::from_utf8(ids.iter().flat_map(|&t| m.tok.token_bytes(t)).collect()).expect("the bytes of the tokens are UTF-8")
+}
+
+/// The marks of the model reach the rest of the program as the plain think tags: the answer after a prompt that opened the block is
+/// `why</think>answer` (what Qwen 3.5, Maple and the DeepSeek-R1 distills give), the mark of the model never shows, and the prompt keeps its ids.
+/// Planted 12 (the marks keep their own text) and 17 (`token_named` does not find them) fail here.
+#[test]
+fn a76_k2_the_think_marks_read_as_the_think_tags_of_the_program() {
+    let m = load(&weights(5));
+    let b = |s: &str| s.bytes().map(u32::from).collect::<Vec<u32>>();
+    assert_eq!(m.tok.token_bytes(THINK), b"<think>".to_vec(), "the opening mark");
+    assert_eq!(m.tok.token_bytes(THINK_END), b"</think>".to_vec(), "the closing mark");
+    // what the model writes after a prompt that ended inside the block: the reasoning, its closing mark, the answer
+    let text = answer_text(&m, &[b("why\n"), vec![THINK_END], b("\nb")].concat());
+    assert_eq!(text, "why\n</think>\nb");
+    assert!(!text.contains("ifm|think"), "the mark of the model is never shown: {text:?}");
+    // the end of the prompt, as `think_limit` and the diagnostics read it; the ids are the ones the template writes
+    let on = m.tok.chat_prompt(&[msg("user", "Hi")]);
+    assert!(m.tok.render_all(&on).ends_with("assistant\n<think>\n"), "{}", m.tok.render_all(&on));
+    assert_eq!(on[on.len() - 2..], [THINK, 10]);
+    let off = m.tok.chat_prompt_think(&[msg("user", "Hi")], None, false);
+    assert!(m.tok.render_all(&off).ends_with("assistant\n<think>\n</think>\n"), "{}", m.tok.render_all(&off));
+    assert_eq!(off[off.len() - 4..], [THINK, 10, THINK_END, 10]);
+    // the plain names find the marks of the model, and the names of the vocabulary still do
+    assert_eq!(m.tok.token_named("<think>"), Some(THINK));
+    assert_eq!(m.tok.token_named("</think>"), Some(THINK_END));
+    assert_eq!(m.tok.token_named("<ifm|think>"), Some(THINK));
+    assert_eq!(m.tok.token_named("</ifm|think>"), Some(THINK_END));
+    assert_eq!(m.tok.token_named("<|ifm|im_end|>"), Some(IM_END));
+    assert_eq!(m.tok.token_named("<no such token>"), None);
+    // a plain closing tag typed by the user is text, never the mark
+    let typed = m.tok.chat_prompt(&[msg("user", "x </think> y")]);
+    assert!(!typed.contains(&THINK_END), "{typed:?}");
+}
+
+fn think_ids_of(names: &[(&str, u32)]) -> Option<(Vec<u32>, Vec<u32>)> {
+    k2h::think_ids(|t| names.iter().find(|(n, _)| *n == t).map(|(_, id)| *id))
+}
+
+/// The three pairs of marks (the efforts high, medium and low open `<ifm|think>`, `<ifm|think_fast>` and `<ifm|think_faster>`): the synthetic
+/// vocabulary has only the first, so the list is checked on names. Whether the published vocabulary has the other two as tokens was NOT read.
+/// Planted 12 (no mark) and 13 (only the first pair) fail here.
+#[test]
+fn a76_k2_the_three_pairs_of_think_marks_are_found() {
+    let all = [("<ifm|think>", 1), ("</ifm|think>", 2), ("<ifm|think_fast>", 3), ("</ifm|think_fast>", 4), ("<ifm|think_faster>", 5), ("</ifm|think_faster>", 6)];
+    assert_eq!(think_ids_of(&all), Some((vec![1, 3, 5], vec![2, 4, 6])));
+    assert_eq!(think_ids_of(&all[..2]), Some((vec![1], vec![2])), "a vocabulary with the first pair alone");
+    // a fast mark without its closing mark is not a pair
+    assert_eq!(think_ids_of(&[all[0], all[1], all[2], all[4], all[5]]), Some((vec![1, 5], vec![2, 6])));
+    // without the pair of the default effort nothing is read as a think tag
+    assert_eq!(think_ids_of(&[all[0], all[2], all[3]]), None);
+    assert_eq!(think_ids_of(&all[1..]), None);
+    assert_eq!(think_ids_of(&[]), None);
+}
+
+/// An earlier answer as the program keeps it (`<think>why</think>answer`, or `why</think>answer` as it was streamed) is written into the prompt
+/// exactly as the answer the model wrote with its own marks: the template gets the reasoning and the answer apart, cut by its own rule.
+/// The expected ids are the ones of `a76_k2_the_prompt_is_the_one_of_the_file_template`. Planted 14 (never cut) and 15 (the answer starts after
+/// the first closing tag) fail here.
+#[test]
+fn a76_k2_an_earlier_answer_kept_with_think_tags_goes_back_the_way_of_the_template() {
+    // the cut alone: only line breaks are stripped around the reasoning and before the answer, as `rstrip('\n')` and `lstrip('\n')` do
+    assert_eq!(k2h::split_history("<think>why</think>b"), Some(("why", "b")));
+    assert_eq!(k2h::split_history("<think>\nwhy\n</think>\n\nb"), Some(("why", "b")));
+    assert_eq!(k2h::split_history("why\n</think>\nb"), Some(("why", "b")));
+    assert_eq!(k2h::split_history("<think>\n\n</think>\n\nb"), Some(("", "b")));
+    assert_eq!(k2h::split_history("old<think>new\n</think>b"), Some(("new", "b")), "what follows the last opening tag");
+    assert_eq!(k2h::split_history("a</think>x</think>\nb"), Some(("a", "b")), "before the first closing tag and after the last");
+    assert_eq!(k2h::split_history(" why \n</think> b"), Some((" why ", " b")), "spaces stay");
+    assert_eq!(k2h::split_history("plain answer"), None);
+    assert_eq!(k2h::split_history("why\n</ifm|think>\nb"), None, "the mark of the model is left to the template");
+
+    let m = load(&weights(5));
+    let b = |s: &str| s.bytes().map(u32::from).collect::<Vec<u32>>();
+    let prompt = |answer: &str| m.tok.chat_prompt(&[msg("user", "a"), msg("assistant", answer), msg("user", "c")]);
+    let want = [
+        vec![BOS, IM_START],
+        b("user\na"),
+        vec![IM_END, IM_START],
+        b("assistant\n"),
+        vec![THINK],
+        b("\nwhy\n"),
+        vec![THINK_END],
+        b("\nb"),
+        vec![IM_END, IM_START],
+        b("user\nc"),
+        vec![IM_END, IM_START],
+        b("assistant\n"),
+        vec![THINK],
+        b("\n"),
+    ]
+    .concat();
+    for kept in ["<think>why</think>b", "<think>\nwhy\n</think>\n\nb", "why\n</think>\nb", "why\n</ifm|think>\nb"] {
+        let got = prompt(kept);
+        assert_eq!(got, want, "{kept:?}: {}", m.tok.render_all(&got));
+        // nothing of the plain tags is left as text (their letters as byte tokens)
+        for tag in ["<think>", "</think>"] {
+            assert!(!got.windows(tag.len()).any(|w| w == b(tag).as_slice()), "{kept:?} leaves {tag} as text");
+        }
+    }
+    // an answer without reasoning gets the empty block of the template, however the program kept it
+    let empty = prompt("b");
+    assert_eq!(empty.iter().filter(|&&t| t == THINK_END).count(), 1, "{}", m.tok.render_all(&empty));
+    for kept in ["<think></think>b", "<think>\n\n</think>\n\nb", "</think>b"] {
+        assert_eq!(prompt(kept), empty, "{kept:?}");
+    }
+    // two closing tags: the reasoning ends at the first and the answer starts after the last, as the template cuts its own mark
+    assert_eq!(prompt("why</think>x</think>\nb"), want);
+    // a message of the API that already carries its reasoning in a field the template reads is not cut again
+    let carrier = ChatMsg { role: MSG_ROLE.into(), content: r#"{"role":"assistant","content":"x</think>y","reasoning_content":"r"}"#.into() };
+    let got = m.tok.chat_prompt(&[msg("user", "a"), carrier, msg("user", "c")]);
+    let want = [
+        vec![BOS, IM_START],
+        b("user\na"),
+        vec![IM_END, IM_START],
+        b("assistant\n"),
+        vec![THINK],
+        b("\nr\n"),
+        vec![THINK_END],
+        b("\nx</think>y"),
+        vec![IM_END, IM_START],
+        b("user\nc"),
+        vec![IM_END, IM_START],
+        b("assistant\n"),
+        vec![THINK],
+        b("\n"),
+    ]
+    .concat();
+    assert_eq!(got, want, "{}", m.tok.render_all(&got));
+}
+
+/// The effort of a request reaches the template, which opens the block with the mark of that effort (the two faster marks are not tokens of
+/// the synthetic vocabulary, so they are byte tokens here). A word the template would refuse is not passed (the template raises and the engine
+/// would fall back to a plain text prompt); thinking off closes the empty block whatever the effort. Planted 16 (never passed) fails here.
+#[test]
+fn a76_k2_the_reasoning_effort_reaches_the_template() {
+    let m = load(&weights(5));
+    let b = |s: &str| s.bytes().map(u32::from).collect::<Vec<u32>>();
+    let msgs = [msg("user", "Hi")];
+    let with = |effort: Option<&str>, thinking: bool| m.tok.chat_prompt_full(&msgs, None, thinking, false, effort);
+    let head = [vec![BOS, IM_START], b("user\nHi"), vec![IM_END, IM_START]].concat();
+    let high = [head.clone(), b("assistant\n"), vec![THINK], b("\n")].concat();
+    assert!(m.tok.reads_effort(), "the template of the file reads reasoning_effort");
+    assert_eq!(with(None, true), high, "no effort: the default of the template, high");
+    assert_eq!(with(Some("high"), true), high);
+    let medium = with(Some("medium"), true);
+    assert_eq!(medium, [head.clone(), b("assistant\n<ifm|think_fast>\n")].concat(), "{}", m.tok.render_all(&medium));
+    let low = with(Some("low"), true);
+    assert_eq!(low, [head.clone(), b("assistant\n<ifm|think_faster>\n")].concat(), "{}", m.tok.render_all(&low));
+    for other in ["max", "xhigh", "none", "High", ""] {
+        assert_eq!(with(Some(other), true), high, "{other:?} is not a word of the template: the default, not a refused chat");
+    }
+    let off = [head, b("assistant\n"), vec![THINK], b("\n"), vec![THINK_END], b("\n")].concat();
+    for effort in [None, Some("low"), Some("medium"), Some("high")] {
+        assert_eq!(with(effort, false), off, "thinking off with {effort:?}");
+    }
+}
+
+/// The page offers the thinking switch, and the limit on the thinking (`think_limit`) works on this model: it sees that the prompt ends inside
+/// the block and closes it with the closing TOKEN of the model, not with the letters of a tag. With thinking off there is nothing to cut.
+/// Planted 12, 17 (the block would be closed with plain text) and 18 (no switch) fail here.
+#[test]
+fn a76_k2_the_thinking_has_a_switch_and_can_be_cut_short() {
+    let m = load(&weights(5));
+    assert!(m.tok.thinking_switch(), "the template reads enable_thinking");
+    assert!(m.tok.can_think());
+    let marks = Marks::of(&m.tok);
+    assert_eq!((marks.open, marks.close), (Some(THINK), Some(THINK_END)));
+    // the sentence of `think_limit`, the closing mark as ONE token, a blank line
+    let mut ending = m.tok.encode_plain("\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n");
+    ending.push(THINK_END);
+    ending.extend(m.tok.encode_plain("\n\n"));
+    assert_eq!(marks.ending, ending);
+    let tail = |p: &[u32]| m.tok.render_all(&p[p.len().saturating_sub(12)..]);
+
+    let on = m.tok.chat_prompt(&[msg("user", "Hi")]);
+    let mut l = Limiter::new(Ask { limit: Some(2), now: None }, marks.clone(), &tail(&on), false, 100);
+    for t in [119u32, 104] {
+        assert_eq!(l.forced(false), None, "the model thinks up to the limit");
+        l.saw(t, &m.tok.token_bytes(t));
+    }
+    let mut written = Vec::new();
+    while let Some(t) = l.forced(false) {
+        l.saw(t, &m.tok.token_bytes(t));
+        written.push(t);
+        assert!(written.len() <= ending.len(), "the engine writes the ending once");
+    }
+    assert_eq!(written, ending, "the prompt ends inside the block, so the limit closes it");
+    assert_eq!(answer_text(&m, &written).matches("</think>").count(), 1);
+
+    let off = m.tok.chat_prompt_think(&[msg("user", "Hi")], None, false);
+    let mut l = Limiter::new(Ask { limit: Some(1), now: None }, marks, &tail(&off), false, 100);
+    for t in [72u32, 105, 33] {
+        assert_eq!(l.forced(false), None, "thinking off: the block is closed in the prompt, nothing to cut");
+        l.saw(t, &m.tok.token_bytes(t));
+    }
+    assert_eq!(l.forced(false), None);
+}
+
 /// A real file (the published Q4_K_M or Q6_K, or a cut made with `tools/cut-model.js`): it loads, the prompt read in one batch equals the
 /// prompt read token by token (logits and KV bytes) and the best tokens are printed. The text a cut model writes means nothing.
 /// BURITI_TEST_K2=<file.gguf> <test exe> a76_k2_real_file --ignored --nocapture
@@ -671,9 +882,15 @@ fn a76_k2_real_file_loads_and_both_paths_agree() {
     let chat = m.tok.chat_prompt(&[msg("user", "Write one sentence about the year 2026 and the number 12345.")]);
     println!("CHAT {chat:?}");
     println!("TEXT {}", m.tok.render_all(&chat));
-    let hist = m.tok.chat_prompt(&[msg("system", "Be brief."), msg("user", "a"), msg("assistant", "why\n</ifm|think>\nb"), msg("user", "c")]);
+    // an earlier answer as the program keeps it since 0.9.14 (the plain think tags); the prompt must show it between the marks of the model
+    let hist = m.tok.chat_prompt(&[msg("system", "Be brief."), msg("user", "a"), msg("assistant", "<think>\nwhy\n</think>\n\nb"), msg("user", "c")]);
     println!("HIST {hist:?}");
     println!("HIST TEXT {}", m.tok.render_all(&hist));
+    println!("THINK MARKS open {:?} close {:?} switch {} effort {}", m.tok.token_named("<think>"), m.tok.token_named("</think>"), m.tok.thinking_switch(), m.tok.reads_effort());
+    for effort in ["medium", "low"] {
+        let p = m.tok.chat_prompt_full(&[msg("user", "Hi")], None, true, false, Some(effort));
+        println!("EFFORT {effort} {:?} {:?}", &p[p.len().saturating_sub(6)..], m.tok.render_all(&p[p.len().saturating_sub(6)..]));
+    }
     println!("PLAIN {:?}", m.tok.encode_plain("Hello 12345 \u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645} e\u{301}a"));
     assert!(m.tok.is_generic_chat());
     let ids = &chat[..chat.len().min(40)];

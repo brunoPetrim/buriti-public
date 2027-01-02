@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Bukti asal (mulai versi 0.9.10)</h3>
     <p data-i18n="d849bce5">Checksum menyatakan bahwa unduhan utuh; checksum tidak menyatakan siapa yang membangun file itu. Mulai versi 0.9.10 setiap file yang dipublikasikan juga membawa atestasi artefak GitHub (Sigstore, tanpa kunci yang disimpan), yang menyatakan bahwa file itu dibangun oleh workflow publikasi di repositori publik. Siapa pun yang memiliki command line GitHub dapat memeriksanya:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti melakukan verifikasi yang sama dengan kodenya sendiri sebelum mengganti dirinya dalam sebuah pembaruan. Ini bukan tanda tangan Windows atau Apple: SmartScreen dan Gatekeeper tetap memberi peringatan pada start pertama. Sampai 0.9.10 dipublikasikan, belum ada atestasi untuk file Buriti mana pun, sehingga perintah itu gagal untuk file dari versi yang lebih lama.</p>
+    <p data-i18n="3f25369e">Buriti melakukan verifikasi yang sama dengan kodenya sendiri sebelum mengganti dirinya dalam sebuah pembaruan. Ini bukan tanda tangan Windows atau Apple: SmartScreen dan Gatekeeper tetap memberi peringatan pada start pertama. File yang dipublikasikan sebelum 0.9.10 tidak membawa atestasi, sehingga perintah itu gagal untuk file-file tersebut.</p>
   </div>
 </section>
 

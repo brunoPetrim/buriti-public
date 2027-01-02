@@ -201,6 +201,12 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: node tools/ci-report.js run bench_repack -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
+      - name: Repacked IQ kernel micro-benchmark (sdot and, with i8mm, smmla against the plain NEON IQ kernels; ARM64 only, one run, NOT a speed claim)
+        if: always() && runner.arch == 'ARM64'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run bench_iq_repack_arm -- cargo test --locked native::kernels::neon::neon_repack_iq::tests::a77_iqn_bench_repack -- --ignored --exact --nocapture
       - name: VNNI kernels against the AVX2 ones (x86-64 only, says so when the processor has no VNNI; one run, NOT a speed claim)
         if: always() && runner.arch == 'X64'
         continue-on-error: true
@@ -213,6 +219,12 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: node tools/ci-report.js run bench_kernels_avx512 -- cargo test --locked native::repack_avx512::tests::bench_kernels_avx512 -- --ignored --exact --nocapture
+      - name: IQ repacked kernels with VNNI against the AVX2 ones (x86-64 only, says so when the processor has no VNNI; one run, NOT a speed claim)
+        if: always() && runner.arch == 'X64'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run bench_iq_vnni -- cargo test --locked native::repack_iq_vnni::tests::a77_iqv_bench -- --ignored --exact --nocapture
       # a72: the readers of the hardware health on this system, and the program killed under a prompt and started again. Our own program and a tiny
       # synthetic model of the repository only; nothing is downloaded. The gate below fails the job when one of the two fails.
       - name: Hardware health (which values this system gives; then killed and started again)
@@ -436,6 +448,12 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: node tools/ci-report.js run bench_repack -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
+      - name: Repacked IQ kernel micro-benchmark (sdot and, with i8mm, smmla against the plain NEON IQ kernels; ARM64 only, one run, NOT a speed claim)
+        if: always() && runner.arch == 'ARM64'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run bench_iq_repack_arm -- cargo test --locked native::kernels::neon::neon_repack_iq::tests::a77_iqn_bench_repack -- --ignored --exact --nocapture
       # a72: the readers of the hardware health on this system, and the program killed under a prompt and started again. Our own program and a tiny
       # synthetic model of the repository only; nothing is downloaded. The gate below fails the job when one of the two fails.
       - name: Hardware health (which values this system gives; then killed and started again)

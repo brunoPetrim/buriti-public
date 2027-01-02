@@ -291,6 +291,11 @@ pub trait Engine: Send + Sync {
     fn thinking_switch(&self) -> bool {
         false
     }
+    /// a77: what a request that does not name `enable_thinking` gets on the loaded model. True for every model except the Gemma 4 family, whose
+    /// own template defaults to thinking off (owner, 2027-01-02): the page shows its checkbox unticked there and sends "on" explicitly.
+    fn thinking_default(&self) -> bool {
+        true
+    }
     /// A64-THINK: the loaded model can think and this engine can cut the thinking short.
     fn thinking_limit(&self) -> bool {
         false

@@ -138,10 +138,191 @@ fn gemma4_chat_prompt_follows_the_jinja_of_the_file() {
         assert_eq!(h, format!("<bos><|turn>user\na<turn|>\n<|turn>model\nanswer<turn|>\n<|turn>user\nb<turn|>\n<|turn>model\n{tail}"));
         // role tool writes nothing
         assert_eq!(p(t, &[msg("user", "a"), msg("tool", "zzz")]), p(t, &[msg("user", "a")]));
-        // `thinking` is ignored in this version
-        assert_eq!(t.chat_prompt_think(&[msg("user", "a")], None, false), t.chat_prompt_think(&[msg("user", "a")], None, true));
     }
-    assert!(!small.thinking_switch() && !large.thinking_switch());
+    // a77: a template without the switch ignores `thinking`; one that reads `enable_thinking` (the larger one here) honours it (`a77_g4t_*` below)
+    assert_eq!(small.chat_prompt_think(&[msg("user", "a")], None, false), small.chat_prompt_think(&[msg("user", "a")], None, true));
+    assert!(!small.thinking_switch() && large.thinking_switch());
+}
+
+// ------------------------------------------------------------------ a77: the thinking mode (`BURITI_PLANT_A77_G4T=<n>`, `tokenizer.rs`)
+
+/// The E2B-like template with the switch: no empty thought channel after the generation prompt.
+const TMPL_SMALL_THINK: &str = "{{- bos_token -}}{%- if enable_thinking -%}{{- '<|turn>system\\n' -}}{{- '<|think|>\\n' -}}{%- endif -%}{{- '<|turn>' + role + '\\n' -}}{%- if add_generation_prompt -%}{{- '<|turn>model\\n' -}}{%- endif -%}";
+const T_THINK: u32 = 7;
+const G4T_ASK: &str = "Hello! What is 12345 + 678?";
+
+fn g4t_ids(t: &Tokenizer, parts: &[Result<u32, &str>]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for p in parts {
+        match p {
+            Ok(id) => out.push(*id),
+            Err(text) => out.extend(t.encode_plain(text)),
+        }
+    }
+    out
+}
+
+/// The two prompts read from `/apply-template` of llama-server b13683 on the real E2B file (thinking on, its default), with the ids of the synthetic
+/// vocabulary: real `2,105,9731,107,98,107,106,107,105,2364,107,...` = BOS, `<|turn>`, `system`, newline, `<|think|>`, newline, `<turn|>`, newline,
+/// `<|turn>`, `user`, newline. Planted 1 (the mark after the system text) fails the second, planted 2 (no system turn created) the first.
+#[test]
+fn a77_g4t_thinking_on_writes_the_think_system_turn() {
+    for (t, name) in [(g4_tok(TMPL_SMALL_THINK), "small"), (g4_tok(TMPL_LARGE), "large")] {
+        let on = |msgs: &[ChatMsg]| t.chat_prompt_think(msgs, None, true);
+        // conversation 0: no system message, the system turn is created for the mark alone
+        let c0 = on(&[msg("user", G4T_ASK)]);
+        assert_eq!(t.render_all(&c0), format!("<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\n{G4T_ASK}<turn|>\n<|turn>model\n"), "{name}");
+        let user = format!("user\n{G4T_ASK}");
+        let want0 = g4t_ids(&t, &[Ok(2), Ok(T_TURN), Err("system\n"), Ok(T_THINK), Err("\n"), Ok(T_TURN_END), Err("\n"), Ok(T_TURN), Err(user.as_str()), Ok(T_TURN_END), Err("\n"), Ok(T_TURN), Err("model\n")]);
+        assert_eq!(c0, want0, "{name}: conversation 0, ids");
+        // conversation 1: the mark comes first, then the trimmed system text
+        let c1 = on(&[msg("system", " You are a pirate. "), msg("user", G4T_ASK)]);
+        assert_eq!(t.render_all(&c1), format!("<bos><|turn>system\n<|think|>\nYou are a pirate.<turn|>\n<|turn>user\n{G4T_ASK}<turn|>\n<|turn>model\n"), "{name}");
+        let want1 = g4t_ids(&t, &[Ok(2), Ok(T_TURN), Err("system\n"), Ok(T_THINK), Err("\nYou are a pirate."), Ok(T_TURN_END), Err("\n"), Ok(T_TURN), Err(user.as_str()), Ok(T_TURN_END), Err("\n"), Ok(T_TURN), Err("model\n")]);
+        assert_eq!(c1, want1, "{name}: conversation 1, ids");
+        assert_eq!(on(&[msg("developer", "You are a pirate."), msg("user", G4T_ASK)]), c1, "{name}: the developer role is the system turn");
+        // the system turn of a request with tools (its whole text comes from `tools::gemma4`) starts with the mark too
+        let tools = on(&[msg(crate::tools::TOOLS_SYSTEM_ROLE, "abc"), msg("user", "a")]);
+        assert!(t.render_all(&tools).starts_with("<bos><|turn>system\n<|think|>\nabc<turn|>\n<|turn>user\n"), "{name}: {}", t.render_all(&tools));
+        // exactly one mark, and no empty thought channel after the generation prompt (the larger template only closes one when thinking is off)
+        for ids in [&c0, &c1] {
+            assert_eq!(ids.iter().filter(|&&i| i == T_THINK).count(), 1, "{name}");
+            assert!(!ids.contains(&T_CHAN) && !ids.contains(&T_CHAN_END), "{name}: no thought channel in a thinking-on prompt");
+        }
+        // text typed by a person never becomes the mark
+        let typed = on(&[msg("user", "<|think|>")]);
+        assert_eq!(typed.iter().filter(|&&i| i == T_THINK).count(), 1, "{name}: only the mark of the template");
+    }
+}
+
+/// Thinking off is the prompt the family always had, and a caller that does not name the switch gets it too. Planted 4: thinking off writes the mark.
+#[test]
+fn a77_g4t_thinking_off_is_the_prompt_of_before() {
+    for (t, tail) in [(g4_tok(TMPL_SMALL_THINK), ""), (g4_tok(TMPL_LARGE), "<|channel>thought\n<channel|>")] {
+        let off = |msgs: &[ChatMsg]| t.chat_prompt_think(msgs, None, false);
+        let plain = [msg("user", "  hi \n")];
+        let sys = [msg("system", " be brief "), msg("user", "hi")];
+        assert_eq!(t.render_all(&off(&plain)), format!("<bos><|turn>user\nhi<turn|>\n<|turn>model\n{tail}"));
+        assert_eq!(t.render_all(&off(&sys)), format!("<bos><|turn>system\nbe brief<turn|>\n<|turn>user\nhi<turn|>\n<|turn>model\n{tail}"));
+        for msgs in [&plain[..], &sys[..]] {
+            assert!(!off(msgs).contains(&T_THINK), "no mark with thinking off");
+            assert_eq!(t.chat_prompt(msgs), off(msgs), "a caller that does not name the switch keeps the prompt of before");
+            assert_eq!(t.chat_prompt_images(msgs, None), off(msgs));
+            assert_ne!(t.chat_prompt_think(msgs, None, true), off(msgs), "the switch changes the prompt");
+        }
+    }
+    // a template without the switch: nothing to turn on
+    let none = g4_tok(TMPL_SMALL);
+    let on = none.chat_prompt_think(&[msg("user", "hi")], None, true);
+    assert_eq!(none.render_all(&on), "<bos><|turn>user\nhi<turn|>\n<|turn>model\n");
+}
+
+/// An earlier answer is stored with its reasoning as `<think>why</think>answer`; the template drops the reasoning of the history (it only writes the
+/// one of a message after the last user message, in a tool chain). Planted 5: the stored thinking is sent back.
+#[test]
+fn a77_g4t_history_drops_the_stored_thinking() {
+    let t = g4_tok(TMPL_SMALL_THINK);
+    for thinking in [true, false] {
+        let head = if thinking { "<bos><|turn>system\n<|think|>\n<turn|>\n" } else { "<bos>" };
+        let r = |answer: &str| t.render_all(&t.chat_prompt_think(&[msg("user", "a"), msg("assistant", answer), msg("user", "b")], None, thinking));
+        let want = format!("{head}<|turn>user\na<turn|>\n<|turn>model\nanswer<turn|>\n<|turn>user\nb<turn|>\n<|turn>model\n");
+        assert_eq!(r("<think>why</think> answer "), want, "thinking {thinking}");
+        assert_eq!(r("<think>\nwhy\n</think>\n\nanswer"), want);
+        // the channel spelling of the template itself, as before, and the two mixed
+        assert_eq!(r("<|channel>thought\nwhy<channel|>answer"), want);
+        assert_eq!(r("<think>one</think>ans<|channel>thought\ntwo<channel|>wer"), want);
+        // a block that never closed drops the rest, as the macro of the template does with an open channel
+        assert_eq!(r("answer<think>cut short"), want);
+        assert_eq!(r("plain answer"), want.replace("model\nanswer", "model\nplain answer"));
+    }
+    // a file without the switch never wrote such a block: its text is left alone
+    let none = g4_tok(TMPL_SMALL);
+    let kept = none.render_all(&none.chat_prompt(&[msg("user", "a"), msg("assistant", "<think>x</think>y"), msg("user", "b")]));
+    assert!(kept.contains("<|turn>model\n<think>x</think>y<turn|>\n"), "{kept}");
+}
+
+/// What the model writes when it thinks, `<|channel>thought\n...<channel|>answer`, reaches the rest of the program as `<think>...</think>answer`:
+/// the two marks through `token_bytes`, the header through the filter of the answer. Planted 3: the closing mark is shown as text.
+#[test]
+fn a77_g4t_answer_marks_decode_as_think_tags() {
+    use crate::native::tokenizer::Gemma4Thought;
+    let t = g4_tok(TMPL_SMALL_THINK);
+    assert_eq!(t.token_bytes(T_CHAN), b"<think>".to_vec());
+    assert_eq!(t.token_bytes(T_CHAN_END), b"</think>".to_vec(), "the closing mark of the thought is read as </think>");
+    assert_eq!((t.token_named("<think>"), t.token_named("</think>")), (Some(T_CHAN), Some(T_CHAN_END)));
+    assert_eq!((t.token_named("<|channel>"), t.token_named("<channel|>")), (Some(T_CHAN), Some(T_CHAN_END)), "the own names still find them");
+    // the whole stream, token by token as the generation loop does (in this vocabulary the header is eight tokens)
+    let stream = |f: &mut Gemma4Thought, ids: &[u32]| -> String { ids.iter().map(|&id| f.push(id, String::from_utf8(t.token_bytes(id)).unwrap())).collect() };
+    let answer = g4t_ids(&t, &[Ok(T_CHAN), Err("thought\n"), Err("abc\nab"), Ok(T_CHAN_END), Err("thought\nca")]);
+    assert!(t.encode_plain("thought\n").len() > 1);
+    let mut f = t.gemma4_thought().expect("a Gemma 4 file with the switch has the filter");
+    assert_eq!(stream(&mut f, &answer), "<think>abc\nab</think>thought\nca", "the header is swallowed only right after the opening mark");
+    // a second thought in the same answer
+    assert_eq!(stream(&mut f, &g4t_ids(&t, &[Ok(T_CHAN), Err("thought\n"), Err("b"), Ok(T_CHAN_END)])), "<think>b</think>");
+    // the pieces the real vocabulary gives: `thought` and the newline, the header in one piece, the header glued to the first words
+    let pieces = |f: &mut Gemma4Thought, parts: &[&str]| -> String { std::iter::once(f.push(T_CHAN, "<think>".into())).chain(parts.iter().map(|p| f.push(999, p.to_string()))).collect() };
+    assert_eq!(pieces(&mut f, &["thought", "\n", "plan"]), "<think>plan");
+    assert_eq!(pieces(&mut f, &["thought\n", "plan"]), "<think>plan");
+    assert_eq!(pieces(&mut f, &["thought\nplan", " more"]), "<think>plan more");
+    assert_eq!(pieces(&mut f, &["", "thought", "", "\n", "plan"]), "<think>plan", "an empty piece (a character still incomplete) keeps the state");
+    // not the header: nothing is lost
+    assert_eq!(pieces(&mut f, &["th", "e plan"]), "<think>the plan");
+    assert_eq!(pieces(&mut f, &["thoughtful"]), "<think>thoughtful");
+    assert_eq!(pieces(&mut f, &["plan", "thought\n"]), "<think>planthought\n");
+    // the prompt keeps the names of the file (diagnosis text): only an answer is read as think tags
+    let large = g4_tok(TMPL_LARGE);
+    assert!(large.render_all(&large.chat_prompt_think(&[msg("user", "a")], None, false)).ends_with("<|turn>model\n<|channel>thought\n<channel|>"));
+    // a file without the switch: the marks are text, as before, and there is no filter
+    let none = g4_tok(TMPL_SMALL);
+    assert_eq!((none.token_bytes(T_CHAN), none.token_bytes(T_CHAN_END)), (b"<|channel>".to_vec(), b"<channel|>".to_vec()));
+    assert!(none.gemma4_thought().is_none() && none.token_named("</think>").is_none());
+}
+
+/// The switch of the page: on when the template of the file reads `enable_thinking` or writes the think mark.
+#[test]
+fn a77_g4t_switch_is_reported_from_the_template() {
+    let (small, think, large) = (g4_tok(TMPL_SMALL), g4_tok(TMPL_SMALL_THINK), g4_tok(TMPL_LARGE));
+    assert!(think.thinking_switch() && think.can_think());
+    assert!(large.thinking_switch() && large.can_think());
+    assert!(!small.thinking_switch() && !small.can_think(), "no switch in the template: no option on the page");
+    // the mark alone in the template is enough
+    assert!(g4_tok("{{- bos_token -}}{{- '<|turn>system\\n' -}}{{- '<|think|>\\n' -}}{{- '<|turn>model\\n' -}}").thinking_switch());
+    // a request that does not name the switch (owner, 2027-01-02): off for a Gemma 4 file with the switch, on for every other model
+    assert!(!think.thinking_default() && !large.thinking_default() && small.thinking_default());
+    assert!(super::lora_tests::model_hd32("llama").tok.thinking_default(), "a model of another family");
+}
+
+/// The limit of the thinking (`think_limit`) sees the opening mark of the model and closes the block with the model's own closing mark.
+/// Planted 3: the mark is not found and the block is closed with the letters of `</think>`.
+#[test]
+fn a77_g4t_limit_closes_the_thought_with_the_models_mark() {
+    use crate::native::think_limit::{Ask, Limiter, Marks};
+    let t = g4_tok(TMPL_SMALL_THINK);
+    let marks = Marks::of(&t);
+    assert_eq!((marks.open, marks.close), (Some(T_CHAN), Some(T_CHAN_END)));
+    assert_eq!(marks.ending.iter().filter(|&&i| i == T_CHAN_END).count(), 1, "the ending has the closing token of the model");
+    let ending = marks.ending.clone();
+    let mut l = Limiter::new(Ask { limit: Some(2), now: None }, marks, "<|turn>model\n", false, 64);
+    assert_eq!(l.forced(false), None, "nothing before the model thinks");
+    l.saw(T_CHAN, &t.token_bytes(T_CHAN));
+    assert_eq!(l.forced(false), None);
+    let two = t.encode_plain("abc");
+    assert_eq!(two.len(), 2);
+    for &id in &two {
+        l.saw(id, &t.token_bytes(id));
+    }
+    let mut wrote = Vec::new();
+    while let Some(id) = l.forced(false) {
+        l.saw(id, &t.token_bytes(id));
+        wrote.push(id);
+    }
+    assert_eq!(wrote, ending, "two tokens of thinking, then the engine ends the block");
+    // a thought that ended by itself is not closed again
+    let mut l = Limiter::new(Ask { limit: Some(2), now: None }, Marks::of(&t), "<|turn>model\n", false, 64);
+    for id in [T_CHAN, T_CHAN_END].into_iter().chain(t.encode_plain("abcabcabc")) {
+        l.saw(id, &t.token_bytes(id));
+    }
+    assert_eq!(l.forced(false), None);
 }
 
 #[test]
@@ -918,8 +1099,22 @@ fn gemma4_real() {
     assert!(m.g4.is_some());
     println!("loaded in {:.0} s", t0.elapsed().as_secs_f64());
     let ask = std::env::var("BURITI_TEST_TEXT").unwrap_or_else(|_| "What is the capital of France? Answer in one short sentence.".into());
-    let ids = m.tok.chat_prompt(&[msg("user", &ask)]);
-    println!("prompt ({} tokens): {:?}", ids.len(), m.tok.render_all(&ids));
+    // a77: the prompt ids with thinking on and off and the ids of the marks, to compare with `/apply-template` + `/tokenize` of llama-server
+    // (`chat_template_kwargs {"enable_thinking": true|false}`), with and without a system message
+    let lookup = |name: &str| m.tok.token_named(name);
+    println!("G4T marks: <|think|> {:?} <|channel> {:?} <channel|> {:?} | read as <think> {:?} </think> {:?} | switch {} can_think {}", lookup("<|think|>"), lookup("<|channel>"), lookup("<channel|>"), lookup("<think>"), lookup("</think>"), m.tok.thinking_switch(), m.tok.can_think());
+    for (name, conv) in [("c0", vec![msg("user", "Hello! What is 12345 + 678?")]), ("c1", vec![msg("system", "You are a pirate."), msg("user", "Hello! What is 12345 + 678?")]), ("c2", vec![msg("user", "a"), msg("assistant", "<think>why</think>b"), msg("user", "c")])] {
+        for thinking in [true, false] {
+            let ids = m.tok.chat_prompt_think(&conv, None, thinking);
+            println!("G4T {name} thinking={thinking} ids {}", ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","));
+            println!("G4T {name} thinking={thinking} text {:?}", m.tok.render_all(&ids));
+        }
+    }
+    // `BURITI_TEST_THINKING=1`: the reply below is generated from the thinking-on prompt (default: off, the prompt of before); `BURITI_TEST_NEW` = tokens (default 24)
+    let thinking = std::env::var("BURITI_TEST_THINKING").is_ok_and(|v| v == "1");
+    let n_new: usize = std::env::var("BURITI_TEST_NEW").ok().and_then(|v| v.parse().ok()).unwrap_or(24);
+    let ids = m.tok.chat_prompt_think(&[msg("user", &ask)], None, thinking);
+    println!("prompt ({} tokens, thinking {thinking}): {:?}", ids.len(), m.tok.render_all(&ids));
     let mut a = m.new_session(256);
     for (i, &t) in ids.iter().enumerate() {
         m.forward(&mut a, t, i, i == ids.len() - 1);
@@ -941,16 +1136,27 @@ fn gemma4_real() {
     println!("batch == token by token over {} tokens: logits and KV identical", ids.len());
     let t1 = std::time::Instant::now();
     let (mut pos, mut out) = (ids.len(), Vec::new());
-    for _ in 0..24 {
+    // a77: the raw ids of the reply (what the model writes when it thinks) and the text after the filter of the thought header
+    let (mut raw, mut shown, mut filter) = (Vec::new(), String::new(), m.tok.gemma4_thought());
+    for _ in 0..n_new.min(256usize.saturating_sub(ids.len() + 1)) {
         let next = b.logits.iter().enumerate().max_by(|p, q| p.1.total_cmp(q.1)).unwrap().0 as u32;
         if m.tok.eos.contains(&next) {
             break;
         }
+        raw.push(next);
+        let piece = String::from_utf8_lossy(&m.tok.token_bytes(next)).into_owned();
+        shown.push_str(&match filter.as_mut() {
+            Some(f) => f.push(next, piece),
+            None => piece,
+        });
         out.extend(m.tok.token_bytes(next));
         m.forward(&mut b, next, pos, true);
         pos += 1;
     }
     println!("greedy reply ({:.0} s, measured under load): {:?}", t1.elapsed().as_secs_f64(), String::from_utf8_lossy(&out));
+    println!("G4T reply ids {}", raw.iter().map(|i: &u32| i.to_string()).collect::<Vec<_>>().join(","));
+    println!("G4T reply names {:?}", m.tok.render_all(&raw));
+    println!("G4T reply shown {shown:?}");
 }
 
 // a20 G4VIS: images in the chat prompt and image vectors in the engine

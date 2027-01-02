@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">উৎসের প্রমাণ (সংস্করণ 0.9.10 থেকে)</h3>
     <p data-i18n="d849bce5">চেকসাম বলে যে ডাউনলোডটি অক্ষত; এটি বলে না ফাইলটি কে বানিয়েছে। সংস্করণ 0.9.10 থেকে প্রতিটি প্রকাশিত ফাইলের সঙ্গে GitHub-এর একটি artifact attestation-ও থাকে (Sigstore, কোনো সংরক্ষিত কী ছাড়া), যা বলে যে ফাইলটি পাবলিক রিপোজিটরির প্রকাশনা workflow বানিয়েছে। যাঁর কাছে GitHub-এর কমান্ড লাইন আছে, তিনি এটি যাচাই করতে পারেন:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">আপডেটে নিজেকে বদলানোর আগে Buriti নিজের কোড দিয়ে একই যাচাই করে। এটি Windows বা Apple-এর স্বাক্ষর নয়: SmartScreen ও Gatekeeper প্রথমবার চালুর সময় এখনও সতর্ক করে। 0.9.10 প্রকাশিত না হওয়া পর্যন্ত Buriti-র কোনো ফাইলের attestation এখনও নেই, তাই পুরোনো সংস্করণের ফাইলে কমান্ডটি ব্যর্থ হয়।</p>
+    <p data-i18n="3f25369e">আপডেটে নিজেকে বদলানোর আগে Buriti নিজের কোড দিয়ে একই যাচাই করে। এটি Windows বা Apple-এর স্বাক্ষর নয়: SmartScreen ও Gatekeeper প্রথমবার চালুর সময় এখনও সতর্ক করে। 0.9.10-এর আগে প্রকাশিত ফাইলগুলোর কোনো attestation নেই, তাই সেগুলোর ক্ষেত্রে কমান্ডটি ব্যর্থ হয়।</p>
   </div>
 </section>
 

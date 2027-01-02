@@ -71,6 +71,11 @@ function entryProblems(id, e, catalog) {
   if (!(e.min_ram_gib > 0 && e.min_ram_gib <= 15)) bad.push("min_ram_gib must be 1 to 15 (a Linux runner reports about 15.6 GiB)");
   for (const k of Object.keys(e.own_env || {})) if (!OWN_ENV_ALLOWED.includes(k) || e.own_env[k] !== "1") bad.push("own_env may only set " + OWN_ENV_ALLOWED.join(", ") + " to 1");
   if (e.parts || e.splits) bad.push("a split file is not supported by the runner");
+  // the thinking switch of the chat requests, the same on both sides (tools/ci-compare-run.js buildPlan); absent = each side's default
+  if (e.thinking !== undefined && typeof e.thinking !== "boolean") bad.push("thinking must be true or false");
+  if (e.chat_thinking_extra !== undefined && (e.chat_thinking_extra !== true && e.chat_thinking_extra !== false || typeof e.thinking !== "boolean")) bad.push("chat_thinking_extra must be true or false and needs thinking");
+  // llama-server b13683 defaults to thinking ON; the own engine writes the Gemma 4 prompt with thinking off (its switch is not plumbed)
+  if (e.arch === "gemma4" && e.thinking !== false) bad.push("a gemma4 entry must say \"thinking\": false (llama.cpp's default writes a think system turn the own engine does not write)");
   const files = e.files && typeof e.files === "object" ? e.files : {};
   const dv = Array.isArray(e.default_variants) ? e.default_variants : [];
   if (dv.length !== 1 || !files[dv[0]]) bad.push("default_variants must name exactly one file of the entry");
@@ -180,7 +185,9 @@ function summaryLines(comp) {
         if (lg[k].top1_pct !== 100) flags.push(`first choice differs (${k})`);
       }
       if (!v.logits) flags.push(`${v.label}: no logits compared`);
-      if (v.error_vs_float) parts.push(`error against the float file (${v.error_vs_float.kind}): own ${v.error_vs_float.own.mean_abs_dlogprob}, llama.cpp ${v.error_vs_float.llama.mean_abs_dlogprob}, ratio ${v.error_vs_float.ratio}`);
+      if (v.chat_thinking) parts.push("chat asked with thinking " + v.chat_thinking);
+      if (v.error_vs_float_not_computed) parts.push("error against the float file: " + String(v.error_vs_float_not_computed).slice(0, 300));
+      if (v.error_vs_float) parts.push(`error against the float file (${v.error_vs_float.kind}${v.error_vs_float.positions !== undefined ? ", " + v.error_vs_float.positions + " positions" : ""}${v.error_vs_float.dropped_note ? "; " + String(v.error_vs_float.dropped_note).slice(0, 200) : ""}): own ${v.error_vs_float.own.mean_abs_dlogprob}, llama.cpp ${v.error_vs_float.llama.mean_abs_dlogprob}, ratio ${v.error_vs_float.ratio}`);
       if (v.verdicts && v.verdicts.logits) parts.push("verdict: " + v.verdicts.logits + (v.verdicts.error_ratio ? "; " + v.verdicts.error_ratio : ""));
       if (v.own_engine_env) parts.push("own engine ran with " + v.own_engine_env);
       for (const s of (v.skipped || []).slice(0, 4)) { parts.push("skipped: " + String(s).slice(0, 200)); if (!/^position excluded/.test(s)) flags.push(`${v.label}: ${String(s).slice(0, 60)}`); }

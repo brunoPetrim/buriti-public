@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Prova di origine (dalla versione 0.9.10)</h3>
     <p data-i18n="d849bce5">Il checksum dice che il download è integro; non dice chi ha compilato il file. Dalla versione 0.9.10 ogni file pubblicato porta con sé anche un'attestazione di artefatto di GitHub (Sigstore, senza alcuna chiave conservata), che dice che il file è stato compilato dal workflow di pubblicazione del repository pubblico. Chiunque abbia la riga di comando di GitHub può controllarla:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti esegue la stessa verifica con il proprio codice prima di sostituire se stesso in un aggiornamento. Non è una firma Windows o Apple: SmartScreen e Gatekeeper avvisano ancora al primo avvio. Finché la 0.9.10 non viene pubblicata non esiste ancora alcuna attestazione di un file di Buriti, quindi il comando fallisce per i file delle versioni precedenti.</p>
+    <p data-i18n="3f25369e">Buriti esegue la stessa verifica con il proprio codice prima di sostituire se stesso in un aggiornamento. Non è una firma Windows o Apple: SmartScreen e Gatekeeper avvisano ancora al primo avvio. I file pubblicati prima della 0.9.10 non hanno alcuna attestazione, quindi per essi il comando fallisce.</p>
   </div>
 </section>
 

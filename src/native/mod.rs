@@ -8,6 +8,9 @@ mod audio;
 pub(crate) mod readahead; // the model file is read in order before the load (a68); a75: before every use of a weight file
 pub(crate) mod threadtune; // autotuned thread count behind BURITI_AUTOTUNE_THREADS=1, off by default (P22, a55)
 mod armperf; // ARM64 performance candidates behind default-off switches (a37, docs/CI.md perf-arm)
+pub(crate) mod a77_dec; // decode-speed candidates of round a77, each behind its own switch, same bits (RoPE once per token, awake workers, sampler)
+#[cfg(test)]
+mod a77_dec_tests;
 pub(crate) mod f16;
 pub(crate) mod kvq8;
 pub(crate) mod kvq4; // the 4-bit KV cache, experimental (a70)
@@ -42,6 +45,8 @@ mod repack_avx512; // the same repacked kernels with 512-bit registers (a68)
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod x512; // the 512-bit operations, their emulation and the decision to use them (a68)
 pub(crate) mod repack_iq; // the IQ formats in 8-row interleaved blocks, adaptive (A38)
+#[cfg(target_arch = "x86_64")]
+mod repack_iq_vnni; // the IQ kernels of round a77 with VNNI, 256 and 512 bits (a77)
 mod loadmem;
 mod prefix_share;
 mod slots;
@@ -589,6 +594,10 @@ impl NativeEngine {
         // A21: gpt-oss only: the request's effort, else the setting (read now, so a change in Settings counts at once); other models are untouched
         if loaded.model.tok.harmony_ids().is_some() {
             req.sampling.reasoning_effort = crate::reasoning_effort::effective(req.sampling.reasoning_effort.as_deref(), &self.paths.load_settings().reasoning_effort);
+        } else if loaded.model.tok.reads_effort() && req.sampling.reasoning_effort.is_none() {
+            // a77: K2-Horizon reads the effort too, and its template's own default is high: the setting is sent only when the owner moved it away from
+            // its own default (medium), so an untouched program asks what llama.cpp asks; a request that names an effort is kept as it came
+            req.sampling.reasoning_effort = Some(self.paths.load_settings().reasoning_effort).filter(|e| e != "medium");
         }
         let (tx, rx) = mpsc::channel::<Bytes>(64);
         // saved conversation state (A28): only for a web chat request that carries its conversation id
@@ -921,6 +930,13 @@ impl Engine for NativeEngine {
         match &*self.state.lock().unwrap() {
             State::Ready(l) => l.model.tok.thinking_switch(),
             _ => false,
+        }
+    }
+
+    fn thinking_default(&self) -> bool {
+        match &*self.state.lock().unwrap() {
+            State::Ready(l) => l.model.tok.thinking_default(),
+            _ => true,
         }
     }
 
@@ -1538,9 +1554,9 @@ fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: 
     // prompt: se não couber no contexto, descarta as mensagens mais antigas (mantém a última)
     let mut msgs: Vec<ChatMsg> = req.messages.clone();
     // DeepSeek-V4.1: a grammar would be applied inside the open reasoning block, so a constrained answer is asked without thinking
-    let thinking = req.sampling.enable_thinking.unwrap_or(true) && !(constraint.is_some() && model.is_ds41()); // D173: only the Qwen3.5 format reads it
+    let thinking = req.sampling.enable_thinking.unwrap_or_else(|| model.tok.thinking_default()) && !(constraint.is_some() && model.is_ds41()); // D173; a77: the default is per model (off for Gemma 4)
     let truncate = req.sampling.truncate_history_thinking.unwrap_or(false); // A19: only the Granite 4 format reads it
-    let effort = req.sampling.reasoning_effort.as_deref(); // A21: only the gpt-oss (Harmony) format reads it
+    let effort = req.sampling.reasoning_effort.as_deref(); // A21: the gpt-oss (Harmony) format reads it; a77: K2-Horizon too
     let mut prompt = model.tok.chat_prompt_full(&msgs, None, thinking, truncate, effort);
     while prompt.len() + max_new > ctx && msgs.len() > 1 {
         let drop_at = if msgs[0].role == "system" && msgs.len() > 2 { 1 } else { 0 };
@@ -1920,6 +1936,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let mut open_think = if kind == Kind::Chat { model.tok.open_reasoning_end(&prompt) } else { None };
     // Muse Glimmer: `to=self` messages are the reasoning, the others the answer (`muse.rs`); no logprobs, as gpt-oss
     let mut muse_split = if kind == Kind::Chat { model.tok.muse_splitter(&prompt) } else { None };
+    // a77: Gemma 4 opens a thought with three tokens (`<|channel>`, `thought`, newline); the mark reads as `<think>` and this filter swallows the header
+    let mut g4_thought = if kind == Kind::Chat { model.tok.gemma4_thought() } else { None };
     let mut tracker = if harmony.is_some() || open_think.is_some() || muse_split.is_some() { None } else { sampling.logprobs.map(|n| crate::logprobs::Tracker::new(n, kind == Kind::Chat)) };
     // prompt-lookup speculative decoding (spec.rs): CPU, text only, plain transformer path. The output is identical to the plain loop.
     // Gemma 4 only speculates with its MTP assistant (a20): the cache ring and the hidden rows are served for that source alone
@@ -1945,7 +1963,11 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let mut limiter = if kind == Kind::Chat && constraint.is_none() { think_limit::Limiter::here(&model.tok, &prompt, max_new) } else { None };
 
     let mut rests = crate::health::gentle::Rests::new();
+    // a77 (`BURITI_DECODE_AWAKE=1`, diagnosis, off by default; CPU only): the other workers of this pool do not park between the jobs of
+    // a token. The guard clears its flag when it is dropped, on every way out of this function (the end, a `return`, a panic).
+    let awake = a77_dec::Awake::begin(gpu.is_none() && a77_dec::switches().awake);
     while generated < max_new && sess.tokens.len() < ctx {
+        awake.beat();
         if tx.is_closed() {
             finish = "cancelled"; // o cliente (editor) fechou a conexão: não gasta mais CPU
             break;
@@ -1997,6 +2019,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             t.token(next, utf8.pending(), |id| model.tok.token_bytes(id));
         }
         let mut text = utf8.push(&model.tok.token_bytes(next));
+        if let Some(f) = g4_thought.as_mut() {
+            text = f.push(next, text);
+        }
         // SentencePiece com prefixo de espaço (Mistral...): o 1º token da resposta é "▁Palavra", que vira
         // " Palavra"; o espaço inicial é artefato do tokenizador e não deve aparecer no chat
         if !started && !text.is_empty() {
@@ -2207,6 +2232,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         };
         g.outcome(p.draft.len(), p.a); // the request ended inside a draft: positions past `sess.tokens` are simply not valid
     }
+    drop(awake); // the generation is over: the workers may park again before the report and the saving below
     if q35_head {
         model.q35_head_finish(sess);
     }
@@ -2220,9 +2246,14 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             eprintln!("[native] diag: {name}: {:.2}s, {:.2} GB of weights, {:.2} GB/s", ns as f64 / 1e9, by as f64 / 1e9, by as f64 / ns as f64);
         }
     }
+    // a77: the output head (the logits) apart from the other tensors of its format; its time and bytes are ALSO inside the line of the format above
+    let (head_ns, head_by) = (model::HEAD_NS.swap(0, Ordering::Relaxed), model::HEAD_BYTES.swap(0, Ordering::Relaxed));
+    if diag && head_ns > 0 {
+        eprintln!("[native] diag: of which the output head (logits): {:.2}s, {:.2} GB of weights, {:.2} GB/s", head_ns as f64 / 1e9, head_by as f64 / 1e9, head_by as f64 / head_ns as f64);
+    }
     let ph: Vec<f64> = model::PH_NS.iter().map(|p| p.swap(0, Ordering::Relaxed) as f64 / 1e9).collect();
     if diag {
-        eprintln!("[native] diag: outside the multiplications: quantize activation {:.2}s, attention {:.2}s, silu {:.2}s, sampling {:.2}s", ph[0], ph[1], ph[2], ph[3]);
+        eprintln!("[native] diag: outside the multiplications: quantize activation {:.2}s, attention {:.2}s, silu {:.2}s, sampling {:.2}s, RoPE {:.2}s", ph[0], ph[1], ph[2], ph[3], ph[6]);
     }
     if finish != "cancelled" {
         // sobra do texto segurado: não era parada (se parou por um padrão, o `Stopper` já a descartou)
@@ -2346,17 +2377,14 @@ fn apply_penalties(logits: &mut [f32], recent: &[u32], p: &Sampling) {
 
 fn sample(logits: &mut [f32], recent: &[u32], p: Sampling, rng: &mut Rng) -> u32 {
     apply_penalties(logits, recent, &p);
+    // a77: the greedy choice and the candidate list give the same answer as the old code for every input (`a77_dec::argmax`,
+    // `a77_dec::top_k`; exactly equal logits included, for which the list falls back to the old code); `BURITI_SAMPLE_OLD=1` = the old code
+    let old = a77_dec::switches().sample_old;
     if p.temperature <= 0.0 {
-        return logits.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| i as u32).unwrap_or(0);
+        return if old { a77_dec::argmax_old(logits) } else { a77_dec::argmax(logits) };
     }
-    let n = logits.len();
-    let k = if p.top_k == 0 { n } else { p.top_k.clamp(1, n) };
-    let mut idx: Vec<u32> = (0..n as u32).collect();
-    if k < n {
-        idx.select_nth_unstable_by(k - 1, |a, b| logits[*b as usize].total_cmp(&logits[*a as usize]));
-        idx.truncate(k);
-    }
-    idx.sort_unstable_by(|a, b| logits[*b as usize].total_cmp(&logits[*a as usize]));
+    let k = a77_dec::k_of(p.top_k, logits.len());
+    let idx: Vec<u32> = if old { a77_dec::top_k_old(logits, k) } else { a77_dec::top_k(logits, k) };
 
     // probabilidades com temperatura 1: é nelas que top-p e min-p cortam
     let max = logits[idx[0] as usize];

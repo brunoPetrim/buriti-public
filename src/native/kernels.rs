@@ -22,9 +22,15 @@ pub(super) mod neon_repack;
 
 /// Ativação quantizada (int8) com escala por bloco.
 pub struct Act {
+    /// The int8 values. EMPTY in the 16-bit activation of the ternary formats TQ1_0 / TQ2_0 (`Act::new_tq`, a77): see `bsums`.
     pub(super) q: Vec<i8>,
     pub(super) d: Vec<f32>,
     /// soma de cada 16 valores (só para Q4_K)
+    ///
+    /// In the 16-bit activation of TQ1_0 / TQ2_0 (a77) this vector holds the ACTIVATION ITSELF: one i16 per input value, blocks of 32,
+    /// `d[block] = amax / 32767`, and `q` and `bp` are empty. (The struct is built by hand in several files and in the ARM64 type-check
+    /// crate, so the 16-bit values live in the one field that already is a `Vec<i16>` instead of a new one.) Only the kernels of
+    /// `lowbit.rs` read an `Act` of this shape: it has its own activation class, and every other kernel indexes `q`, which is empty.
     pub(super) bsums: Vec<i16>,
     /// só nos formatos K (bloco de 256): por bloco, 4 x i32 com as somas de 32 valores em pares
     /// (soma32[2p] no i16 baixo, soma32[2p+1] no alto). É o termo dos mínimos do kernel reempacotado
@@ -52,10 +58,10 @@ impl Act {
             // Q1_0, Q2_0, PTQ1_0 (lowbit.rs): the vec_dot_type of ggml is Q8_0, blocks of 32 like the formats above
             Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 if ggml => Some(Self::quantize_ggml(x, false)),
             Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 => Some(Self::quantize(x, super::lowbit::act_block(dtype), true)),
-            // TQ1_0, TQ2_0 (lowbit.rs): ggml multiplies them against Q8_K (blocks of 256); the kernels here read groups of 32, so the activation is
-            // the Q8_0 one in both modes (the diagnostic mode keeps the ggml rounding, not the ggml block size)
-            Dtype::TQ1_0 | Dtype::TQ2_0 if ggml => Some(Self::quantize_ggml(x, false)),
-            Dtype::TQ1_0 | Dtype::TQ2_0 => Some(Self::quantize(x, super::lowbit::act_block(dtype), true)),
+            // TQ1_0, TQ2_0 (lowbit.rs): ggml multiplies them against Q8_K (blocks of 256). Here (a77) the activation has 16 bits, blocks of 32:
+            // a ternary weight only adds or subtracts, so the wider activation costs no multiplication and takes its rounding out of the
+            // result. `BURITI_TQ_ACT8=1` and `BURITI_ACT_GGML=1` keep the old 8-bit one (the Q8_0 activation; with ACT_GGML the ggml rounding).
+            Dtype::TQ1_0 | Dtype::TQ2_0 => Some(Self::new_tq(dtype, x, tq_act16())),
             // NVFP4 (nvfp4.rs): the vec_dot_type of ggml is Q8_0 too, one block of weights (64) covers two activation blocks of 32
             Dtype::NVFP4 if ggml => Some(Self::quantize_ggml(x, false)),
             Dtype::NVFP4 => Some(Self::quantize(x, 32, true)),
@@ -74,12 +80,52 @@ impl Act {
         }
     }
 
+    /// The activation of the ternary formats TQ1_0 / TQ2_0. `wide`: 16-bit values in blocks of 32 (`q16 = round_ties_even(x * 32767 / amax)`,
+    /// clamped to +-32767, scale `amax / 32767`), stored in `bsums` with `q` empty (see the field). Not `wide`: the 8-bit activation these
+    /// formats had before a77, bit for bit (the Q8_0 one; the ggml rounding with `BURITI_ACT_GGML=1`). `Act::new` chooses by `tq_act16()`;
+    /// the tests pass the width themselves. The kernels of `lowbit.rs` follow the shape of the `Act` they are given.
+    pub(crate) fn new_tq(dtype: Dtype, x: &[f32], wide: bool) -> Act {
+        debug_assert!(matches!(dtype, Dtype::TQ1_0 | Dtype::TQ2_0));
+        if !wide {
+            return if act_ggml() { Self::quantize_ggml(x, false) } else { Self::quantize(x, super::lowbit::act_block(dtype), true) };
+        }
+        let mut q16 = vec![0i16; x.len()];
+        let mut d = Vec::with_capacity(x.len() / 32);
+        #[cfg(target_arch = "x86_64")]
+        let done = if has_avx2() {
+            // SAFETY: only after `has_avx2()` confirmed AVX2, FMA and F16C.
+            unsafe { super::lowbit::quantize16_avx2(x, &mut q16, &mut d) };
+            true
+        } else {
+            false
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let done = false;
+        if !done {
+            super::lowbit::quantize16_scalar(x, &mut q16, &mut d);
+        }
+        Act { q: Vec::new(), d, bsums: q16, bp: Vec::new() }
+    }
+
+    /// The 16-bit activation of TQ quantized by the scalar code on every CPU (the tests compare it with the AVX2 quantizer).
+    #[cfg(test)]
+    pub(crate) fn new_tq16_scalar(x: &[f32]) -> Act {
+        let mut q16 = vec![0i16; x.len()];
+        let mut d = Vec::with_capacity(x.len() / 32);
+        super::lowbit::quantize16_scalar(x, &mut q16, &mut d);
+        Act { q: Vec::new(), d, bsums: q16, bp: Vec::new() }
+    }
+
     /// Classe de ativação do formato (formatos da mesma classe compartilham a mesma `Act`).
     fn class(dtype: Dtype) -> Option<usize> {
         match dtype {
             Dtype::F32 | Dtype::F16 | Dtype::BF16 => None,
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K => Some(0),
-            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 | Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 | Dtype::TQ1_0 | Dtype::TQ2_0 | Dtype::NVFP4 => Some(2),
+            // a77: the ternary formats have their own class (16-bit activation): a Q8_0 tensor on the same input never pays for the i16
+            // data and a TQ tensor never reads an 8-bit `Act` built for another format. (With `BURITI_TQ_ACT8` / `BURITI_ACT_GGML` the
+            // class stays apart and holds the old 8-bit activation.)
+            Dtype::TQ1_0 | Dtype::TQ2_0 => Some(1),
+            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 | Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::PQ2_0 | Dtype::NVFP4 => Some(2),
             Dtype::Q4_1 | Dtype::Q5_1 => Some(3),
             Dtype::IQ4NL => Some(2),
             _ => Some(0), // Q2_K, Q3_K e os demais IQ: blocos de 256, como os formatos K
@@ -200,6 +246,20 @@ impl Act {
 pub(super) fn act_ggml() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var_os("BURITI_ACT_GGML").is_some_and(|v| v != "0" && !v.is_empty()))
+}
+
+/// Whether TQ1_0 / TQ2_0 multiply with 16-bit activations (a77, the default). `BURITI_TQ_ACT8=1` (diagnosis only, environment only, read
+/// once per process) goes back to the 8-bit activation, the same bits as before a77; `BURITI_ACT_GGML=1` does the same (the ggml rounding
+/// is an 8-bit one). Logged once when the switch is set.
+pub(super) fn tq_act16() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let act8 = std::env::var_os("BURITI_TQ_ACT8").is_some_and(|v| v != "0" && !v.is_empty());
+        if act8 {
+            eprintln!("[native] BURITI_TQ_ACT8 is set: 8-bit activations for TQ1_0 and TQ2_0 (diagnosis only)");
+        }
+        !act8 && !act_ggml()
+    })
 }
 
 /// Guarda as ativações já quantizadas do vetor de entrada atual, por classe de formato, para que
@@ -1147,6 +1207,8 @@ pub(super) fn neon_had_self_test(planted: bool) -> bool {
 /// Q1_0 / Q2_0 / PTQ1_0 / PQ2_0 for `N` activations: the AVX2 kernels of lowbit_avx2.rs when the CPU has them (checked at run time,
 /// `BURITI_FORCE_GENERIC` turns them off), on ARM64 the NEON kernels of neon_q2.rs and neon_q1.rs, the Rust code of lowbit.rs otherwise. The integer part
 /// is exact and the float operations keep their order, so both give the same bits (a test compares them).
+/// TQ1_0 / TQ2_0: AVX2 kernels for the 16-bit activation (a77) and for the old 8-bit one; no AVX-512 / VNNI variant exists; ARM64 runs the
+/// Rust code of lowbit.rs for both widths (no NEON kernel of these two formats).
 #[inline(always)]
 fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
     #[cfg(target_arch = "x86_64")]

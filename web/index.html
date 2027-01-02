@@ -1936,12 +1936,14 @@ let TOKEN = "", SETTINGS = {}, SYS = null, MODELS = [], CATALOG = [], DL = {}, C
 let GPURUN_SIG = null; // last "where it computes" line spoken (mC)
 let lastStatus = null, engineState = "stopped", VISION = null; // VISION: {tile, per_tile, max_grid, longest_edge, fit} do motor ativo, ou null (não enxerga imagens)
 let THINK = false; // D173: the loaded model has a thinking on/off switch (Qwen3.5); its checkbox shows only then
+let THINK_DEF = true; // a77: what the loaded model does when a request says nothing (false for the Gemma 4 family: its checkbox starts unticked)
 let THINK_LIM = false; // A64: the engine can end the thinking of the loaded model early (a limit in tokens, and the button "Answer now")
 let ANSWER_ID = ""; // the random name of the request being answered; only this page knows it
 const thinkOff = () => THINK && !$("think-on").checked;
 // only what differs from the default is sent: "off", and a limit when one was chosen
 function thinkBody(b) {
   if (thinkOff()) { b.enable_thinking = false; return b; }
+  if (THINK && !THINK_DEF) b.enable_thinking = true; // a model whose own default is off: "on" has to be said
   if (THINK_LIM) {
     const n = +$("think-lim").value;
     if (n > 0) b.thinking_limit = n;
@@ -1979,7 +1981,7 @@ $("think-now").onclick = async () => {
   } catch (e) { b.disabled = false; announce(t("error") + ": " + tm(e.message)); }
 };
 try { if (localStorage.getItem("buriti-think") === "0") $("think-on").checked = false; } catch {}
-$("think-on").addEventListener("change", () => { try { localStorage.setItem("buriti-think", $("think-on").checked ? "1" : "0"); } catch {} });
+$("think-on").addEventListener("change", () => { try { localStorage.setItem(THINK_DEF ? "buriti-think" : "buriti-think-off", $("think-on").checked ? "1" : "0"); } catch {} });
 let AUDIO = null; // {chunk_seconds, tokens_per_chunk, languages, max_seconds} of the active engine, or null (it cannot hear)
 const history = [];
 // the model of the open conversation, and the one it asks for when that file is not on this computer
@@ -2167,7 +2169,10 @@ function renderSetup() {
 // ---------- catálogo
 // round a76: chat models whose own-engine code was tested on a synthetic model only and never compared on the real file. They are listed, marked
 // experimental and can be chosen, but the page never recommends one of them by itself (take an id out when its comparison passes)
-const NEVER_COMPARED = ["spark-x2.5-1.7b", "spark-x2.5-4b", "k2-horizon-3.7b", "maple-preview-20b-a1b", "dfm-mimir-v1.8-1b", "dfm-mimir-v1.8-mini", "quark-150m"];
+// 0.9.14: Spark-X2.5 and K2-Horizon left the list (verified); Quark is verified too but stays here: its authors say it is a research artifact, not a product;
+// Maple preview is verified too (whole file compared, 16-bit activations) and stays here on purpose: it is a preview, slow (about half the speed of
+// llama.cpp) and needs about 10 GB. So the list now means "never recommended by the page itself", not only "never compared"
+const NEVER_COMPARED = ["maple-preview-20b-a1b", "dfm-mimir-v1.8-1b", "dfm-mimir-v1.8-mini", "quark-150m"];
 function recommended() {
   if (!SYS || !CATALOG.length) return null;
   const ramGB = SYS.ram_mb / 1024, th = SYS.cpu_threads;
@@ -2593,7 +2598,13 @@ async function refreshStatus() {
     if (JSON.stringify(au) !== JSON.stringify(AUDIO)) { AUDIO = au; if (!BUSY) renderAttach(); }
     const tc = canSend() ? await (await api("/thinking")).json().catch(() => null) : null;
     const th = !!tc?.switch;
-    if (th !== THINK) { THINK = th; $("think-row").hidden = !th; }
+    const td = tc?.default !== false;
+    if (th !== THINK || td !== THINK_DEF) {
+      THINK = th; THINK_DEF = td; $("think-row").hidden = !th;
+      // the tick follows the model: the choice the person saved for the models that think by default, unticked for the ones that do not
+      let saved = null; try { saved = localStorage.getItem(td ? "buriti-think" : "buriti-think-off"); } catch {}
+      $("think-on").checked = td ? saved !== "0" : saved === "1";
+    }
     if (!!tc?.limit !== THINK_LIM) { THINK_LIM = !!tc?.limit; $("think-lim-row").hidden = !THINK_LIM; }
   }
   catch { lastStatus = null; }

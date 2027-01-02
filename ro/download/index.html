@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Dovada originii (de la versiunea 0.9.10)</h3>
     <p data-i18n="d849bce5">Suma de control spune că descărcarea este intactă; nu spune cine a construit fișierul. De la versiunea 0.9.10 fiecare fișier publicat poartă și o atestare de artefact GitHub (Sigstore, fără cheie stocată), care spune că fișierul a fost construit de workflow-ul de publicare al depozitului public. Oricine are linia de comandă GitHub o poate verifica:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti face aceeași verificare cu propriul cod înainte de a se înlocui pe sine într-o actualizare. Aceasta nu este o semnătură Windows sau Apple: SmartScreen și Gatekeeper avertizează în continuare la prima pornire. Până la publicarea versiunii 0.9.10 nu există încă nicio atestare a unui fișier Buriti, așa că această comandă eșuează pentru fișierele versiunilor mai vechi.</p>
+    <p data-i18n="3f25369e">Buriti face aceeași verificare cu propriul cod înainte de a se înlocui pe sine într-o actualizare. Aceasta nu este o semnătură Windows sau Apple: SmartScreen și Gatekeeper avertizează în continuare la prima pornire. Fișierele publicate înainte de 0.9.10 nu au nicio atestare, așa că această comandă eșuează pentru ele.</p>
   </div>
 </section>
 

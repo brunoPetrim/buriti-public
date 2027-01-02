@@ -112,6 +112,8 @@ const EXTRA_PHASE_NAMES = {
   perf_arm: "ARM64 performance candidates against the pinned llama.cpp, A/B inside the job (tools/ci-perf-arm.js); the result is the section arm_perf",
   bench_kernels_vnni: "ignored test bench_kernels_vnni (x86-64: the repacked kernels with AVX2 and with VNNI, one thread; no rows when the processor has no VNNI)",
   bench_kernels_avx512: "ignored test bench_kernels_avx512 (x86-64: the repacked kernels and the attention with AVX2, VNNI and AVX-512, one thread; no rows when the processor has no AVX-512 VNNI)",
+  bench_iq_vnni: "ignored test a77_iqv_bench (x86-64: the repacked IQ kernels with AVX2 and with AVX-VNNI / AVX-512 VNNI, 1, 8 and 32 activations, one thread; no rows when the processor has no VNNI)",
+  bench_iq_repack_arm: "ignored test a77_iqn_bench_repack (ARM64: the plain NEON IQ kernels against the repacked layout with sdot and, with i8mm, smmla, 1, 8 and 32 activations, one thread; no rows without dotprod or through the instruction emulator)",
   bench_repack_base: "ignored test bench_repack with no experimental switch (the repacked sdot kernels, one thread; the base of the A/B in arm_perf)",
   bench_repack_cand: "ignored test bench_repack with BURITI_ARM_PREFETCH=2, BURITI_ARM_DECODE_ILP=1 and BURITI_M1_TILE=1 (the candidate kernels; compared with bench_repack_base in arm_perf)",
   bench_repack_prefetch2: "ignored test bench_repack with only BURITI_ARM_PREFETCH=2 (one switch of the candidate kernels; compared with bench_repack_base in arm_perf)",
@@ -294,6 +296,52 @@ function parseBenchAvx512(text) {
     }
   }
   return rows;
+}
+
+// ---------- bench_iq_vnni (a77): the ignored test native::repack_iq_vnni::tests::a77_iqv_bench (x86-64 leg). One line per format and per real kernel
+// of the processor: "iqv IQ4XS Vex: x1 AVX2 a, VNNI b Gmac/s (r x); x8 AVX2 c, VNNI d Gmac/s (r x); x32 AVX2 e, VNNI f Gmac/s (r x)". The AVX2
+// figures of a format are the same measurement on every line of that format, so they become rows once. Without the instructions the test
+// prints "iqv: this processor has no VNNI, nothing to measure" and there are no rows.
+const IQV_KERNELS = { Vex: "AVX-VNNI", Evex: "AVX-512 VNNI 256-bit", Z512: "AVX-512 VNNI 512-bit" };
+function parseBenchIqVnni(text) {
+  const rows = [], seen = new Set();
+  const row = (format, variant, v) => rows.push({ test: "bench_iq_vnni", format, variant, threads: 1, value: +v, unit: "Gmac/s" });
+  const acts = ["1 activation", "8 activations", "32 activations"];
+  for (const l of stripAnsi(text).split(/\r?\n/)) {
+    const m = /^iqv (\w+) (\w+): x1 AVX2 ([\d.]+), VNNI ([\d.]+) Gmac\/s \([\d.]+x\); x8 AVX2 ([\d.]+), VNNI ([\d.]+) Gmac\/s \([\d.]+x\); x32 AVX2 ([\d.]+), VNNI ([\d.]+) Gmac\/s \([\d.]+x\)\s*$/.exec(l);
+    if (!m) continue;
+    if (!seen.has(m[1])) { seen.add(m[1]); acts.forEach((a, i) => row(m[1], a + ", AVX2", m[3 + 2 * i])); }
+    acts.forEach((a, i) => row(m[1], a + ", " + (IQV_KERNELS[m[2]] || m[2]), m[4 + 2 * i]));
+  }
+  return rows;
+}
+
+// ---------- bench_iq_repack_arm (a77): the ignored test native::kernels::neon::neon_repack_iq::tests::a77_iqn_bench_repack (ARM64 legs).
+// Header "a77_iqn_bench_repack (ARM64): ns per product (...)" or "a77_iqn_bench_repack (EMULATED, not a speed): ...", a column line, then one
+// line per format and n: "<fmt> <n> <plain ns> <repacked sdot ns> <ratio> <repacked smmla ns> <ratio>" (the last two are "-" without i8mm
+// and for n = 1). Without dotprod: "a77_iqn_bench_repack: no dotprod on this CPU, nothing to measure".
+// RULE: a table line is a row ONLY after the ARM64 header. After the EMULATED header (any machine that is not ARM64) the lines are counted
+// and shown as a note, never as a measurement; a table line with no header before it is not a row either.
+function parseBenchIqRepackArm(text) {
+  const rows = [], emulated = [];
+  let header = null, noDotprod = false;
+  const row = (format, n, label, v, unit) => rows.push({ test: "bench_iq_repack_arm", format, variant: "x" + n + " " + label, threads: 1, value: +v, unit });
+  for (const l of stripAnsi(text).split(/\r?\n/)) {
+    if (/^a77_iqn_bench_repack: no dotprod on this CPU/.test(l)) { noDotprod = true; continue; }
+    const h = /^a77_iqn_bench_repack \(([^)]*)\):/.exec(l);
+    if (h) { header = h[1] === "ARM64" ? "real" : "emulated"; continue; }
+    const m = /^(\w+)\s+(\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+(?:([\d.]+)\s+([\d.]+)|-\s+-)\s*$/.exec(l);
+    if (!m) continue;
+    if (header !== "real") { if (header === "emulated") emulated.push(l.trim()); continue; }
+    row(m[1], m[2], "plain sdot", m[3], "ns per product");
+    row(m[1], m[2], "repacked sdot", m[4], "ns per product");
+    row(m[1], m[2], "repacked sdot", m[5], "x of plain sdot");
+    if (m[6] !== undefined) {
+      row(m[1], m[2], "repacked smmla", m[6], "ns per product");
+      row(m[1], m[2], "repacked smmla", m[7], "x of plain sdot");
+    }
+  }
+  return { rows, emulated, no_dotprod: noDotprod };
 }
 
 // ---------- bench_repack (D223 item 6): the ignored test native::kernels::neon_repack::tests::bench_repack (ARM64 job)
@@ -639,6 +687,11 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
   if (vnText != null) bench.push(...parseBenchVnni(vnText));
   const wideText = readOpt(dir, "bench_kernels_avx512.log");
   if (wideText != null) bench.push(...parseBenchAvx512(wideText));
+  const iqvText = readOpt(dir, "bench_iq_vnni.log");
+  if (iqvText != null) bench.push(...parseBenchIqVnni(iqvText));
+  const iqnText = readOpt(dir, "bench_iq_repack_arm.log");
+  const iqn = iqnText != null ? parseBenchIqRepackArm(iqnText) : { rows: [], emulated: [], no_dotprod: false };
+  bench.push(...iqn.rows);
 
   // ---- real models, data downloads, platform probes (only when the extra phases ran)
   const dataRows = parseTsv(readOpt(dir, "data.tsv"));
@@ -764,6 +817,11 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
         skipped: br.skipped,
         note: "bench_repack: lines labelled [EMULATED, not speed] come from the instruction emulator (no ARM64 CPU) and are NEVER speed rows; they only prove the code ran.",
       },
+      bench_iq_repack_arm: {
+        status: iqnText == null ? "not run" : iqn.rows.length ? "measured" : iqn.emulated.length ? "emulated only (not speed)" : iqn.no_dotprod ? "no dotprod on this CPU (nothing measured)" : "no result lines",
+        emulated_lines: iqn.emulated.length,
+        note: "bench_iq_repack_arm: ns per product, LOWER is better (the ratio rows are plain / repacked, higher is better). Lines printed through the instruction emulator (no ARM64 CPU) are NEVER rows; they only prove the code ran.",
+      },
     },
     real_models: {
       status: realStatus,
@@ -858,6 +916,12 @@ function renderMd(r) {
     L.push("bench_repack (repacked sdot/smmla against plain sdot/legacy; rows in the table above): " + rb.status);
     if (rb.emulated_lines) L.push("- " + rb.emulated_lines + " line(s) were EMULATED (not speed); they are not in the table above.");
     for (const x of rb.skipped) L.push("- " + x);
+  }
+  const ri = r.performance.bench_iq_repack_arm;
+  if (ri && ri.status !== "not run") {
+    L.push("");
+    L.push("bench_iq_repack_arm (repacked IQ sdot/smmla against the plain NEON IQ kernels; ns per product, LOWER is better; rows in the table above): " + ri.status);
+    if (ri.emulated_lines) L.push("- " + ri.emulated_lines + " line(s) were EMULATED (not speed); they are not in the table above.");
   }
   L.push("");
   renderRealMd(L, r);
@@ -1152,7 +1216,7 @@ function selfTest() {
   console.log("ci-report self-test: ok");
 }
 
-module.exports = { REAL_PHASES, neonChecksFailed, splitPinned, shortenLong, dispatchInputs, parseBenchRepack, parseBenchVnni, parseBenchAvx512, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, digest, noticeLines, verifyBlock, BEGIN, SEP };
+module.exports = { REAL_PHASES, neonChecksFailed, splitPinned, shortenLong, dispatchInputs, parseBenchRepack, parseBenchVnni, parseBenchAvx512, parseBenchIqVnni, parseBenchIqRepackArm, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, digest, noticeLines, verifyBlock, BEGIN, SEP };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

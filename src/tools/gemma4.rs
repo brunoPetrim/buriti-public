@@ -11,6 +11,7 @@
 //! `TOOLS_SYSTEM_ROLE` = the whole text of the first system turn (the trimmed system message and the declarations); `FRAG_ROLE` = everything the template
 //! writes for one assistant message of the history, turn markers included; `OPEN_ROLE` = the same for the LAST message when the prompt ends inside the
 //! model turn (after a call or a result), where no generation prompt is added. User, system and developer messages stay ordinary messages.
+//! Thinking (a77): the `<|think|>` line is written by the tokenizer; an earlier answer loses its stored `<think>...</think>` block here (`strip_thinking`).
 //!
 //! Output side (`parse`): `<|tool_call>call:NAME{key:value,...}<tool_call|>` (strings between `<|"|>` marks, bare numbers, `true`, `false`, `null`, nested
 //! `{...}` and `[...]`), validated against the offered tool's schema; all-or-nothing as the other formats.
@@ -66,6 +67,17 @@ fn plant(n: u8) -> bool {
 }
 #[cfg(not(test))]
 fn plant(_: u8) -> bool {
+    false
+}
+
+/// The plants of the Gemma 4 thinking mode (`BURITI_PLANT_A77_G4T=<n>`, the family of `native/tokenizer.rs`); here only id 6: the `<think>` block of
+/// an earlier assistant turn is sent back through this renderer. Compiled to `false` outside tests.
+#[cfg(test)]
+fn plant_a77_g4t(n: u8) -> bool {
+    std::env::var("BURITI_PLANT_A77_G4T").map(|v| v.trim() == n.to_string()).unwrap_or(false)
+}
+#[cfg(not(test))]
+fn plant_a77_g4t(_: u8) -> bool {
     false
 }
 
@@ -640,7 +652,17 @@ fn read(messages: &Value) -> Result<Vec<GMsg>, String> {
 }
 
 /// The macro `strip_thinking`: every `<|channel>` up to the next `<channel|>` is dropped, then the text is trimmed (the same as `gemma4_strip_thinking` of the tokenizer).
+/// a77: the program stores the reasoning of an answer inside its text as `<think>why</think>answer` (the text the tokenizer gives the two channel
+/// marks in an answer), so that spelling is dropped by the same rule (`gemma4_history_answer` of the tokenizer): the template receives the reasoning
+/// apart from the content and never writes it back from there. A block that never closed drops the rest. Planted 6 (`plant_a77_g4t`): it is sent back.
 fn strip_thinking(text: &str) -> String {
+    let spelled;
+    let text = if (text.contains("<think>") || text.contains("</think>")) && !plant_a77_g4t(6) {
+        spelled = text.replace("<think>", "<|channel>").replace("</think>", "<channel|>");
+        spelled.as_str()
+    } else {
+        text
+    };
     let mut result = String::new();
     for part in text.split("<channel|>") {
         match part.find("<|channel>") {
@@ -686,7 +708,9 @@ fn tool_response(name: &str, body: Option<&str>) -> Result<String, String> {
     Ok(s)
 }
 
-/// The history as the chat messages the tokenizer writes (see the module comment). Thinking is off: no `<|think|>` line.
+/// The history as the chat messages the tokenizer writes (see the module comment). The `<|think|>` line of a request with thinking on is not written
+/// here: the tokenizer puts it at the start of the system turn (`TOOLS_SYSTEM_ROLE` included). NOT done: the open `<|channel>thought\n` the template
+/// writes after a tool result when thinking is on (the prompt ends as with thinking off, and the model opens its own channel).
 pub(super) fn render(messages: &Value, tools: &[Tool]) -> Result<Vec<ChatMsg>, String> {
     let msgs = read(messages)?;
     let mut decls = String::new();

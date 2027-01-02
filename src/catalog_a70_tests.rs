@@ -22,7 +22,7 @@ fn a70_rows_are_what_the_hub_said() {
         let proven = *id == "qwen3-4b-2507" || *id == "hy-mt3-1.8b";
         assert_eq!((e.native, native_state(e)), (proven, if proven { "verified" } else { "experimental" }), "{id}");
         assert_eq!(e.desc.contains("EXPERIMENTAL"), !proven, "{id}: the text says so");
-        assert!(e.license == "Apache 2.0" && !e.non_commercial && !e.thinking && !e.coding && !e.embedding && !e.rerank && !e.decision, "{id}");
+        assert!(e.license == "Apache 2.0" && !e.non_commercial && e.thinking == (*id == "gemma4-e2b-qat") && !e.coding && !e.embedding && !e.rerank && !e.decision, "{id}");
         assert!(e.size < 5_000_000_000 && u64::from(e.min_ram_gb) * 1_000_000_000 > e.size, "{id}");
         assert!(parts_for(id).is_none(), "{id}");
         let a = crate::fit_data::row_for(id).unwrap_or_else(|| panic!("{id}: no layout row"));

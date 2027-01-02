@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Bewijs van herkomst (vanaf versie 0.9.10)</h3>
     <p data-i18n="d849bce5">De controlesom zegt dat de download intact is; hij zegt niet wie het bestand heeft gebouwd. Vanaf versie 0.9.10 heeft elk gepubliceerd bestand ook een GitHub-artefactattestatie (Sigstore, zonder opgeslagen sleutel), die zegt dat het bestand is gebouwd door de publicatieworkflow van de openbare repository. Iedereen die de opdrachtregel van GitHub heeft, kan dat controleren:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti doet dezelfde verificatie met eigen code voordat het zichzelf bij een update vervangt. Dit is geen Windows- of Apple-ondertekening: SmartScreen en Gatekeeper waarschuwen nog steeds bij de eerste start. Totdat 0.9.10 is gepubliceerd bestaat er nog geen attestatie van een Buriti-bestand, dus de opdracht mislukt voor de bestanden van oudere versies.</p>
+    <p data-i18n="3f25369e">Buriti doet dezelfde verificatie met eigen code voordat het zichzelf bij een update vervangt. Dit is geen Windows- of Apple-ondertekening: SmartScreen en Gatekeeper waarschuwen nog steeds bij de eerste start. Bestanden die vóór 0.9.10 zijn gepubliceerd hebben geen attestatie, dus voor die bestanden mislukt de opdracht.</p>
   </div>
 </section>
 

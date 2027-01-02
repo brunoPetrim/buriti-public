@@ -265,6 +265,35 @@ fn split_thinking(messages: &Value) -> Value {
     Value::list(l.borrow().iter().map(split).collect())
 }
 
+/// K2-Horizon (0.9.14): an earlier answer the program keeps as `<think>why</think>answer` (or `why</think>answer`, as it is streamed after a prompt
+/// that opened the block) becomes `reasoning_content` = why and `content` = answer, cut by the rule of the template (`model::k2h::split_history`);
+/// the template writes the block back with the marks of the model. A message that already carries its reasoning in a field the template reads, or
+/// whose text has no closing tag, is left as it is (the template then reads the marks of the model inside the content, as before).
+fn k2_history(messages: &Value) -> Value {
+    let Value::List(l) = messages else { return messages.clone() };
+    let split = |m: &Value| -> Value {
+        let Value::Dict(d) = m else { return m.clone() };
+        let d = d.borrow();
+        let text = |k: &str| d.items.iter().find(|(n, _)| n.text == k).and_then(|(_, v)| if let Value::Str(s) = v { Some(s.text.to_string()) } else { None });
+        if text("role").as_deref() != Some("assistant") || d.items.iter().any(|(n, _)| matches!(n.text.as_str(), "think" | "think_fast" | "think_faster" | "reasoning_content" | "reasoning")) {
+            return m.clone();
+        }
+        let Some(content) = text("content") else { return m.clone() };
+        let Some((why, answer)) = super::model::k2h::split_history(&content) else { return m.clone() };
+        let mut nd = Dict::new();
+        for (k, v) in d.items.iter().filter(|(k, _)| k.text != "content") {
+            nd.set(k.clone(), v.clone());
+        }
+        if let Value::Dict(extra) = dict_of(vec![("reasoning_content", Value::data(why)), ("content", Value::data(answer))]) {
+            for (k, v) in extra.borrow().items.iter() {
+                nd.set(k.clone(), v.clone());
+            }
+        }
+        Value::dict(nd)
+    };
+    Value::list(l.borrow().iter().map(split).collect())
+}
+
 fn render_text(tpl: &Template, vars: &[(String, Value)], opts: &RenderOptions) -> String {
     match tpl.render(vars, opts) {
         Ok(s) => s.text,
@@ -444,7 +473,24 @@ impl GenericChat {
         if let (Some(e @ ("low" | "high" | "max")), true) = (effort, self.template.contains("['low', 'high', 'max']")) {
             extra.push(("reasoning_effort".to_string(), Value::lit(e)));
         }
+        // K2-Horizon (0.9.14): the thinking of an earlier answer is kept by the program between the plain think tags, and the template reads
+        // `reasoning_effort` with three words of its own (high, medium, low) and raises on any other, so no other word is passed
+        let k2 = super::model::k2h::is_template(&self.template);
+        let messages = if k2 { k2_history(&messages) } else { messages };
+        if let (Some(e), true) = (effort.filter(|e| super::model::k2h::EFFORTS.iter().any(|w| w == e)), k2 && super::model::k2h::template_reads_effort(&self.template)) {
+            extra.push(("reasoning_effort".to_string(), Value::lit(e)));
+        }
         render_chat_at(&self.template, &messages, tools.as_ref(), true, self.bos_text.as_deref().unwrap_or(""), &self.eos_text, &extra, now)
+    }
+
+    /// The template text has this word (what the tokenizer asks to know which switches a generic template reads).
+    pub(crate) fn reads(&self, word: &str) -> bool {
+        self.template.contains(word)
+    }
+
+    /// The template takes the reasoning effort of a request (K2-Horizon: high, medium, low).
+    pub(crate) fn reads_effort(&self) -> bool {
+        super::model::k2h::template_reads_effort(&self.template)
     }
 }
 

@@ -381,7 +381,9 @@ class LlamaServer {
     const j = await this.json("POST", "/tokenize", { content, add_special: addSpecial, parse_special: parseSpecial });
     return j.tokens;
   }
-  async applyTemplate(messages) { return (await this.json("POST", "/apply-template", { messages })).prompt; }
+  // `kwargs` (optional): the chat_template_kwargs of the request, for example { enable_thinking: false }. Absent = the server's default
+  // (thinking ON in llama-server b13683: the Gemma 4 template then writes a `<|think|>` system turn; compare-llama-big #3, 2027-01-02).
+  async applyTemplate(messages, kwargs) { return (await this.json("POST", "/apply-template", kwargs ? { messages, chat_template_kwargs: kwargs } : { messages })).prompt; }
   // next-token probabilities of a text prompt: [{key, token, lp}] (the shape of /completion `n_probs`, as compare-logits.ps1 reads it)
   async completionTop(prompt, n = 10) {
     const j = await this.json("POST", "/completion", { prompt, n_predict: 1, n_probs: n, temperature: 0, cache_prompt: false });
@@ -391,8 +393,8 @@ class LlamaServer {
     return { tokens_evaluated: j.tokens_evaluated, top: top.map((t) => ({ token: t.token !== undefined ? t.token : t.tok_str, bytes: t.bytes, lp: t.logprob !== undefined ? t.logprob : Math.log(t.prob) })) };
   }
   // chat prompt (the server applies the model's template): the logprobs of the first generated token, OpenAI shape
-  async chatTop(messages, top = 20) {
-    const j = await this.json("POST", "/v1/chat/completions", { messages, max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: top, cache_prompt: false });
+  async chatTop(messages, top = 20, kwargs) {
+    const j = await this.json("POST", "/v1/chat/completions", { messages, max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: top, cache_prompt: false, ...(kwargs ? { chat_template_kwargs: kwargs } : {}) });
     const c = j && j.choices && j.choices[0] && j.choices[0].logprobs && j.choices[0].logprobs.content && j.choices[0].logprobs.content[0];
     if (!c || !Array.isArray(c.top_logprobs)) throw new Error("llama-server /v1/chat/completions: no top_logprobs in the answer");
     return { prompt_tokens: j.usage && j.usage.prompt_tokens, top: c.top_logprobs.map((t) => ({ token: t.token, bytes: t.bytes, lp: t.logprob })) };

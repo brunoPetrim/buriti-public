@@ -146,16 +146,53 @@ test("ci.yml: the bench_repack step runs the exact ignored test on ARM64 only, w
 });
 
 // ---- the VNNI (a67) and AVX-512 (a68) steps: x86-64 only; `--exact` of the other steps would never reach these tests
-for (const [name, mod] of [["bench_kernels_vnni", "repack_vnni"], ["bench_kernels_avx512", "repack_avx512"]]) test("ci.yml: " + name + " runs its exact test on x86-64 only, without stopping the job", () => {
+// a77: bench_iq_vnni is the phase name of the test a77_iqv_bench (the IQ repacked kernels), right after the AVX-512 step
+for (const [name, mod, fn] of [["bench_kernels_vnni", "repack_vnni"], ["bench_kernels_avx512", "repack_avx512"], ["bench_iq_vnni", "repack_iq_vnni", "a77_iqv_bench"]]) test("ci.yml: " + name + " runs its exact test on x86-64 only, without stopping the job", () => {
   const p = path.join(dir, "ci.yml");
   if (!fs.existsSync(p)) return;
   const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
   const i = t.indexOf("run " + name + " --");
   assert.ok(i > 0);
+  assert.strictEqual(t.split("run " + name + " --").length - 1, 1, "one step");
   const step = t.slice(t.lastIndexOf("      - name:", i), t.indexOf("\n      - name:", i));
   assert.match(step, /if: always\(\) && runner\.arch == 'X64'/);
   assert.match(step, /continue-on-error: true/);
-  assert.ok(step.includes(`cargo test --locked native::${mod}::tests::${name} -- --ignored --exact --nocapture`));
+  assert.ok(step.includes(`cargo test --locked native::${mod}::tests::${fn || name} -- --ignored --exact --nocapture`));
+  assert.ok(!/secrets\.|actions\/cache|upload-artifact|BURITI_/.test(step));
+});
+
+// ---- a77: the repacked IQ NEON benchmark: ARM64 only, beside bench_repack in the two jobs that have an ARM64 leg, the exact test path
+// (kernels -> neon -> neon_repack_iq -> tests), never with BURITI_NEON_MODE (there is no legacy variant of it) and never stopping the job
+test("ci.yml: bench_iq_repack_arm runs the exact ignored test on ARM64 only, right after bench_repack, with no forced NEON mode", () => {
+  const p = path.join(dir, "ci.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  assert.strictEqual(t.split("run bench_iq_repack_arm --").length - 1, 2, "one step in the test job and one in the macos job");
+  let from = 0;
+  for (let k = 0; k < 2; k++) {
+    const i = t.indexOf("run bench_iq_repack_arm --", from);
+    from = i + 1;
+    const stepStart = t.lastIndexOf("      - name:", i);
+    const step = t.slice(stepStart, t.indexOf("\n      - name:", i) > 0 ? t.indexOf("\n      - name:", i) : t.length);
+    assert.match(step, /if: always\(\) && runner\.arch == 'ARM64'/);
+    assert.match(step, /continue-on-error: true/);
+    assert.match(step, /timeout-minutes: 10/);
+    assert.match(step, /run bench_iq_repack_arm -- cargo test --locked native::kernels::neon::neon_repack_iq::tests::a77_iqn_bench_repack -- --ignored --exact --nocapture/);
+    assert.ok(!/secrets\.|actions\/cache|upload-artifact|BURITI_NEON_MODE|\n {8}env:/.test(step));
+    // the step before it is the bench_repack one
+    const prev = t.slice(t.lastIndexOf("      - name:", stepStart - 1), stepStart);
+    assert.ok(prev.includes("run bench_repack --"), "beside bench_repack");
+  }
+  assert.ok(!t.includes("bench_iq_repack_arm_legacy"));
+  // the module chain of the test path, as the source registers it (skipped where the source is not in this checkout)
+  const src = (f) => { const q = path.join(__dirname, "..", "src", "native", f); return fs.existsSync(q) ? fs.readFileSync(q, "utf8").replace(/\r\n/g, "\n") : null; };
+  const k = src("kernels.rs"), n = src("neon.rs"), r = src("neon_repack_iq.rs"), tt = src("neon_repack_iq_tests.rs");
+  if (k && n && r && tt) {
+    assert.match(k, /#\[path = "neon\.rs"\]\nmod neon;/);
+    assert.match(n, /#\[path = "neon_repack_iq\.rs"\]\n(?:#\[[^\n]*\]\n)*pub mod neon_repack_iq;/);
+    assert.match(r, /#\[path = "neon_repack_iq_tests\.rs"\]\nmod tests;/);
+    assert.match(tt, /#\[ignore\]\nfn a77_iqn_bench_repack\(\)/);
+  }
 });
 
 // ---- validate-helpme.yml (a68): the speed step is on by default and reaches the driver as a checked word, never as the text of the input

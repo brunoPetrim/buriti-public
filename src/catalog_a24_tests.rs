@@ -90,14 +90,15 @@ fn a24_nemotron_bolt_rows_are_pinned_experimental_and_open_licence() {
     assert!(!nc2 && !nc4, "OpenMDW 1.1 has no use restriction");
     for e in [e2, e4] {
         assert_eq!((e.license, e.provider, e.langs), ("OpenMDW 1.1", "NVIDIA", "34"), "{}", e.id);
-        assert!(!e.native && !e.thinking && !e.coding && !e.embedding && !e.rerank && !e.translation, "{}", e.id);
+        // a77 (0.9.14): the thinking switch of the Gemma 4 template exists in the own engine (text chat, off unless asked)
+        assert!(!e.native && e.thinking && !e.coding && !e.embedding && !e.rerank && !e.translation, "{}", e.id);
         assert!(parts_for(e.id).is_none() && mmproj_for(e.id).is_none(), "{}: one plain text file", e.id);
         // experimental = tried first in the own engine; the first comparison with llama.cpp (2026-12-20) shows differences above the usual range and there is no float file to judge them
         let listed = NATIVE_EXPERIMENTAL.contains(&e.id) && plant() != 6;
         assert!(listed && native_state(e) == "experimental", "{}", e.id);
         // only the E2B file was compared with llama.cpp (2026-12-20); the E4B text still says nobody did
         let compared = if e.id.ends_with("e2b") { "first comparison with llama.cpp" } else { "nobody has compared" };
-        for needle in ["EXPERIMENTAL", "OpenMDW 1.1", "Gemma 4", "Apache 2.0", compared, "enable_thinking", "34 languages", "Chinese"] {
+        for needle in ["EXPERIMENTAL", "OpenMDW 1.1", "Gemma 4", "Apache 2.0", compared, "enable_thinking", "off unless you switch it on", "text chat only", "34 languages", "Chinese"] {
             assert!(e.desc.contains(needle), "{}: desc misses {needle}", e.id);
         }
         // the 'Nos ajude' list offers only verified (native) models below the size cut, so these are not offered there

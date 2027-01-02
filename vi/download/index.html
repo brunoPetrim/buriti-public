@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Bằng chứng nguồn gốc (từ phiên bản 0.9.10)</h3>
     <p data-i18n="d849bce5">Mã kiểm tra cho biết tệp tải xuống còn nguyên vẹn; nó không cho biết ai đã build tệp. Từ phiên bản 0.9.10, mỗi tệp đã phát hành còn mang một chứng thực tạo tác (artifact attestation) của GitHub (Sigstore, không lưu khóa nào), cho biết tệp được build bởi workflow phát hành của kho công khai. Bất kỳ ai có dòng lệnh GitHub đều có thể kiểm tra:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti thực hiện cùng phép xác minh đó bằng mã của chính mình trước khi tự thay thế trong một lần cập nhật. Đây không phải là chữ ký Windows hay Apple: SmartScreen và Gatekeeper vẫn cảnh báo ở lần khởi động đầu tiên. Cho đến khi 0.9.10 được phát hành, chưa có chứng thực nào của một tệp Buriti, nên lệnh này thất bại với các tệp của những phiên bản cũ hơn.</p>
+    <p data-i18n="3f25369e">Buriti thực hiện cùng phép xác minh đó bằng mã của chính mình trước khi tự thay thế trong một lần cập nhật. Đây không phải là chữ ký Windows hay Apple: SmartScreen và Gatekeeper vẫn cảnh báo ở lần khởi động đầu tiên. Các tệp phát hành trước 0.9.10 không có chứng thực, nên lệnh này thất bại với chúng.</p>
   </div>
 </section>
 

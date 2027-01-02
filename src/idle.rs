@@ -331,12 +331,14 @@ struct Cached {
     tools: crate::tools::ToolSupport,
     /// the thinking switch, the thinking limit and the typed translation of the loaded model
     thinks: (bool, bool, bool),
+    /// a77: the thinking of a request that does not name the switch (false for the Gemma 4 family)
+    think_default: bool,
 }
 
 impl Cached {
     /// What the page and the API ask about the model, kept while it is unloaded.
     fn of(e: &dyn Engine) -> Cached {
-        Cached { vision: e.vision(), audio: e.audio(), tools: e.tool_support(), thinks: if plant_a67() == 2 { Default::default() } else { thinks(e) } }
+        Cached { vision: e.vision(), audio: e.audio(), tools: e.tool_support(), thinks: if plant_a67() == 2 { Default::default() } else { thinks(e) }, think_default: e.thinking_default() }
     }
 }
 
@@ -982,6 +984,13 @@ impl Engine for IdleEngine {
 
     fn thinking_limit(&self) -> bool {
         self.thinks().1
+    }
+
+    fn thinking_default(&self) -> bool {
+        if let Some(c) = &self.core.st().sleeping {
+            return c.think_default;
+        }
+        self.core.inner.thinking_default()
     }
 
     fn typed_translation(&self) -> bool {

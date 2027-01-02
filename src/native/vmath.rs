@@ -442,6 +442,16 @@ pub fn attend_group_capped(
                 // SAFETY: `wide` answers only on a processor with AVX2 and AVX-512; the bounds were checked above.
                 return unsafe { attend_block_avx2(q, group * hd, &mut [&mut *out], &[(0, pos)], kc, vc, g, group, hd, kv_dim, scale, cap, pos + 1, scores, Some(w)) };
             }
+            // a77 (`BURITI_ATTN_DECODE_TILED=1`, diagnosis, off by default until measured): the same block of one token with the
+            // 256-bit loops. `attend_group_avx2` below reads and converts every V row again for each pass of its weighted sum; the
+            // tiled kernel converts each K and V tile once. Same bits (tests `attn_block_equals_the_per_token_kernel_bit_for_bit` and
+            // `a77_dec_tiled_one_token_attention_equals_the_old_kernel`). Like `wide()`, not with a planted defect of the block kernel.
+            if super::a77_dec::switches().attn_tiled && a30_plant() == 0 {
+                #[cfg(test)]
+                super::a77_dec::TILED_CALLS.with(|c| c.set(c.get() + 1));
+                // SAFETY: AVX2, FMA and F16C were confirmed, `hd` is a non-zero multiple of 8 within `MAX_HEAD_DIM`, the bounds were checked above.
+                return unsafe { attend_block_avx2(q, group * hd, &mut [&mut *out], &[(0, pos)], kc, vc, g, group, hd, kv_dim, scale, cap, pos + 1, scores, None) };
+            }
         }
         if has_avx2() && hd % 8 == 0 {
             // SAFETY: só chamamos depois de confirmar AVX2, FMA e F16C; os limites foram conferidos acima.

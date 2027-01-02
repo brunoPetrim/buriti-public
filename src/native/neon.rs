@@ -28,6 +28,11 @@ pub use neon_ik::{is_iq_format, iq_formats_ok, iq_mode_in_use, route_planted, IQ
 #[cfg(test)]
 pub use neon_ik::iq_row;
 
+// NEON kernels (sdot / smmla) of the REPACKED IQ layout of `repack_iq.rs` (round a77; its own switch and self-test: `neon_repack_iq::enabled`).
+#[path = "neon_repack_iq.rs"]
+#[allow(dead_code)]
+pub mod neon_repack_iq;
+
 // NEON kernel of Q2_0 (its own self-test and switch: `neon_q2::active`).
 #[path = "neon_q2.rs"]
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]

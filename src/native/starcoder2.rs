@@ -253,6 +253,10 @@ impl Model {
         let mut ac = ActCache::default();
         dequant_row(self.embd.dtype, self.embd.row(mm, token as usize), &mut s.x);
         let scale = if planted(10) { 1.0 / hd as f32 } else { 1.0 / (hd as f32).sqrt() };
+        // a77: the (sin, cos) pairs of this position once per token instead of once per head of every layer: the same `rope_sin_cos` products
+        // and the same `rot_pair` as `rope` (`a77_dec::RopeOnce`), so the same bits; `BURITI_ROPE_PER_HEAD=1` is the old route
+        let mut rope_once = crate::native::a77_dec::RopeOnce::new();
+        let table: Option<&[(f32, f32)]> = if crate::native::a77_dec::switches().rope_per_head { None } else { Some(rope_once.get(pos, &self.inv_freq, 1.0)) };
 
         for (li, l) in sc.layers.iter().enumerate() {
             // ---- atenção
@@ -265,10 +269,16 @@ impl Model {
             add_bias(11, &mut s.kk, &l.bk);
             add_bias(12, &mut s.vv, &l.bv);
             for h in 0..n_head {
-                rope(&mut s.q[h * hd..(h + 1) * hd], pos, &self.inv_freq, rope_norm_flag(), 1.0);
+                match table {
+                    Some(cs) => rope_cs(&mut s.q[h * hd..(h + 1) * hd], cs, rope_norm_flag()),
+                    None => rope(&mut s.q[h * hd..(h + 1) * hd], pos, &self.inv_freq, rope_norm_flag(), 1.0),
+                }
             }
             for h in 0..n_kv {
-                rope(&mut s.kk[h * hd..(h + 1) * hd], pos, &self.inv_freq, rope_norm_flag(), 1.0);
+                match table {
+                    Some(cs) => rope_cs(&mut s.kk[h * hd..(h + 1) * hd], cs, rope_norm_flag()),
+                    None => rope(&mut s.kk[h * hd..(h + 1) * hd], pos, &self.inv_freq, rope_norm_flag(), 1.0),
+                }
             }
             if s.q8 {
                 quantize_row(&s.kk, &mut s.kq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);

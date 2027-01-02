@@ -141,7 +141,7 @@ function trimDims(d) {
  */
 function compareTensors(a, b, { chunk = 4 << 20, firstN = 8 } = {}) {
   const mapB = new Map(b.header.tensors.map((t) => [t.name, t]));
-  const out = { tensors_ours: a.header.tensors.length, tensors_reference: b.header.tensors.length, compared: 0, equal: 0, different: [], missing_in_ours: [], missing_in_reference: [], types: {} };
+  const out = { tensors_ours: a.header.tensors.length, tensors_reference: b.header.tensors.length, compared: 0, equal: 0, different: [], missing_in_ours: [], missing_in_reference: [], types: {}, by_type: {}, header_differs: 0 };
   for (const ta of a.header.tensors) {
     const tb = mapB.get(ta.name);
     if (!tb) { if (!plant(3)) out.missing_in_reference.push(ta.name); continue; }
@@ -149,7 +149,10 @@ function compareTensors(a, b, { chunk = 4 << 20, firstN = 8 } = {}) {
     out.compared++;
     const tn = typeName(tb.type);
     out.types[tn] = (out.types[tn] || 0) + 1;
-    let why = null, blocksDiff = 0, firstByte = -1;
+    // per reference tensor type: how many tensors and blocks were compared byte by byte and how many differ (for diffShareLine)
+    const bt = (out.by_type[tn] = out.by_type[tn] || { tensors: 0, tensors_different: 0, blocks: 0, blocks_different: 0, header_differs: 0 });
+    bt.tensors++;
+    let why = null, blocksDiff = 0, firstByte = -1, headerDiffers = false;
     if (ta.type !== tb.type && !plant(2)) why = `type ${typeName(ta.type)} against ${tn}`;
     else if (JSON.stringify(trimDims(ta.dims)) !== JSON.stringify(trimDims(tb.dims))) why = `shape [${ta.dims}] against [${tb.dims}]`;
     else if (ta.bytes !== tb.bytes) why = `${ta.bytes} bytes against ${tb.bytes}`;
@@ -168,6 +171,9 @@ function compareTensors(a, b, { chunk = 4 << 20, firstN = 8 } = {}) {
       }
       if (!why && blocksDiff) why = `${blocksDiff} of ${Math.ceil(ta.bytes / blk)} ${ta.block ? "blocks" : "bytes"} differ, the first at byte ${firstByte}`;
     }
+    if (why !== null && blocksDiff === 0) headerDiffers = true; // type, shape or size differs (or the file ended): not a difference of block bytes
+    if (why !== null) { bt.tensors_different++; if (headerDiffers) { bt.header_differs++; out.header_differs++; } }
+    if (!headerDiffers) { bt.blocks += Math.ceil(ta.bytes / (ta.block || 1)); bt.blocks_different += blocksDiff; }
     if (why === null) out.equal++;
     else if (out.different.length < firstN) out.different.push({ name: ta.name, type: tn, why });
     else out.more_different = (out.more_different || 0) + 1;
@@ -186,6 +192,19 @@ function cmpLine(c) {
   if (c.missing_in_reference.length) s += `; ${c.missing_in_reference.length} tensors only in ours (${c.missing_in_reference.slice(0, 3).join(", ")})`;
   if (c.different.length) s += "; first differing: " + c.different.slice(0, 4).map((d) => `${d.name} [${d.type}: ${d.why}]`).join("; ") + (c.n_different > 4 ? `; and ${c.n_different - 4} more` : "");
   return s;
+}
+
+/**
+ * For a comparison with differing tensors: are type, shape and size equal everywhere and only block bytes differ, and which share of the
+ * blocks differs, per reference tensor type. Null when nothing differs (or for a result written before these counts existed).
+ */
+function diffShareLine(c) {
+  if (!c || !c.by_type || !(c.n_different > 0)) return null;
+  const pct = (a, b) => (b > 0 ? (a / b >= 0.0001 || a === 0 ? ((100 * a) / b).toFixed(2) : "under 0.01") + "%" : "-");
+  const kinds = Object.entries(c.by_type).filter(([, v]) => v.tensors_different > 0).sort((x, y) => y[1].blocks_different - x[1].blocks_different);
+  const head = c.header_differs ? `${c.header_differs} of the ${c.n_different} differing tensors differ in type, shape or size (not only in block bytes)` : `type, shape and size are equal in all ${c.n_different} differing tensors: only block bytes differ`;
+  const shares = kinds.map(([k, v]) => v.blocks === 0 ? `${k} no block compared (${v.header_differs} tensor(s) differ in type, shape or size)` : `${k} ${pct(v.blocks_different, v.blocks)} of its blocks (${v.blocks_different} of ${v.blocks}, in ${v.tensors_different - v.header_differs} of ${v.tensors} tensors${v.header_differs ? "; " + v.header_differs + " more differ in type, shape or size" : ""})`);
+  return `${head}; share of differing blocks by reference tensor type: ${shares.join("; ")}`;
 }
 
 /** What the two forced orders say about this system's qsort, for one type. `runs`: { default, stable, msvc } -> comparison or null. */
@@ -209,6 +228,8 @@ function render(R) {
       const o = t.ours[mode];
       const tag = !o.ok ? "ERROR" : o.cmp.identical ? "SAME " : "DIFF ";
       L.push(`${tag} ${t.type}${mode === "default" ? "" : " [BURITI_IQ1_QSORT=" + mode + "]"}: ${o.ok ? cmpLine(o.cmp) : o.error}${o.ok && o.cmp.types ? " (reference tensor types: " + Object.entries(o.cmp.types).map(([k, v]) => k + " " + v).join(", ") + ")" : ""}`);
+      const share = o.ok && !o.cmp.identical ? diffShareLine(o.cmp) : null;
+      if (share) L.push(`DIFFWHERE ${t.type}${mode === "default" ? "" : " [BURITI_IQ1_QSORT=" + mode + "]"}: ${share}`);
     }
     if (t.qsort) L.push(`QSORT ${t.type}: ${t.qsort.text}`);
   }
@@ -225,7 +246,39 @@ function allDefaultSame(R) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const argv = process.argv.slice(2);
 const arg = (n, d) => { const i = argv.indexOf("--" + n); return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : d; };
-function notice(kind, title, text) { console.log(`::${kind} title=quantize ${title}::` + String(text).replace(/%/g, "%25").replace(/\r?\n/g, "%0A").slice(0, 3500)); }
+const NOTICE_MAX = 3500; // a notice is cut there (and the reader of the annotations shows no more)
+const escNotice = (s) => String(s).replace(/%/g, "%25").replace(/\r?\n/g, "%0A");
+function notice(kind, title, text) { console.log(`::${kind} title=quantize ${title}::` + escNotice(text).slice(0, NOTICE_MAX)); }
+/**
+ * The notices of a list of report lines: whole lines only, as many notices as it takes, none above the limit ("<title>, report N of M").
+ * Lines of the same type stay together when they fit (a line that starts with a tag and a type name: "DIFF  IQ1_M ...", "QSORT IQ1_M: ...").
+ * A single line above the limit is cut at the limit and says so at its end; nothing else is ever dropped.
+ */
+function splitNotices(lines, max = NOTICE_MAX - 100) {
+  const typeOf = (l) => { const m = /^[A-Z]+\s+([A-Z0-9_]+)\b/.exec(l); return m && KNOWN_TYPES.includes(m[1]) ? m[1] : null; };
+  const groups = [];
+  for (const l of lines) {
+    const ty = typeOf(l), g = groups[groups.length - 1];
+    if (ty && g && g.type === ty) g.lines.push(l); else groups.push({ type: ty, lines: [l] });
+  }
+  const size = (ls) => escNotice(ls.join("\n")).length;
+  const fit = (l) => { if (size([l]) <= max) return l; const mark = " [line cut: the full line is in the job log]"; let s = l; while (size([s + mark]) > max) s = s.slice(0, Math.max(0, s.length - 50)); return s + mark; };
+  const out = [];
+  let cur = [];
+  const flush = () => { if (cur.length) { out.push(cur); cur = []; } };
+  for (const g of groups) {
+    const ls = g.lines.map(fit);
+    if (size([...cur, ...ls]) <= max) { cur.push(...ls); continue; }
+    flush();
+    for (const l of ls) { if (cur.length && size([...cur, l]) > max) flush(); cur.push(l); }
+  }
+  flush();
+  return out.map((ls) => ls.join("\n"));
+}
+function notices(kind, title, lines) {
+  const parts = splitNotices(lines);
+  parts.forEach((p, i) => notice(kind, parts.length > 1 ? `${title}, report ${i + 1} of ${parts.length}` : title, p));
+}
 const log = (m) => console.log(`[ci-quantize ${new Date().toISOString().slice(11, 19)}] ${m}`);
 
 /** Opens a GGUF file: the header (read in growing pieces) and a positional reader. */
@@ -424,10 +477,11 @@ function summary() {
   const lines = render(R), ok = allDefaultSame(R);
   lines.push(ok ? "VERDICT: every default output of Buriti is byte-identical to this system's llama-quantize" : "VERDICT: at least one default output differs, was not made, or has no reference (lines DIFF, ERROR, NOREF)");
   console.log(["=== QUANTIZE-COMPARE BEGIN ===", ...lines, "=== QUANTIZE-COMPARE END ==="].join("\n"));
-  // two notices when the text is long: a notice is cut at 3500 characters
+  // a notice is cut at 3500 characters: the lines go out in as many notices as it takes, none cut (the lines of IQ1_M and the default line
+  // of IQ1_S were lost that way in the first reports, 2027-01-02). The verdict goes first, then every line in the order of the report.
   const head = lines.filter((l) => /^(system|RUN ERROR|QSORT|VERDICT|NOREF|ERROR|DIFF)/.test(l)), rest = lines.filter((l) => /^SAME/.test(l));
-  notice(ok ? "notice" : "error", "comparison", head.join("\n"));
-  if (rest.length) notice("notice", "identical types", rest.map((l) => l.replace(/ \(reference tensor types:.*$/, "")).join("\n"));
+  notices(ok ? "notice" : "error", "comparison", [head[head.length - 1], ...head.slice(0, -1)]);
+  if (rest.length) notices("notice", "identical types", rest.map((l) => l.replace(/ \(reference tensor types:.*$/, "")));
   if (!ok) process.exit(1);
 }
 
@@ -454,4 +508,4 @@ if (require.main === module) {
   })().catch((e) => { notice("error", String(part), String(e.message || e)); console.error(String(e.stack || e)); process.exit(1); });
 }
 
-module.exports = { KNOWN_TYPES, DEFAULT_TYPES, QSORT_TYPES, ANSWER_TYPES, MODEL, GGML, planTypes, modesFor, matrix, parseGguf, compareTensors, trimDims, cmpLine, qsortVerdict, render, allDefaultSame, checkQuantizeBinary, runLlamaQuantize, openGguf, compareFiles };
+module.exports = { diffShareLine, splitNotices, NOTICE_MAX, KNOWN_TYPES, DEFAULT_TYPES, QSORT_TYPES, ANSWER_TYPES, MODEL, GGML, planTypes, modesFor, matrix, parseGguf, compareTensors, trimDims, cmpLine, qsortVerdict, render, allDefaultSame, checkQuantizeBinary, runLlamaQuantize, openGguf, compareFiles };

@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Dowód pochodzenia (od wersji 0.9.10)</h3>
     <p data-i18n="d849bce5">Suma kontrolna mówi, że pobrany plik jest nienaruszony; nie mówi, kto zbudował plik. Od wersji 0.9.10 każdy opublikowany plik ma też atestację artefaktu GitHub (Sigstore, bez przechowywanego klucza), która mówi, że plik został zbudowany przez workflow publikacji publicznego repozytorium. Każdy, kto ma wiersz poleceń GitHub, może to sprawdzić:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti wykonuje tę samą weryfikację własnym kodem, zanim sam się zastąpi podczas aktualizacji. To nie jest podpis Windows ani Apple: SmartScreen i Gatekeeper nadal ostrzegają przy pierwszym uruchomieniu. Dopóki 0.9.10 nie zostanie opublikowana, nie istnieje jeszcze żadna atestacja pliku Buriti, więc polecenie kończy się błędem dla plików starszych wersji.</p>
+    <p data-i18n="3f25369e">Buriti wykonuje tę samą weryfikację własnym kodem, zanim sam się zastąpi podczas aktualizacji. To nie jest podpis Windows ani Apple: SmartScreen i Gatekeeper nadal ostrzegają przy pierwszym uruchomieniu. Pliki opublikowane przed 0.9.10 nie mają atestacji, więc dla nich polecenie kończy się błędem.</p>
   </div>
 </section>
 

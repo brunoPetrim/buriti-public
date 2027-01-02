@@ -79,7 +79,8 @@ const FAMILIES = [
   { id: "codegemma-2b", family: "CodeGemma 2B (gemma, the first Gemma: 8 query heads on 1 KV head)", def: false },
   { id: "phi-4-mini", family: "Phi-4-mini", def: true },
   { id: "aion-1.0-2.3b", family: "Aion 1.0 Instruct 2.3B (aion: the Qwen3 layer with sliding and full layers)", def: false },
-  // round a76: six architectures written from the llama.cpp source, experimental (synthetic models only, never compared on the real file, no recorded answer yet)
+  // round a76: six architectures written from the llama.cpp source. Since 0.9.14 Spark-X2.5, K2-Horizon, Quark and Maple are verified (compared with
+  // llama.cpp on the real files); Spark-X2.5 (both), K2-Horizon and Quark have a recorded answer since then, Mimir and Maple have none
   { id: "spark-x2.5-1.7b", family: "Spark-X2.5 1.7B (spark2_5: a gate per attention head, sliding and full layers with two rotary plans, exact GELU)", def: false },
   { id: "spark-x2.5-4b", family: "Spark-X2.5 4B (spark2_5, 36 layers; 2.6 GB)", def: false },
   { id: "k2-horizon-3.7b", family: "K2-Horizon 3.7B (k2-horizon: a dense layer with a group RMS norm; 3.2 GB: tight on the 7 GB macOS machine, as OLMoE)", def: false },

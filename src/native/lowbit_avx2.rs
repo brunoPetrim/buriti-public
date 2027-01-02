@@ -9,7 +9,7 @@
 use std::arch::x86_64::*;
 
 use super::super::kernels::Act;
-use super::{dims, KPQ2, KQ1, KQ2, PTQ_D, PTQ_QS, Q1_D, Q1_QS, Q2_D, Q2_QS, TQ1_BYTES, TQ1_D, TQ2_BYTES, TQ2_D};
+use super::{dims, plant_t16, KPQ2, KQ1, KQ2, PTQ_D, PTQ_QS, Q1_D, Q1_QS, Q2_D, Q2_QS, TQ1_BYTES, TQ1_D, TQ2_BYTES, TQ2_D};
 
 /// Test-only planted defect (`BURITI_PLANT_A57_LBAVX=<n>`, ids 1 to 13); always 0 outside tests.
 #[inline(always)]
@@ -275,6 +275,149 @@ pub(super) unsafe fn dot_tq<const N: usize>(two: bool, row: &[u8], a: [&Act; N])
         accumulate::<N, 4>(&c0, dw, &a, i * 8, &mut acc, pl);
         // planted 13: the second half multiplies the activation groups of the first
         accumulate::<N, 4>(&c1, dw, &a, if pl == 13 { i * 8 } else { i * 8 + 4 }, &mut acc, pl);
+    }
+    let mut all = [0f32; 8];
+    _mm_storeu_ps(all.as_mut_ptr(), acc[0]);
+    _mm_storeu_ps(all.as_mut_ptr().add(4), acc[1]);
+    std::array::from_fn(|k| all[k])
+}
+
+// ---- TQ1_0 and TQ2_0 with the 16-bit activation (a77; the order of the sums and the bound: the TQ section of `lowbit.rs`) ----
+// Planted defects of this part: `BURITI_PLANT_A77_TQ16` ids 6 and 7 (and 1, the levels the caller passes to `quantize16`); the decoders
+// above keep their own (`BURITI_PLANT_A57_LBAVX` 10 to 12).
+
+/// `lowbit::quantize16_scalar` in vectors: per block of 32 the largest magnitude, the scale `amax / levels`, and the values
+/// `x * (levels / amax)` rounded to the nearest even (`cvtps_epi32`, default rounding mode) and packed to i16. The scale arithmetic is the
+/// scalar one, so the values and the scales are bit-identical to the scalar code. `levels` is 32767 (a planted test passes 127).
+///
+/// # Safety
+/// The CPU must have AVX2.
+#[target_feature(enable = "avx2,fma,f16c")]
+pub(super) unsafe fn quantize16(x: &[f32], q: &mut [i16], d: &mut Vec<f32>, levels: f32) {
+    let sign = _mm256_set1_ps(-0.0);
+    // the scalar code clamps to +-levels; a product never reaches 32767.5, so only the pack's -32768 has to be kept out
+    let floor = _mm256_set1_epi16(-32767);
+    for (xb, qb) in x.chunks_exact(32).zip(q.chunks_exact_mut(32)) {
+        let p = xb.as_ptr();
+        let (x0, x1, x2, x3) = (_mm256_loadu_ps(p), _mm256_loadu_ps(p.add(8)), _mm256_loadu_ps(p.add(16)), _mm256_loadu_ps(p.add(24)));
+        let m = _mm256_max_ps(_mm256_max_ps(_mm256_andnot_ps(sign, x0), _mm256_andnot_ps(sign, x1)), _mm256_max_ps(_mm256_andnot_ps(sign, x2), _mm256_andnot_ps(sign, x3)));
+        let m4 = _mm_max_ps(_mm256_castps256_ps128(m), _mm256_extractf128_ps::<1>(m));
+        let m4 = _mm_max_ps(m4, _mm_movehl_ps(m4, m4));
+        let m4 = _mm_max_ss(m4, _mm_shuffle_ps::<1>(m4, m4));
+        let amax = _mm_cvtss_f32(m4);
+        let id = levels / amax;
+        let id = if id.is_finite() { id } else { 0.0 };
+        d.push(amax / levels);
+        let idv = _mm256_set1_ps(id);
+        let i0 = _mm256_cvtps_epi32(_mm256_mul_ps(x0, idv));
+        let i1 = _mm256_cvtps_epi32(_mm256_mul_ps(x1, idv));
+        let i2 = _mm256_cvtps_epi32(_mm256_mul_ps(x2, idv));
+        let i3 = _mm256_cvtps_epi32(_mm256_mul_ps(x3, idv));
+        // `packs` works per 128-bit lane (i0.lo, i1.lo | i0.hi, i1.hi): the permutation puts the quarters back in order
+        let a = _mm256_max_epi16(_mm256_permute4x64_epi64::<0xD8>(_mm256_packs_epi32(i0, i1)), floor);
+        let b = _mm256_max_epi16(_mm256_permute4x64_epi64::<0xD8>(_mm256_packs_epi32(i2, i3)), floor);
+        let o = qb.as_mut_ptr() as *mut __m256i;
+        _mm256_storeu_si256(o, a);
+        _mm256_storeu_si256(o.add(1), b);
+    }
+}
+
+/// The 32 codes 0..3 of a group as weights -1..2 in i16: the low 16 and the high 16.
+#[inline(always)]
+unsafe fn widen(c: __m256i, p6: bool) -> (__m256i, __m256i) {
+    let one = _mm256_set1_epi16(1);
+    let lo = _mm256_castsi256_si128(c);
+    // planted 6: the high half of the group reads the codes of the low half
+    let hi = if p6 { lo } else { _mm256_extracti128_si256::<1>(c) };
+    (_mm256_sub_epi16(_mm256_cvtepu8_epi16(lo), one), _mm256_sub_epi16(_mm256_cvtepu8_epi16(hi), one))
+}
+
+/// The eight products `(dw * dx[g]) * sum[g]` of one block of weights (`w`: 16 vectors of 16 weights, group after group) and the eight
+/// activation groups at `gi`, group `g` in lane `g`.
+/// Bound: a `madd` lane is two products, at most 2 * 2 * 32767; a group is 16 of them, at most 32 * 2 * 32767 = 2_097_088 in i32 (exact,
+/// and exact again as f32: below 2^24).
+#[inline(always)]
+unsafe fn products16(w: &[__m256i; 16], dw: __m256, a: &Act, gi: usize, p7: bool) -> __m256 {
+    let x = a.bsums.as_ptr().add(gi * 32) as *const __m256i;
+    macro_rules! m {
+        ($g:expr) => {
+            _mm256_add_epi32(_mm256_madd_epi16(w[2 * $g], _mm256_loadu_si256(x.add(2 * $g))), _mm256_madd_epi16(w[2 * $g + 1], _mm256_loadu_si256(x.add(2 * $g + 1))))
+        };
+    }
+    // hadd twice: each 128-bit lane holds the half sums of four groups; low lane + high lane = the four sums
+    let u = _mm256_hadd_epi32(_mm256_hadd_epi32(m!(0), m!(1)), _mm256_hadd_epi32(m!(2), m!(3)));
+    let v = _mm256_hadd_epi32(_mm256_hadd_epi32(m!(4), m!(5)), _mm256_hadd_epi32(m!(6), m!(7)));
+    let s03 = _mm_add_epi32(_mm256_castsi256_si128(u), _mm256_extracti128_si256::<1>(u));
+    let s47 = _mm_add_epi32(_mm256_castsi256_si128(v), _mm256_extracti128_si256::<1>(v));
+    // planted 7: the sums of the two halves of the block change places
+    let s = if p7 { _mm256_set_m128i(s03, s47) } else { _mm256_set_m128i(s47, s03) };
+    let dx = _mm256_loadu_ps(a.d.as_ptr().add(gi));
+    _mm256_mul_ps(_mm256_mul_ps(dw, dx), _mm256_cvtepi32_ps(s))
+}
+
+/// One row of `TQ1_0` (`two` false) or `TQ2_0` weights times `N` (1, 4 or 8) 16-bit activations (`Act::new_tq`: the values are in
+/// `bsums`), bit-identical to `dot_tq16_k` of `lowbit.rs`: the weights of a block are decoded and widened once, every activation gets its
+/// eight exact group sums, and the float accumulator of an activation takes the eight products one after the other, in group order.
+///
+/// # Safety
+/// The CPU must have AVX2 and F16C.
+#[inline(always)]
+pub(super) unsafe fn dot_tq16<const N: usize>(two: bool, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    const { assert!(N == 1 || N == 4 || N == 8) };
+    let bb = if two { TQ2_BYTES } else { TQ1_BYTES };
+    let nb = row.len() / bb;
+    for x in &a {
+        assert!(x.q.is_empty(), "the 16-bit kernel of TQ got an 8-bit activation");
+        assert!(x.bsums.len() >= nb * 256 && x.d.len() >= nb * 8, "the activation is shorter than the row");
+    }
+    let pl = plant();
+    let (p6, p7) = (plant_t16(6), plant_t16(7));
+    let mut acc = [_mm_setzero_ps(); 2];
+    let p = row.as_ptr();
+    for i in 0..nb {
+        let b = p.add(i * bb);
+        let (c, d) = if two {
+            let (c0, c1) = (codes_tq2(b, pl), codes_tq2(b.add(32), pl));
+            ([c0[0], c0[1], c0[2], c0[3], c1[0], c1[1], c1[2], c1[3]], scale_at(b.add(TQ2_D)))
+        } else {
+            (codes_tq1(b, pl), scale_at(b.add(TQ1_D)))
+        };
+        let mut w = [_mm256_setzero_si256(); 16];
+        for g in 0..8 {
+            let (lo, hi) = widen(c[g], p6);
+            w[2 * g] = lo;
+            w[2 * g + 1] = hi;
+        }
+        let dw = _mm256_set1_ps(d);
+        let gi = i * 8;
+        if N == 1 {
+            let pr = products16(&w, dw, a[0], gi, p7);
+            let (lo, hi) = (_mm256_castps256_ps128(pr), _mm256_extractf128_ps::<1>(pr));
+            let mut s = _mm_add_ss(acc[0], lo);
+            s = _mm_add_ss(s, _mm_shuffle_ps::<1>(lo, lo));
+            s = _mm_add_ss(s, _mm_movehl_ps(lo, lo));
+            s = _mm_add_ss(s, _mm_shuffle_ps::<3>(lo, lo));
+            s = _mm_add_ss(s, hi);
+            s = _mm_add_ss(s, _mm_shuffle_ps::<1>(hi, hi));
+            s = _mm_add_ss(s, _mm_movehl_ps(hi, hi));
+            s = _mm_add_ss(s, _mm_shuffle_ps::<3>(hi, hi));
+            acc[0] = s;
+        } else {
+            for h in 0..N / 4 {
+                let p0 = products16(&w, dw, a[h * 4], gi, p7);
+                let p1 = products16(&w, dw, a[h * 4 + 1], gi, p7);
+                let p2 = products16(&w, dw, a[h * 4 + 2], gi, p7);
+                let p3 = products16(&w, dw, a[h * 4 + 3], gi, p7);
+                // groups 0..3: after the transpose, vector `g` holds group `g` of the four activations
+                let (mut g0, mut g1, mut g2, mut g3) = (_mm256_castps256_ps128(p0), _mm256_castps256_ps128(p1), _mm256_castps256_ps128(p2), _mm256_castps256_ps128(p3));
+                _MM_TRANSPOSE4_PS(&mut g0, &mut g1, &mut g2, &mut g3);
+                let s = _mm_add_ps(_mm_add_ps(_mm_add_ps(_mm_add_ps(acc[h], g0), g1), g2), g3);
+                // groups 4..7
+                let (mut g4, mut g5, mut g6, mut g7) = (_mm256_extractf128_ps::<1>(p0), _mm256_extractf128_ps::<1>(p1), _mm256_extractf128_ps::<1>(p2), _mm256_extractf128_ps::<1>(p3));
+                _MM_TRANSPOSE4_PS(&mut g4, &mut g5, &mut g6, &mut g7);
+                acc[h] = _mm_add_ps(_mm_add_ps(_mm_add_ps(_mm_add_ps(s, g4), g5), g6), g7);
+            }
+        }
     }
     let mut all = [0f32; 8];
     _mm_storeu_ps(all.as_mut_ptr(), acc[0]);

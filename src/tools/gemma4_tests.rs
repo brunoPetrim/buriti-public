@@ -240,6 +240,34 @@ fn history(messages: serde_json::Value, tools: &[&str]) -> Result<Vec<(String, S
     render(&messages, &ts).map(|v| v.into_iter().map(|m| (m.role, unmark(&m.content))).collect())
 }
 
+/// a77: an earlier assistant turn that went through this renderer loses its stored reasoning, in the spelling of the program (`<think>`) as in the
+/// one of the template (`<|channel>`); a block that never closed drops the rest. `BURITI_PLANT_A77_G4T=6`: the `<think>` block is sent back.
+#[test]
+fn a77_g4t_tools_history_drops_the_stored_thinking() {
+    let turn = |answer: &str| {
+        let msgs = json!([{"role":"user","content":"a"}, {"role":"assistant","content":answer}, {"role":"user","content":"b"}]);
+        let h = history(msgs, &[WEATHER]).unwrap();
+        h.into_iter().find(|(role, _)| role == FRAG_ROLE).expect("the assistant turn is written by the renderer").1
+    };
+    let want = "<|turn>model\nanswer<turn|>\n";
+    assert_eq!(turn("answer"), want);
+    assert_eq!(turn("<think>why</think> answer "), want);
+    assert_eq!(turn("<think>\nwhy\n</think>\n\nanswer"), want);
+    assert_eq!(turn("<|channel>thought\nwhy<channel|>answer"), want, "the spelling of the template, as before");
+    assert_eq!(turn("<think>one</think>ans<|channel>thought\ntwo<channel|>wer"), want);
+    assert_eq!(turn("answer<think>cut short"), want, "a block that never closed drops the rest");
+    // with a call and its result in the same message: the text after the results, without the block
+    let msgs = json!([
+        {"role":"user","content":"go"},
+        {"role":"assistant","content":"<think>why</think>done","tool_calls":[{"id":"a","type":"function","function":{"name":"f","arguments":"{}"}}]},
+        {"role":"tool","tool_call_id":"a","content":"sun"},
+        {"role":"user","content":"b"}
+    ]);
+    let h = history(msgs, &[]).unwrap();
+    let frag = &h.iter().find(|(role, _)| role == FRAG_ROLE).unwrap().1;
+    assert!(frag.ends_with("<tool_response|>done<turn|>\n") && !frag.contains("think") && !frag.contains("why"), "{frag}");
+}
+
 #[test]
 fn history_numbers_and_names_follow_the_template() {
     let msgs = json!([

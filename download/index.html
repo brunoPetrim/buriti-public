@@ -157,7 +157,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Proof of origin (from version 0.9.10)</h3>
     <p data-i18n="d849bce5">The checksum says that the download is intact; it does not say who built the file. From version 0.9.10 each published file also carries a GitHub artifact attestation (Sigstore, with no stored key), which says that the file was built by the publishing workflow of the public repository. Anyone who has the GitHub command line can check it:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti makes the same verification with its own code before it replaces itself in an update. This is not a Windows or Apple signature: SmartScreen and Gatekeeper still warn on the first start. Until 0.9.10 is published no attestation of a Buriti file exists yet, so the command fails for the files of older versions.</p>
+    <p data-i18n="3f25369e">Buriti makes the same verification with its own code before it replaces itself in an update. This is not a Windows or Apple signature: SmartScreen and Gatekeeper still warn on the first start. Files published before 0.9.10 carry no attestation, so the command fails for them.</p>
   </div>
 </section>
 

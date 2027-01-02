@@ -57,8 +57,9 @@ pub struct Repacked {
     k32: Option<Kind32>,
     /// Q2_K / Q3_K (task k10, `repack_ik.rs`): results bit-identical to the original layout
     ik: Option<super::repack_ik::IkKind>,
-    /// The IQ formats (round a38, `repack_iq.rs`): results bit-identical to the original layout; adaptive (see the memory rule there)
-    iq: Option<super::repack_iq::IqKind>,
+    /// The IQ formats (round a38, `repack_iq.rs`): results bit-identical to the original layout; adaptive (see the memory rule there).
+    /// With the format goes the form the bytes were repacked in (round a77: the layout of the lanes and where the bias is).
+    iq: Option<(super::repack_iq::IqKind, super::repack_iq::IqForm)>,
     /// ARM64 (`kernels/neon_repack.rs`): Q4_K or Q6_K in the 8-row interleaved layout of that file, and the kernel flavor
     /// (`sdot` or `smmla`) chosen when the tensor was repacked. `None` everywhere on x86-64.
     #[cfg_attr(not(any(target_arch = "aarch64", test)), allow(dead_code))]
@@ -667,23 +668,28 @@ impl Repacked {
 
     /// IQ rows (`data` = the original rows, contiguous) repacked into groups of 8 rows (`repack_iq.rs`). `None` if the CPU lacks AVX2/FMA/F16C
     /// or the shape is not eligible (rows a multiple of 8, columns a multiple of 256). Does not read the switches or run the self-test (that
-    /// is `repack_iq::enabled_iq`, asked by the loader).
+    /// is `repack_iq::enabled_iq`, asked by the loader). The form is the one of this process (`repack_iq::default_form`).
     pub fn new_iq(kind: super::repack_iq::IqKind, data: &[u8], rows: usize, cols: usize) -> Option<Repacked> {
+        Self::new_iq_form(kind, super::repack_iq::default_form(), data, rows, cols)
+    }
+
+    /// `new_iq` in a given form (round a77): the tests and the benchmark hold several forms in one process.
+    pub fn new_iq_form(kind: super::repack_iq::IqKind, form: super::repack_iq::IqForm, data: &[u8], rows: usize, cols: usize) -> Option<Repacked> {
         if !cpu_ok() || !Self::eligible(rows, cols) {
             return None;
         }
         let nb = cols / QK;
         let row_bytes = nb * kind.src_block();
         assert!(data.len() >= rows * row_bytes);
-        let gb = nb * kind.bb(); // a multiple of 32
+        let gb = nb * kind.bb_form(form); // a multiple of 32
         let mut buf = vec![Chunk([0; 32]); rows / 8 * gb / 32];
         // SAFETY: same as `new`.
         let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, buf.len() * 32) };
         bytes.par_chunks_mut(gb).enumerate().for_each(|(g, out)| {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
-            super::repack_iq::repack_group_iq(kind, rws, nb, out);
+            super::repack_iq::repack_group_iq(kind, form, rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, iq: Some(kind), arm: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, iq: Some((kind, form)), arm: None })
     }
 
     /// Is this one of the IQ layouts (the matmul then uses the wide pass of 32 activations, `gemm_wide`)?
@@ -694,8 +700,8 @@ impl Repacked {
     /// 32 activations in one pass over group `g` of an IQ layout (the weights of each block are decoded once for all 32); `out[k][r]` is
     /// row `r` times activation `k`, bit-identical to four passes of `gemm::<8>`. Panics when the layout is not an IQ one.
     pub fn gemm_wide(&self, g: usize, a: [&Act; 32], out: &mut [[f32; 8]; 32]) {
-        let kind = self.iq.expect("gemm_wide needs an IQ layout");
-        self.gemm_iq::<32>(kind, g, a, out);
+        let (kind, form) = self.iq.expect("gemm_wide needs an IQ layout");
+        self.gemm_iq::<32>(kind, form, g, a, out);
         // planted defect 10: the last two slots of the pass are swapped
         if super::quant_ik::plant38(10) {
             out.swap(30, 31);
@@ -704,22 +710,23 @@ impl Repacked {
 
     /// The IQ product of group `g` (see `gemm`): same contract, the layout and kernel of `repack_iq.rs`.
     #[inline]
-    fn gemm_iq<const N: usize>(&self, kind: super::repack_iq::IqKind, g: usize, a: [&Act; N], out: &mut [[f32; 8]; N]) {
-        let gb = self.nb * kind.bb();
+    fn gemm_iq<const N: usize>(&self, kind: super::repack_iq::IqKind, form: super::repack_iq::IqForm, g: usize, a: [&Act; N], out: &mut [[f32; 8]; N]) {
+        let gb = self.nb * kind.bb_form(form);
         let w = &self.bytes()[g * gb..(g + 1) * gb]; // checks the group bounds
         for x in &a {
             assert!(x.q.len() >= self.nb * QK && x.d.len() >= self.nb, "activation too short");
             assert!(x.bsums.len() >= self.nb * 16, "activation without the sums of 16 (bsums)");
         }
         #[cfg(target_arch = "x86_64")]
-        // SAFETY: an IQ `Repacked` only exists if the CPU has AVX2, FMA and F16C (`new_iq`); `w` is a whole group of `nb` blocks and the
+        // SAFETY: an IQ `Repacked` only exists if the CPU has AVX2, FMA and F16C (`new_iq_form`); `w` is a whole group of `nb` blocks in the
+        // form it was repacked in (`form` is stored with it) and the
         // activations have at least `nb` blocks of q, d and bsums (checked above).
         unsafe {
-            super::repack_iq::x86::gemm_dispatch::<N>(kind, w.as_ptr(), self.nb, &a, out)
+            super::repack_iq::x86::gemm_dispatch::<N>(kind, form, w.as_ptr(), self.nb, &a, out)
         }
         #[cfg(not(target_arch = "x86_64"))]
         {
-            let _ = (w, out);
+            let _ = (w, out, form);
             unreachable!("an IQ Repacked does not exist outside x86-64")
         }
     }
@@ -859,8 +866,8 @@ impl Repacked {
         if let Some((kind, fl)) = self.arm {
             return self.gemm_arm::<N>(kind, fl, g, a, out);
         }
-        if let Some(kind) = self.iq {
-            return self.gemm_iq::<N>(kind, g, a, out);
+        if let Some((kind, form)) = self.iq {
+            return self.gemm_iq::<N>(kind, form, g, a, out);
         }
         let gb = self.nb * if let Some(k) = self.ik { k.bb() } else if self.q6 { BB6 } else if self.q5 { BB5 } else { BB };
         let w = &self.bytes()[g * gb..(g + 1) * gb]; // confere o limite do grupo

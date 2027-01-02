@@ -810,7 +810,8 @@ fn own_repack_factor(engine: EngineKind) -> f64 {
 }
 
 /// x86-64 only: the own engine repacks the IQ tensors into the interleaved layout of `native/repack_iq.rs` when the free RAM holds the model, the
-/// extra memory and a margin (`repack_iq::rule_allows`), and the repacked copy is 3% to 24% larger than the file bytes. The plan counts that growth
+/// extra memory and a margin (`repack_iq::rule_allows`), and the repacked copy is 3% to 24% larger than the file bytes in the default form (up to 30% in the opt-in forms of round a77,
+/// `BURITI_IQ_LANES=64` / `BURITI_IQ_UACT=1`). The plan counts that growth
 /// in the weights under the same rule, with the RAM the machine has available now; where the rule refuses (a small computer) the plain layout is
 /// used and nothing is added. Never for llama.cpp, never when the switch `BURITI_NO_REPACK_IQ` or `BURITI_NO_REPACK` is set or the CPU cannot run it.
 fn iq_extra_mb(arch: &Arch, engine: EngineKind, m: &Machine, w_mb: f64) -> f64 {

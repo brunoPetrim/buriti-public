@@ -23,6 +23,7 @@
 //! taken to start with `d` (as `Q4_0`, `Q8_0`) and `PTQ1_0` to end with it (as `TQ1_0`: `qs`, `qh`, `d`). The three offsets are
 //! the constants `*_D` below and the ignored test `real_file_layout_sanity` of `lowbit_tests.rs` checks them against a real file.
 //!
+//! (`TQ1_0` and `TQ2_0` multiply with a 16-bit activation since a77: their section below. What follows is about the other formats.)
 //! The activation of all three formats is the same int8 `Act` with blocks of 32 as `Q8_0` (the `vec_dot_type` of ggml is Q8_0),
 //! so one block of weights covers 4 (`Q1_0`, `PTQ1_0`) or 2 (`Q2_0`) activation blocks. The weights of a block are decoded once into
 //! int8 values (`decode`, shared by the float and the integer path) and the `N` activations of a call (1, 4 or 8) are multiplied
@@ -262,9 +263,23 @@ fn decode<const K: u8>(blk: &[u8], out: &mut [i8; 128]) {
 //   above (trit `n` of a byte `b` is `((b * 3^n mod 256) * 3) >> 8`). Elements 0..160 are trit `n` of byte `m` of the first 32 bytes at
 //   `n * 32 + m`; elements 160..240 are trit `n` of byte `32 + m` (16 bytes) at `160 + n * 16 + m`; elements 240..256 are trit `n` (0..4) of
 //   `qh[j]` at `240 + n * 4 + j`. The fifth trit of a `qh` byte is not used.
-// ggml multiplies both against a Q8_K activation (blocks of 256). This engine multiplies them like the other formats of this file: the int8
-// `Act` with blocks of 32, eight groups per block of weights, ONE float accumulator per activation and the same order of float operations
-// for 1, 4 and 8 activations and in the AVX2 kernel. ARM64 runs this Rust code (no NEON kernel yet).
+// ggml multiplies both against a Q8_K activation (blocks of 256). This engine walks them like the other formats of this file: activation
+// blocks of 32, eight groups per block of weights, ONE float accumulator per activation and the same order of float operations for 1, 4
+// and 8 activations and in the AVX2 kernel. ARM64 runs this Rust code (no NEON kernel of these two formats).
+//
+// The activation (a77). By default it has 16 BITS: `q16 = round_ties_even(x * 32767 / amax)` per block of 32, clamped to +-32767, scale
+// `amax / 32767` (`quantize16_scalar`; `Act::new_tq` of kernels.rs keeps the values in `Act::bsums` and leaves `Act::q` empty). A ternary
+// weight only adds, subtracts or skips an activation, so the wider activation costs no multiplication, and its rounding (a relative step of
+// 1/32767 instead of 1/127) stops being a source of error: a model whose big matrices are all ternary (Maple) was unstable with the 8-bit
+// one. The price is twice the activation bytes read per row. The kernels: `dot_tq16_k` here and `dot_tq16` of lowbit_avx2.rs.
+//   order of the sums, the same in every path: per block of weights `i`, per group `g` (0..8), per activation `k`:
+//       s = sum over the 32 values of the group of w * q16          exact in i32
+//       acc[k] += (dw[i] * d[k][i * 8 + g]) * s as f32              one float accumulator per activation, group after group
+//   bound: |w| <= 2 (a code 3 of TQ2_0 reads as +2, as in ggml), |q16| <= 32767, so |s| <= 32 * 2 * 32767 = 2_097_088: it fits in i32 and
+//   is below 2^24, so `s as f32` is exact too. (With trits only, |s| <= 32 * 32767 = 1_048_544.)
+// The old 8-bit activation (the Q8_0 one) is still here, bit for bit: `dot_tq_k` and `dot_tq` of lowbit_avx2.rs, reached with
+// `BURITI_TQ_ACT8=1` or `BURITI_ACT_GGML=1` (`kernels::tq_act16`). The kernels follow the SHAPE of the activation they get (`tq_wide`), so
+// a caller cannot pair a kernel with the wrong data.
 
 pub(super) const TQ1_BYTES: usize = 54;
 pub(super) const TQ2_BYTES: usize = 66;
@@ -395,6 +410,98 @@ fn dot_tq_k<const N: usize>(two: bool, row: &[u8], a: [&Act; N]) -> [f32; N] {
     acc
 }
 
+/// Test plants of the 16-bit activation of the TQ formats: `BURITI_PLANT_A77_TQ16=<n>`, ids 1..7, read once per process (always false
+/// outside tests). 1: both quantizers round to 127 levels; 2: the generic kernel adds where the weight is -1; 3: the generic kernel takes
+/// the activation scale of the first group of the block; 4: the generic kernel of 4 activations multiplies in another order; 5: the scalar
+/// quantizer (the generic path) keeps 127 levels; 6 and 7: the AVX2 kernel (lowbit_avx2.rs).
+#[allow(unused_variables)]
+fn plant_t16(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A77_TQ16").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// Whether the activations of a call are the 16-bit ones of `Act::new_tq` (values in `bsums`, `q` empty). An empty input is "not wide":
+/// both kernels return zeros for it.
+#[inline(always)]
+fn tq_wide<const N: usize>(a: &[&Act; N]) -> bool {
+    a.first().is_some_and(|x| x.q.is_empty() && !x.bsums.is_empty())
+}
+
+/// The 16-bit activation of the TQ formats, scalar (the only one on ARM64 and the reserve on x86): per block of 32, `amax`, the scale
+/// `amax / 32767` pushed to `d`, and `q = round_ties_even(x * (32767 / amax))` clamped to +-32767. A block of zeros (or one so small that
+/// `32767 / amax` is not finite) gives zeros. Values after the last whole block of 32 stay 0, as in the 8-bit quantizer.
+pub(super) fn quantize16_scalar(x: &[f32], q: &mut [i16], d: &mut Vec<f32>) {
+    // planted 1 and 5: 127 levels (the precision of the 8-bit activation in 16-bit storage)
+    let levels = if plant_t16(1) || plant_t16(5) { 127.0f32 } else { 32767.0 };
+    for (xb, qb) in x.chunks_exact(32).zip(q.chunks_exact_mut(32)) {
+        let amax = xb.iter().fold(0f32, |m, v| m.max(v.abs()));
+        let id = levels / amax;
+        let id = if id.is_finite() { id } else { 0.0 };
+        d.push(amax / levels);
+        for (o, v) in qb.iter_mut().zip(xb) {
+            *o = (v * id).round_ties_even().clamp(-levels, levels) as i16;
+        }
+    }
+}
+
+/// `quantize16_scalar` with AVX2: the same values and scales, bit for bit (a test compares them).
+///
+/// # Safety
+/// The CPU must have AVX2, FMA and F16C.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+pub(super) unsafe fn quantize16_avx2(x: &[f32], q: &mut [i16], d: &mut Vec<f32>) {
+    avx2::quantize16(x, q, d, if plant_t16(1) { 127.0 } else { 32767.0 })
+}
+
+/// One row of TQ weights times `N` 16-bit activations (the header of this section has the order of the sums and the bound).
+#[inline(always)]
+fn dot_tq16_k<const N: usize>(two: bool, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    let bb = if two { TQ2_BYTES } else { TQ1_BYTES };
+    let nb = row.len() / bb;
+    for x in &a {
+        assert!(x.q.is_empty(), "the 16-bit kernel of TQ got an 8-bit activation");
+        assert!(x.bsums.len() >= nb * 256 && x.d.len() >= nb * 8, "the activation is shorter than the row");
+    }
+    // planted 2: -1 adds; 3: the activation scale of the first group of the block; 4: another order of the float operations for 4 activations
+    let (p_sign, p_idx, p_ord) = (plant_t16(2), plant_t16(3), plant_t16(4));
+    let mut acc = [0f32; N];
+    let mut full = [0i8; 256];
+    for (i, blk) in row.chunks_exact(bb).enumerate() {
+        decode_tq(two, blk, &mut full);
+        if p_sign {
+            for v in full.iter_mut() {
+                *v = if *v == -1 { 1 } else { *v };
+            }
+        }
+        let dw = scale_tq(two, blk);
+        for g in 0..8 {
+            let gi = i * 8 + g;
+            let w = &full[g * 32..g * 32 + 32];
+            let di = if p_idx { i * 8 } else { gi };
+            for k in 0..N {
+                let xq = &a[k].bsums[gi * 32..gi * 32 + 32];
+                // |s| <= 32 * 2 * 32767 = 2_097_088 (see the header): no overflow, and exact as f32
+                let mut s = 0i32;
+                for j in 0..32 {
+                    s += w[j] as i32 * xq[j] as i32;
+                }
+                if p_ord && N == 4 {
+                    acc[k] += dw * (a[k].d[di] * s as f32);
+                } else {
+                    acc[k] += dw * a[k].d[di] * s as f32;
+                }
+            }
+        }
+    }
+    acc
+}
+
 /// Float reference: dequantizes ONE block (`dtype.block().1` bytes) into `dtype.block().0` floats.
 pub(super) fn dequant_block(dtype: Dtype, blk: &[u8], out: &mut [f32]) {
     if matches!(dtype, Dtype::TQ1_0 | Dtype::TQ2_0) {
@@ -513,8 +620,14 @@ pub(super) unsafe fn dot_avx2<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act
         Dtype::Q2_0 => avx2::dot::<N, KQ2>(row, a),
         Dtype::PTQ1_0 => avx2::dot::<N, KPTQ>(row, a),
         Dtype::PQ2_0 => avx2::dot::<N, KPQ2>(row, a),
-        Dtype::TQ1_0 => avx2::dot_tq::<N>(false, row, a),
-        Dtype::TQ2_0 => avx2::dot_tq::<N>(true, row, a),
+        Dtype::TQ1_0 | Dtype::TQ2_0 => {
+            let two = dtype == Dtype::TQ2_0;
+            if tq_wide(&a) {
+                avx2::dot_tq16::<N>(two, row, a)
+            } else {
+                avx2::dot_tq::<N>(two, row, a)
+            }
+        }
         _ => unreachable!("not a low-bit format"),
     }
 }
@@ -527,8 +640,14 @@ pub(super) fn dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f3
         Dtype::Q2_0 => dot_k::<N, KQ2>(row, a),
         Dtype::PTQ1_0 => dot_k::<N, KPTQ>(row, a),
         Dtype::PQ2_0 => dot_k::<N, KPQ2>(row, a),
-        Dtype::TQ1_0 => dot_tq_k::<N>(false, row, a),
-        Dtype::TQ2_0 => dot_tq_k::<N>(true, row, a),
+        Dtype::TQ1_0 | Dtype::TQ2_0 => {
+            let two = dtype == Dtype::TQ2_0;
+            if tq_wide(&a) {
+                dot_tq16_k::<N>(two, row, a)
+            } else {
+                dot_tq_k::<N>(two, row, a)
+            }
+        }
         _ => unreachable!("not a low-bit format"),
     }
 }

@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">来源证明（自 0.9.10 版起）</h3>
     <p data-i18n="d849bce5">校验和说明下载的文件是完整的；它并不说明文件是谁构建的。自 0.9.10 版起，每个已发布的文件还带有一份 GitHub 工件证明（Sigstore，不存储密钥），说明该文件是由公开仓库的发布工作流构建的。任何装有 GitHub 命令行的人都可以检查它：</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti 在更新中替换自身之前，会用自己的代码做同样的验证。这不是 Windows 或 Apple 签名：SmartScreen 和 Gatekeeper 在首次启动时仍会发出警告。在 0.9.10 发布之前，还不存在任何 Buriti 文件的证明，所以对旧版本的文件执行该命令会失败。</p>
+    <p data-i18n="3f25369e">Buriti 在更新中替换自身之前，会用自己的代码做同样的验证。这不是 Windows 或 Apple 签名：SmartScreen 和 Gatekeeper 在首次启动时仍会发出警告。0.9.10 之前发布的文件没有证明，所以对它们执行该命令会失败。</p>
   </div>
 </section>
 

@@ -64,8 +64,10 @@ pub struct Tokenizer {
     tekken: bool,
     /// `tekken-num3` (Mistral 5): the same with the digits in groups of three from the right
     num3: bool,
-    /// ids of `[THINK]` and `[/THINK]` (Mistral 5): their text is `<think>` / `</think>`, the tags the rest of the program reads
-    think_marks: Option<(u32, u32)>,
+    /// ids of `[THINK]` and `[/THINK]` (Mistral 5): their text is `<think>` / `</think>`, the tags the rest of the program reads. K2-Horizon
+    /// (0.9.14): the ids of its opening marks (`<ifm|think>`, `<ifm|think_fast>`, `<ifm|think_faster>`) and of its closing marks, read the same
+    /// way (`model/k2h.rs`). (opening ids, closing ids); only decoding changes, the prompt keeps the ids the template writes.
+    think_marks: Option<(Vec<u32>, Vec<u32>)>,
     /// Gemma 2: o template do arquivo recusa o sistema; ele entra na mensagem seguinte como o llama.cpp faz (D94)
     gemma2: bool,
     /// o que o template do arquivo permite com ferramentas (D79)
@@ -148,7 +150,9 @@ enum Chat {
     /// DeepSeek-V4.1 (arch "deepseek41"): `dsv41/prompt.rs`
     Dsv41 { ids: dsv41_prompt::Ids },
     /// `qwen3`: sem prompt de sistema padrão e sem o raciocínio (`<think>`) das respostas antigas
-    ChatMl { im_start: u32, im_end: u32, qwen3: bool, sys: Option<&'static str> },
+    /// `raw_bos` (a77): the BOS of a RAW prompt (plain completion, fill-in-the-middle, `dump_logits`) when this format is only the PLACEHOLDER of a
+    /// file on the generic Jinja path and the file asks for a BOS (`generic_raw_bos`); `None` for every hand-written ChatML model, as before
+    ChatMl { im_start: u32, im_end: u32, qwen3: bool, sys: Option<&'static str>, raw_bos: Option<u32> },
     Llama3 { bos: u32, start_header: u32, end_header: u32, eot: u32 },
     /// Mistral e Llama 2: `[INST] ... [/INST]`
     Inst { bos: u32, inst: u32, inst_end: u32, eos: u32 },
@@ -288,6 +292,38 @@ const FIM_TRIPLES: [(&str, &str, &str); 9] = [
     ("<|prefix|>", "<|suffix|>", "<|middle|>"),                        // Falcon-H1-Tiny-Coder
     ("<|plamo:fim_prefix|>", "<|plamo:fim_suffix|>", "<|plamo:fim_middle|>"),
 ];
+
+/// Test plants of the raw-prompt BOS of a generic-path file: `BURITI_PLANT_A77_BOS=<n>`, ids 1..3, read once per process (always false outside tests).
+#[allow(unused_variables)]
+fn plant_a77_bos(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A77_BOS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// a77: the BOS in front of a RAW prompt of a file whose chat goes through the generic Jinja path with the ChatML placeholder format (its vocabulary
+/// has `<|im_end|>`: Nemotron 3 Nano 4B, found in the CI of 0.9.13, own 2 tokens against 3 of llama.cpp b13683). llama.cpp starts every prompt it
+/// tokenizes with the BOS when the file says `tokenizer.ggml.add_bos_token = true`, chat or not; the hand-written ChatML format never had one.
+/// The rule: a BOS only when the file is on the generic path AND the key is PRESENT and true, and the id is the `bos_token_id` of the file (the one
+/// the generic chat path uses). An absent key gives no BOS here: the default of `add_bos` for an absent key is true for most architectures, which is
+/// not what llama.cpp does with a BPE vocabulary, so it is not inherited. Planted 1: the key is not read (a file that says false gets the BOS);
+/// 2: the id of the placeholder format (`<|im_start|>`) instead of the BOS id of the file; 3: a hand-written ChatML model gains the BOS too.
+fn generic_raw_bos(generic: bool, key: Option<bool>, bos_id: Option<u32>, im_start: u32) -> Option<u32> {
+    if !generic && !plant_a77_bos(3) {
+        return None;
+    }
+    if key != Some(true) && !plant_a77_bos(1) {
+        return None;
+    }
+    if plant_a77_bos(2) {
+        return Some(im_start);
+    }
+    bos_id
+}
 
 /// Test plants of the FIM markers: `BURITI_PLANT_A73_FIM=<n>`, ids 1..4, read once per process (always false outside tests).
 #[allow(unused_variables)]
@@ -510,6 +546,71 @@ fn gemma4_strip_thinking(text: &str) -> String {
         }
     }
     result.trim().to_string()
+}
+
+/// Test plants of the Gemma 4 thinking mode: `BURITI_PLANT_A77_G4T=<n>`, ids 1..5, read once per process (always false outside tests).
+/// 1 `<|think|>` after the system text instead of before it, 2 no system turn is created when the conversation has none, 3 the closing mark of
+/// the thought is shown as text, 4 thinking off writes the mark, 5 the stored thinking of an earlier answer is sent back. Id 6 (the same through
+/// the tools renderer) is read in `src/tools/gemma4.rs`.
+#[allow(unused_variables)]
+fn plant_a77_g4t(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A77_G4T").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// a77, Gemma 4 thinking: an earlier answer as the template writes it. The program stores the reasoning of an answer inside its text as
+/// `<think>why</think>answer` (the text `token_bytes` gives the thought channel marks); the template receives the reasoning apart from the
+/// content and writes it only for a message after the last user message (a tool chain, `tools::gemma4`), so in the history of a chat the
+/// block is dropped, exactly as a `<|channel>...<channel|>` block is by the macro `strip_thinking`. An open block without its end drops
+/// the rest of the text, as the macro does. Planted 5: the block is sent back.
+fn gemma4_history_answer(text: &str, marks: bool) -> String {
+    if !marks || plant_a77_g4t(5) || !(text.contains("<think>") || text.contains("</think>")) {
+        return gemma4_strip_thinking(text);
+    }
+    gemma4_strip_thinking(&text.replace("<think>", "<|channel>").replace("</think>", "<channel|>"))
+}
+
+/// a77, Gemma 4 thinking: the model opens its reasoning with the token `<|channel>`, the word `thought` and a newline, and closes it with
+/// `<channel|>`. `Tokenizer::token_bytes` gives the two marks the texts `<think>` and `</think>` (`think_marks`); this filter, one per
+/// answer, swallows the header `thought\n` that follows the opening mark, so the stream is `<think>reasoning</think>answer`. It is
+/// fed with the id of every generated token and the text the UTF-8 decoder released for it, and returns the text to show. A header that
+/// is not the expected one is given back whole (nothing is lost); without this filter the only difference is the word `thought` and
+/// a newline at the start of the reasoning.
+pub(crate) struct Gemma4Thought {
+    open: u32,
+    /// bytes of the header already swallowed, when one is being read
+    at: Option<usize>,
+}
+
+impl Gemma4Thought {
+    const HEADER: &'static str = "thought\n";
+
+    pub(crate) fn push(&mut self, id: u32, text: String) -> String {
+        if id == self.open {
+            self.at = Some(0);
+            return text;
+        }
+        let Some(at) = self.at else { return text };
+        if text.is_empty() {
+            return text; // a control token, or a character that is not complete yet
+        }
+        let rest = &Self::HEADER[at..];
+        if rest.starts_with(text.as_str()) {
+            self.at = if text.len() == rest.len() { None } else { Some(at + text.len()) };
+            return String::new();
+        }
+        self.at = None;
+        match text.strip_prefix(rest) {
+            Some(after) => after.to_string(),
+            // not the header: what was held back goes out with this text
+            None => format!("{}{text}", &Self::HEADER[..at]),
+        }
+    }
 }
 
 /// The user tag of the DeepSeek template: full-width bars (U+FF5C), not ASCII ones.
@@ -1201,7 +1302,7 @@ impl Tokenizer {
             let im_end = find("<|im_end|>")?;
             let mut eos = vec![im_end];
             eos.extend(to_id.get("<|endoftext|>").copied());
-            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: true, sys: None }, 1, eos)
+            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: true, sys: None, raw_bos: None }, 1, eos)
         } else if model == "gpt2" && arch == super::model::k2h::ARCH && !generic {
             // K2-Horizon 3.7B (a76, experimental): no hand-written format. The Jinja of the file (884 lines, almost all of it the presentation of tools; turns
             // between `<|ifm|im_start|>` and `<|ifm|im_end|>`, a think block in front of every answer) is rendered by the generic path; its calls between
@@ -1237,7 +1338,10 @@ impl Tokenizer {
             } else {
                 Some("You are a helpful assistant.")
             };
-            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: (arch == "qwen3" || arch == "qwen3moe" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" || arch == "qwen4exp") && !xml_template && qwen3_history, sys }, 1, eos)
+            let im_start = find("<|im_start|>")?;
+            // a77: a file on the generic path that asks for a BOS gets it in front of a raw prompt too (`generic_raw_bos`); a hand-written ChatML model never
+            let raw_bos = generic_raw_bos(generic, g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()), meta_id("tokenizer.ggml.bos_token_id").filter(|&b| (b as usize) < vocab.len()), im_start);
+            (Chat::ChatMl { im_start, im_end, qwen3: (arch == "qwen3" || arch == "qwen3moe" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" || arch == "qwen4exp") && !xml_template && qwen3_history, sys, raw_bos }, 1, eos)
         };
         if generic {
             // generic mode: only pre-tokenizers the own engine implements; anything else keeps the original refusal
@@ -1435,7 +1539,18 @@ impl Tokenizer {
         } else {
             None
         };
-        let think_marks = if arch == "nemochonk" { to_id.get("[THINK]").copied().zip(to_id.get("[/THINK]").copied()) } else { None };
+        let think_marks = if arch == "nemochonk" {
+            to_id.get("[THINK]").copied().zip(to_id.get("[/THINK]").copied()).map(|(open, close)| (vec![open], vec![close]))
+        } else if arch == super::model::k2h::ARCH {
+            super::model::k2h::think_ids(|t| to_id.get(t).copied())
+        } else if let (Chat::Gemma4 { channel, channel_end, .. }, true) = (&chat, arch == "gemma4" && to_id.contains_key("<|think|>") && (tmpl.contains("enable_thinking") || tmpl.contains("<|think|>"))) {
+            // a77, Gemma 4 thinking: the template of the file has the switch (`enable_thinking` writes `<|think|>` in the system turn) and the model
+            // answers with a thought channel, `<|channel>thought\n...<channel|>`: the two marks are read as `<think>` and `</think>` (`Gemma4Thought`
+            // swallows the header). Planted 3 (`plant_a77_g4t`): the closing mark keeps its own text.
+            Some((vec![*channel], if plant_a77_g4t(3) { Vec::new() } else { vec![*channel_end] }))
+        } else {
+            None
+        };
         let fim_meta = fim_meta_ids(&meta_id, vocab.len());
         Ok(Tokenizer { fim_meta, generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && (arch != super::model::k2h::ARCH || super::model::k2h::plant(11)) && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm && arch != super::model::quark::ARCH && !aion_no_bos && !maple_no_bos && !code_no_bos), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling || super::model::quark::plain_gpt2(arch, g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("")), tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral" | "tekken-num3")), num3: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken-num3"), think_marks, gemma2: arch == "gemma2" || arch == "gemma", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, joyai_pre: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("hunyuan-dense") && !super::model::hunyuan::plant(5), laguna: arch == "laguna", k2_pre: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some(super::model::k2h::PRE), mellum: arch == super::model::mellum::ARCH, gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), gen_tag_lines: tmpl.contains("{% generation %}") && tmpl.contains("{% endgeneration %}"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), code_pre, json: None })
     }
@@ -1447,11 +1562,55 @@ impl Tokenizer {
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
     pub(crate) fn thinking_switch(&self) -> bool {
-        self.is_mellum_chat() || (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Dsv41 { .. } | Chat::Laguna { .. } | Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm3 { .. } | Chat::Nanbeige { .. } | Chat::Bailing3 { .. })
+        self.is_mellum_chat() || self.k2_thinks() || self.g4_thinks() || (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Dsv41 { .. } | Chat::Laguna { .. } | Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm3 { .. } | Chat::Nanbeige { .. } | Chat::Bailing3 { .. })
     }
 
-    /// The id of the token with exactly this text.
+    /// K2-Horizon (0.9.14) through the Jinja of its file: the prompt opens a think block that the model closes with a mark the tokenizer reads as
+    /// `</think>`, and the template closes an empty block itself when `enable_thinking` is false. Planted 18 (`model/k2h.rs`): no switch.
+    fn k2_thinks(&self) -> bool {
+        self.k2_pre && self.think_marks.is_some() && self.generic.as_ref().is_some_and(|g| g.reads("enable_thinking")) && !super::model::k2h::plant(18)
+    }
+
+    /// a77, Gemma 4: the template of the file has the thinking switch and the vocabulary has its marks (`think_marks` is only set then).
+    /// a77: the thinking of a request that does not name the switch: off for a Gemma 4 file with the switch (the default of its own template), on
+    /// for every other model (D173). Read by the engine, by the split chat and, through the engine, by the page.
+    pub(crate) fn thinking_default(&self) -> bool {
+        !self.g4_thinks()
+    }
+
+    fn g4_thinks(&self) -> bool {
+        self.gemma4 && self.think_marks.is_some() && matches!(self.chat, Chat::Gemma4 { .. })
+    }
+
+    /// a77, Gemma 4: the filter of one answer that swallows the `thought\n` header of the model's thought channel (`Gemma4Thought`); `None` for
+    /// every other model and for a Gemma 4 file without the switch. For the generation loop (chat only).
+    pub(crate) fn gemma4_thought(&self) -> Option<Gemma4Thought> {
+        match (&self.think_marks, self.g4_thinks()) {
+            (Some((open, _)), true) => open.first().map(|&open| Gemma4Thought { open, at: None }),
+            _ => None,
+        }
+    }
+
+    /// K2-Horizon (0.9.14): the Jinja of the file reads `reasoning_effort` with the words high, medium and low, and the generic path passes the
+    /// effort of a request to it (`chat_generic::GenericChat::render_opts`). For the caller that decides whether the effort of the Settings applies.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn reads_effort(&self) -> bool {
+        self.generic.as_ref().is_some_and(|g| g.reads_effort())
+    }
+
+    /// The id of the token with exactly this text. A model whose think marks have other names (`think_marks`: Mistral 5, K2-Horizon) answers
+    /// `<think>` and `</think>` with its own marks, the text `token_bytes` gives them, so `think_limit` closes a block with the token of the model.
     pub(crate) fn token_named(&self, text: &str) -> Option<u32> {
+        if let (Some((open, close)), false) = (&self.think_marks, super::model::k2h::plant(17)) {
+            let mark = match text {
+                "<think>" => open.first(),
+                "</think>" => close.first(),
+                _ => None,
+            };
+            if mark.is_some() {
+                return mark.copied();
+            }
+        }
         self.to_id.get(text).copied()
     }
 
@@ -1504,7 +1663,9 @@ impl Tokenizer {
             Chat::Nanbeige { im_start, .. } => if self.add_bos { Some(im_start) } else { None },
             Chat::Muse { ids } => if ids.no_bos { None } else { Some(ids.bos) }, // the template writes it itself (inkling2 has none)
             Chat::Inkling { .. } => None, // the pre-tokenizer `inkling2` has no BOS (llama.cpp `special_bos_id = NULL`)
-            Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Glm5 { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } | Chat::Bailing3 { .. } => None,
+            // a77: `Some` only for the placeholder of a generic-path file that asks for a BOS (`generic_raw_bos`); every hand-written ChatML model: `None`
+            Chat::ChatMl { raw_bos, .. } => raw_bos,
+            Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Glm5 { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } | Chat::Bailing3 { .. } => None,
         }
     }
 
@@ -1626,7 +1787,9 @@ impl Tokenizer {
     pub fn render_all(&self, ids: &[u32]) -> String {
         let mut bytes = Vec::new();
         for &id in ids {
-            if (self.spm.is_some() || self.gemma4) && matches!(self.types.get(id as usize).copied(), Some(3) | Some(5)) {
+            // a77: the thought channel marks of Gemma 4 keep their own names here (in an answer `token_bytes` reads them as `<think>` and `</think>`)
+            let g4_mark = self.g4_thinks() && self.think_marks.as_ref().is_some_and(|(open, close)| open.contains(&id) || close.contains(&id));
+            if ((self.spm.is_some() || self.gemma4) && matches!(self.types.get(id as usize).copied(), Some(3) | Some(5))) || g4_mark {
                 bytes.extend_from_slice(self.vocab[id as usize].as_bytes());
             } else {
                 bytes.extend(self.token_bytes(id));
@@ -2266,7 +2429,9 @@ impl Tokenizer {
     /// vira os ids devolvidos por `expand(k)` (k = ordem da imagem no prompt): é assim que o llama.cpp marca a imagem
     /// (`<__media__>`). Sem `expand`, ou em outros formatos, o marcador é texto comum.
     pub fn chat_prompt_images(&self, msgs: &[ChatMsg], expand: Option<&dyn Fn(usize) -> Vec<u32>>) -> Vec<u32> {
-        self.chat_prompt_think(msgs, expand, true)
+        // a77, Gemma 4: a caller that does not name the thinking switch (pictures, sound, the LoRA trainer, the tests) keeps the prompt this family
+        // always had, which is the default of the template itself (`enable_thinking | default(false)`). Every other family: on, as before.
+        self.chat_prompt_think(msgs, expand, !self.g4_thinks())
     }
 
     /// Like `chat_prompt_images` with the thinking switch of Qwen3.5 (D173): `thinking = false` closes an empty think block after
@@ -2298,7 +2463,7 @@ impl Tokenizer {
             _ => segs.push(Seg::Text(t.to_string())),
         };
         match self.chat {
-            Chat::ChatMl { im_start, im_end, qwen3, sys } => {
+            Chat::ChatMl { im_start, im_end, qwen3, sys, .. } => {
                 let mut images_used = 0usize;
                 // Qwen3.8-Flash-Next: the leading system/developer messages are merged into ONE system block, headed by the reasoning-effort sentence
                 // when thinking is on (the template's `reasoning_instructions`); a chat without system messages and without thinking has no block
@@ -3190,8 +3355,13 @@ impl Tokenizer {
                 // the Jinja of the file (checked against `google-gemma-4-31B-it.jinja` and the E2B one), thinking off and no tools: the BOS, a system
                 // turn only when the first message is a system/developer one, `<|turn>role\ncontent<turn|>\n` per message (user text trimmed, an
                 // earlier answer with its thought channels removed and trimmed; role "tool" writes nothing), then `<|turn>model\n` and, in the larger
-                // models' template, an EMPTY thought channel. `thinking` is ignored: the channel output is not split yet.
-                let _ = thinking;
+                // models' template, an EMPTY thought channel.
+                // a77, thinking on (`enable_thinking`, only when the template of the file has the switch: `g4_thinks`): the system turn starts with
+                // `<|think|>\n`, before the trimmed system text, and it is written even when the conversation has no system message
+                // (`<|turn>system\n<|think|>\n<turn|>\n`); the larger template does not close an empty thought channel then. Checked against
+                // `/apply-template` of llama-server b13683 on the real E2B file. Thinking off is exactly the prompt of before.
+                // Planted (`plant_a77_g4t`): 1 the mark after the system text, 2 no system turn when there is none, 4 thinking off writes the mark.
+                let think_id = if self.g4_thinks() && (thinking || plant_a77_g4t(4)) { self.to_id.get("<|think|>").copied() } else { None };
                 if self.add_bos {
                     segs.push(Seg::Special(bos));
                 }
@@ -3202,6 +3372,10 @@ impl Tokenizer {
                     Some(m) if m.role == crate::tools::TOOLS_SYSTEM_ROLE => {
                         segs.push(Seg::Special(turn));
                         push_text(&mut segs, "system\n");
+                        if let Some(t) = think_id {
+                            segs.push(Seg::Special(t));
+                            push_text(&mut segs, "\n");
+                        }
                         self.gemma4_marked(&mut segs, &m.content);
                         segs.push(Seg::Special(turn_end));
                         push_text(&mut segs, "\n");
@@ -3209,12 +3383,34 @@ impl Tokenizer {
                     }
                     Some(m) if m.role == "system" || m.role == "developer" => {
                         segs.push(Seg::Special(turn));
-                        push_text(&mut segs, &format!("system\n{}", m.content.trim()));
+                        match think_id {
+                            Some(t) if plant_a77_g4t(1) => {
+                                push_text(&mut segs, &format!("system\n{}", m.content.trim()));
+                                segs.push(Seg::Special(t));
+                                push_text(&mut segs, "\n");
+                            }
+                            Some(t) => {
+                                push_text(&mut segs, "system\n");
+                                segs.push(Seg::Special(t));
+                                push_text(&mut segs, &format!("\n{}", m.content.trim()));
+                            }
+                            None => push_text(&mut segs, &format!("system\n{}", m.content.trim())),
+                        }
                         segs.push(Seg::Special(turn_end));
                         push_text(&mut segs, "\n");
                         &msgs[1..]
                     }
-                    _ => msgs,
+                    _ => {
+                        if let (Some(t), false) = (think_id, plant_a77_g4t(2)) {
+                            segs.push(Seg::Special(turn));
+                            push_text(&mut segs, "system\n");
+                            segs.push(Seg::Special(t));
+                            push_text(&mut segs, "\n");
+                            segs.push(Seg::Special(turn_end));
+                            push_text(&mut segs, "\n");
+                        }
+                        msgs
+                    }
                 };
                 let mut media_k = 0usize; // `<__media__>` in a user message becomes the ids of `expand(k)`: an image (a20 G4VIS) or an audio clip (a20 G4AUD); a prompt with both kinds has one closure that knows which is which (`gemma4_mix.rs`)
                 for m in rest.iter().filter(|m| m.role != "tool") {
@@ -3222,7 +3418,7 @@ impl Tokenizer {
                         self.gemma4_marked(&mut segs, &m.content);
                         continue;
                     }
-                    let (role, body) = if m.role == "assistant" { ("model", gemma4_strip_thinking(&m.content)) } else { (m.role.as_str(), m.content.trim().to_string()) };
+                    let (role, body) = if m.role == "assistant" { ("model", gemma4_history_answer(&m.content, self.g4_thinks())) } else { (m.role.as_str(), m.content.trim().to_string()) };
                     segs.push(Seg::Special(turn));
                     match expand {
                         // each marker of a user message becomes the ids of one image (`<|image>`, placeholders, `<image|>`) or one audio clip
@@ -3246,7 +3442,7 @@ impl Tokenizer {
                 if !msgs.last().is_some_and(|m| m.role == crate::tools::gemma4::OPEN_ROLE) {
                     segs.push(Seg::Special(turn));
                     push_text(&mut segs, "model\n");
-                    if empty_thought {
+                    if empty_thought && think_id.is_none() {
                         segs.push(Seg::Special(channel));
                         push_text(&mut segs, "thought\n");
                         segs.push(Seg::Special(channel_end));
@@ -3534,9 +3730,12 @@ impl Tokenizer {
         if let Some(j) = &self.json {
             return j.bytes.get(id as usize).cloned().unwrap_or_default();
         }
-        if let Some((open, close)) = self.think_marks {
-            if id == open || id == close {
-                return if id == open { b"<think>".to_vec() } else { b"</think>".to_vec() };
+        if let Some((open, close)) = &self.think_marks {
+            if open.contains(&id) {
+                return b"<think>".to_vec();
+            }
+            if close.contains(&id) {
+                return b"</think>".to_vec();
             }
         }
         let Some(s) = self.vocab.get(id as usize) else { return Vec::new() };
@@ -4447,7 +4646,7 @@ mod tests {
     #[test]
     fn tool_support_follows_the_embedded_template() {
         use crate::tools::{ToolFormat, ToolSupport};
-        let chatml = Chat::ChatMl { im_start: 1, im_end: 2, qwen3: false, sys: Some("S") };
+        let chatml = Chat::ChatMl { im_start: 1, im_end: 2, qwen3: false, sys: Some("S"), raw_bos: None };
         let llama3 = Chat::Llama3 { bos: 1, start_header: 2, end_header: 3, eot: 4 };
         let inst = Chat::Inst { bos: 1, inst: 2, inst_end: 3, eos: 4 };
         let gemma = Chat::Gemma { bos: 1, start_turn: 2, end_turn: 3 };
@@ -4471,7 +4670,7 @@ mod tests {
     #[test]
     fn qwen_xml_tool_support_follows_the_template() {
         use crate::tools::{ToolFormat, ToolSupport};
-        let chatml = Chat::ChatMl { im_start: 1, im_end: 2, qwen3: false, sys: None };
+        let chatml = Chat::ChatMl { im_start: 1, im_end: 2, qwen3: false, sys: None, raw_bos: None };
         let next = include_str!("../../tools/fixtures/templates/qwen3-coder-next.jinja");
         let next_gguf = include_str!("../../tools/fixtures/templates/qwen3-coder-next-gguf.jinja");
         let b30 = include_str!("../../tools/fixtures/templates/qwen3-coder-30b-a3b.jinja");
@@ -4497,7 +4696,7 @@ mod tests {
 
     #[test]
     fn unknown_chat_template_is_refused() {
-        let chatml = Chat::ChatMl { im_start: 1, im_end: 2, qwen3: false, sys: None };
+        let chatml = Chat::ChatMl { im_start: 1, im_end: 2, qwen3: false, sys: None, raw_bos: None };
         let llama3 = Chat::Llama3 { bos: 1, start_header: 2, end_header: 3, eot: 4 };
         let gemma = Chat::Gemma { bos: 1, start_turn: 2, end_turn: 3 };
         let phi = Chat::Phi3 { bos: 1, system: 2, user: 3, assistant: 4, end: 5, nl: true };
@@ -6307,6 +6506,131 @@ mod tests_qwen3vl_tools {
         assert_eq!(o.error, None);
         assert_eq!(o.calls.len(), 1);
         assert_eq!(o.calls[0].arguments, r#"{"city":"Paris"}"#);
+    }
+}
+
+// ---- a77: the BOS of a RAW prompt of a file on the generic Jinja path with the ChatML placeholder (`generic_raw_bos`). Found in the CI of 0.9.13 on
+// Nemotron 3 Nano 4B (`add_bos_token = true`, `bos_token_id = 1`, `<|im_end|>` in the vocabulary): llama.cpp b13683 started its raw prompts with the
+// BOS and the own engine did not (2 tokens against 3). Planted `BURITI_PLANT_A77_BOS=1..3` (tools/plants.js): 1 is caught by
+// `a77_bos_a_generic_file_that_says_no_or_says_nothing_gets_none`, 2 by `a77_bos_a_generic_file_that_asks_starts_a_raw_prompt_with_the_bos_of_the_file`,
+// 3 by `a77_bos_a_hand_written_chatml_model_is_unchanged`. NOT RUN when written (the round forbids compiling).
+#[cfg(test)]
+mod tests_a77_bos {
+    use super::super::gguf::Value;
+    use super::*;
+
+    const IM_START: u32 = 257;
+    const BOS: u32 = 259;
+    const FIM_PRE: u32 = 260;
+    const FIM_SUF: u32 = 261;
+    const FIM_MID: u32 = 262;
+
+    /// No hand-written family knows this template (it has no `<|im_start|>`), so the file goes to the generic path; its vocabulary has `<|im_end|>`,
+    /// so the placeholder chat format is ChatML (the case of the Nemotron files).
+    const UNKNOWN: &str = "{% for m in messages %}{{ m.role }}: {{ m.content }}<|im_end|>\n{% endfor %}{% if add_generation_prompt %}assistant: {% endif %}";
+    /// The plain ChatML template: the hand-written Qwen format takes it.
+    const CHATML: &str = "{% for message in messages %}<|im_start|>{{ message.role }}\n{{ message.content }}<|im_end|>\n{% endfor %}";
+
+    /// A byte-level BPE tokenizer without merges (id = byte value), `<|endoftext|>` 256, `<|im_start|>` 257, `<|im_end|>` 258, `<s>` 259 and the
+    /// three Qwen2.5-Coder FIM markers 260 to 262. `key` is `tokenizer.ggml.add_bos_token` (`None` = the file has no such key), `bos` the BOS id.
+    fn tok(tmpl: &str, key: Option<bool>, bos: Option<u32>) -> Tokenizer {
+        let mut vocab: Vec<String> = Vec::new();
+        let mut types: Vec<Value> = Vec::new();
+        for b in 0..=255u32 {
+            let printable = (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
+            vocab.push(if printable { char::from_u32(b).unwrap().to_string() } else { String::new() });
+        }
+        let mut n = 0u32;
+        for b in 0..=255u32 {
+            if vocab[b as usize].is_empty() {
+                vocab[b as usize] = char::from_u32(256 + n).unwrap().to_string();
+                n += 1;
+            }
+            types.push(Value::U(1));
+        }
+        for t in ["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<s>", "<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>"] {
+            vocab.push(t.to_string());
+            types.push(Value::U(3));
+        }
+        let mut meta = HashMap::new();
+        meta.insert("general.architecture".to_string(), Value::S("qwen2".into()));
+        meta.insert("tokenizer.ggml.model".to_string(), Value::S("gpt2".into()));
+        meta.insert("tokenizer.ggml.pre".to_string(), Value::S("qwen2".into()));
+        meta.insert("tokenizer.ggml.tokens".to_string(), Value::A(vocab.into_iter().map(Value::S).collect()));
+        meta.insert("tokenizer.ggml.token_type".to_string(), Value::A(types));
+        meta.insert("tokenizer.ggml.merges".to_string(), Value::A(vec![]));
+        meta.insert("tokenizer.ggml.eos_token_id".to_string(), Value::U(258));
+        if let Some(b) = bos {
+            meta.insert("tokenizer.ggml.bos_token_id".to_string(), Value::U(u64::from(b)));
+        }
+        if let Some(k) = key {
+            meta.insert("tokenizer.ggml.add_bos_token".to_string(), Value::B(k));
+        }
+        meta.insert("tokenizer.chat_template".to_string(), Value::S(tmpl.into()));
+        Tokenizer::from_gguf(&Gguf::from_parts(meta, HashMap::new(), Vec::new())).expect("tokenizer")
+    }
+
+    fn user(text: &str) -> ChatMsg {
+        ChatMsg { role: "user".into(), content: text.into() }
+    }
+
+    /// The file asks (`add_bos_token = true`): the raw prompt and the fill-in-the-middle prompt start with the BOS id of the FILE, the same first
+    /// token the generic chat path writes. Planted 2 (the `<|im_start|>` of the placeholder instead) is caught here.
+    #[test]
+    fn a77_bos_a_generic_file_that_asks_starts_a_raw_prompt_with_the_bos_of_the_file() {
+        let t = tok(UNKNOWN, Some(true), Some(BOS));
+        assert!(t.is_generic_chat() && matches!(t.chat, Chat::ChatMl { .. }), "the generic path with the ChatML placeholder");
+        assert_eq!(t.bos(), Some(BOS));
+        assert_eq!(t.raw_prompt("hi"), vec![BOS, 104, 105], "BOS + text, as llama.cpp tokenizes a plain completion of such a file");
+        assert_ne!(t.raw_prompt("hi")[0], IM_START, "never the id of the placeholder format");
+        assert_eq!(t.fim_prompt("a", "b"), Some(vec![BOS, FIM_PRE, 97, FIM_SUF, 98, FIM_MID]), "the fill-in-the-middle prompt follows the same rule");
+        // the raw prompt and the chat prompt of one file start with the same token
+        assert_eq!(t.chat_prompt(&[user("hi")]).first(), Some(&BOS));
+        // an empty text is the BOS alone
+        assert_eq!(t.raw_prompt(""), vec![BOS]);
+    }
+
+    /// The file says no, or says nothing: no BOS. An absent key is NOT read as true here (the default of `add_bos` for an absent key is true for
+    /// this architecture, which llama.cpp does not do with a BPE vocabulary). Planted 1 (the key is not read) is caught here, twice.
+    #[test]
+    fn a77_bos_a_generic_file_that_says_no_or_says_nothing_gets_none() {
+        let says_no = tok(UNKNOWN, Some(false), Some(BOS));
+        assert!(says_no.is_generic_chat() && matches!(says_no.chat, Chat::ChatMl { .. }));
+        assert_eq!(says_no.bos(), None, "add_bos_token = false");
+        assert_eq!(says_no.raw_prompt("hi"), vec![104, 105]);
+        assert_eq!(says_no.fim_prompt("a", "b"), Some(vec![FIM_PRE, 97, FIM_SUF, 98, FIM_MID]));
+        assert_ne!(says_no.chat_prompt(&[user("hi")]).first(), Some(&BOS), "the chat prompt has none either");
+
+        let silent = tok(UNKNOWN, None, Some(BOS));
+        assert!(silent.is_generic_chat() && matches!(silent.chat, Chat::ChatMl { .. }));
+        assert_eq!(silent.bos(), None, "no add_bos_token key in the file");
+        assert_eq!(silent.raw_prompt("hi"), vec![104, 105]);
+        assert_eq!(silent.fim_prompt("a", "b"), Some(vec![FIM_PRE, 97, FIM_SUF, 98, FIM_MID]));
+    }
+
+    /// A file that asks for a BOS and names none (or an id outside the vocabulary) gets none: there is no id to write.
+    #[test]
+    fn a77_bos_a_generic_file_without_a_bos_id_gets_none() {
+        for bos in [None, Some(100_000)] {
+            let t = tok(UNKNOWN, Some(true), bos);
+            assert!(t.is_generic_chat());
+            assert_eq!(t.bos(), None, "{bos:?}");
+            assert_eq!(t.raw_prompt("hi"), vec![104, 105], "{bos:?}");
+        }
+    }
+
+    /// A hand-written ChatML model (the Qwen format took the file) keeps its raw prompt byte for byte, whatever the key says: the change is only
+    /// for the generic path. Planted 3 (it gains the BOS) is caught here.
+    #[test]
+    fn a77_bos_a_hand_written_chatml_model_is_unchanged() {
+        for key in [Some(true), Some(false), None] {
+            let t = tok(CHATML, key, Some(BOS));
+            assert!(!t.is_generic_chat() && matches!(t.chat, Chat::ChatMl { raw_bos: None, .. }), "{key:?}: the hand-written ChatML format");
+            assert_eq!(t.bos(), None, "{key:?}");
+            assert_eq!(t.raw_prompt("hi"), vec![104, 105], "{key:?}");
+            assert_eq!(t.fim_prompt("a", "b"), Some(vec![FIM_PRE, 97, FIM_SUF, 98, FIM_MID]), "{key:?}");
+            assert!(!t.chat_prompt(&[user("hi")]).contains(&BOS), "{key:?}: the chat prompt never had one");
+        }
     }
 }
 

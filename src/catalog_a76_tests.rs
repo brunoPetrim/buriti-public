@@ -98,13 +98,18 @@ const SPARK_SAYS: &[&str] = &["more than 200 languages without listing them", "P
 const NEW_ROWS: &[NewRow] = &[
     NewRow { id: "spark-x2.5-1.7b", repo: "XHToken/Spark-X2.5-1.7B-GGUF", file: "Spark-X2.5-1.7B-Q4_K_M.gguf", size: 1_107_457_856, sha: "902bde2522394954ac17821b3e5fd0df02defbc6944f122253f2580acf0503f4", ram: 3, license: "Apache 2.0", ctx_k: 1024, arch: "spark2_5", layers: 28, moe: false, ctx_train: 1_048_576, says: SPARK_SAYS },
     NewRow { id: "spark-x2.5-4b", repo: "XHToken/Spark-X2.5-4B-GGUF", file: "Spark-X2.5-4B-Q4_K_M.gguf", size: 2_600_224_352, sha: "adfcfa19a4ed6a5985da8bf565fe15f8e1a7e131d79bae2d19d48d1c40109428", ram: 5, license: "Apache 2.0", ctx_k: 1024, arch: "spark2_5", layers: 36, moe: false, ctx_train: 1_048_576, says: SPARK_SAYS },
-    NewRow { id: "k2-horizon-3.7b", repo: "IFM/K2-Horizon-3.7B-GGUF", file: "K2-Horizon-4B-Q4_K_M.gguf", size: 3_156_598_144, sha: "07773aed93890d4f5d08b421430000d5c8d73cefc74fbdc32e67d820f23207b2", ram: 6, license: "Apache 2.0", ctx_k: 512, arch: "k2-horizon", layers: 36, moe: false, ctx_train: 524_288, says: &["Tool calls are refused on the own engine", "the reasoning is shown as plain text", "Apache 2.0 licence"] },
+    NewRow { id: "k2-horizon-3.7b", repo: "IFM/K2-Horizon-3.7B-GGUF", file: "K2-Horizon-4B-Q4_K_M.gguf", size: 3_156_598_144, sha: "07773aed93890d4f5d08b421430000d5c8d73cefc74fbdc32e67d820f23207b2", ram: 6, license: "Apache 2.0", ctx_k: 512, arch: "k2-horizon", layers: 36, moe: false, ctx_train: 524_288, says: &["Tool calls are refused on the own engine", "the thinking can be switched off or limited", "Apache 2.0 licence"] },
     NewRow { id: "maple-preview-20b-a1b", repo: "deepgrove/maple-preview-GGUF", file: "maple-preview-TQ1_0-head-Q4_K.gguf", size: 4_984_016_416, sha: "54016e4d543bd688829e67103fc85b8396db94b7f8eb3f81fa95884e44393872", ram: 10, license: "MIT", ctx_k: 128, arch: "maple", layers: 24, moe: true, ctx_train: 131_072, says: &["Its card calls it a preview", "\"this preview is focused primarily on raw reasoning and, as such, may underperform on agentic benchmarks\"", "MIT licence"] },
     NewRow { id: "dfm-mimir-v1.8-1b", repo: "danish-foundation-models/DFM-Mimir-v1.8-GGUF", file: "dfm-mimir-v1.8-q4_k_m.gguf", size: 1_167_417_952, sha: "4260bbf62372581866adbc6b97550344c8b6c97e32298dad6ec13b499793163f", ram: 6, license: "Apache 2.0", ctx_k: 4, arch: "hrm_text", layers: 128, moe: false, ctx_train: 4096, says: MIMIR_SAYS },
     NewRow { id: "dfm-mimir-v1.8-mini", repo: "danish-foundation-models/DFM-Mimir-v1.8-Mini-GGUF", file: "dfm-mimir-v1.8-mini-q4_k_m.gguf", size: 487_289_760, sha: "9a7148ecdf8d405cf440a444389d25dd0e06e4d21bb34c3bc7d6217901dcf3f3", ram: 3, license: "Apache 2.0", ctx_k: 4, arch: "hrm_text", layers: 48, moe: false, ctx_train: 4096, says: MIMIR_SAYS },
     NewRow { id: "quark-150m", repo: "empero-ai/Quark-150M-1M-RL-GGUF", file: "Quark-150M-1M-RL-Q8_0.gguf", size: 255_586_944, sha: "a4fcae21182c0a7b38fb3db59949eb9cd81e240799a9c0a9d24e3fc1c6ce551c", ram: 2, license: "Apache 2.0", ctx_k: 1024, arch: "quark", layers: 16, moe: false, ctx_train: 1_048_576, says: &["\"It is not a product and has not been evaluated for production use. It was trained on values and safety conversations, but its safety has not been evaluated.\"", "Apache 2.0 licence"] },
     NewRow { id: "embeddinggemma-2", repo: "ggml-org/embeddinggemma-2-GGUF", file: "embeddinggemma-2-Q8_0.gguf", size: 309_855_456, sha: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135", ram: 2, license: "Apache 2.0", ctx_k: 8, arch: "gemma-embedding2", layers: 24, moe: false, ctx_train: 262_144, says: &["Not for chat", "Text only here", "pictures and sound are not supported", "Apache 2.0", "\"Deployments must adhere to the Gemma Prohibited Use Policy\""] },
 ];
+
+/// Out of the experimental list since 0.9.14 (owner, 2027-01-02), each after a comparison with llama.cpp on the real file: Quark, the two Spark-X2.5,
+/// K2-Horizon (float-activation runs show rounding on both sides), EmbeddingGemma 2 (vectors against llama-server) and Maple (the whole file, exact with
+/// the 16-bit ternary activations; about half the speed of llama.cpp, said in its text). The two Mimir stay.
+const VERIFIED_IN_0_9_14: &[&str] = &["quark-150m", "spark-x2.5-1.7b", "spark-x2.5-4b", "k2-horizon-3.7b", "embeddinggemma-2", "maple-preview-20b-a1b"];
 
 #[test]
 fn a76_new_arch_rows_are_experimental_and_say_what_the_user_has_to_know() {
@@ -115,11 +120,18 @@ fn a76_new_arch_rows_are_experimental_and_say_what_the_user_has_to_know() {
         assert_eq!((e.file, e.size, hash.as_str(), e.min_ram_gb, e.ctx_k, e.license), (r.file, r.size, r.sha, r.ram, r.ctx_k, r.license), "{id}");
         assert_eq!(e.url, format!("https://huggingface.co/{}/resolve/main/{}", r.repo, r.file), "{id}");
         // not verified (the owner decides what leaves the experimental list): tried by the own engine as experimental
-        let state = if plant() == 7 { "verified" } else { native_state(e) };
-        assert_eq!((e.native, state, NATIVE_EXPERIMENTAL.contains(&id)), (false, "experimental", true), "{id}");
+        let verified = VERIFIED_IN_0_9_14.contains(&id);
+        let state = if plant() == 7 { if verified { "experimental" } else { "verified" } } else { native_state(e) };
+        let want = if verified { (true, "verified", false) } else { (false, "experimental", true) };
+        assert_eq!((e.native, state, NATIVE_EXPERIMENTAL.contains(&id)), want, "{id}");
         assert!(own_engine_tries(e), "{id}");
-        let text = if plant() == 8 { e.desc.replace("EXPERIMENTAL", "Tested") } else { e.desc.to_string() };
-        assert!(text.starts_with("EXPERIMENTAL on the own engine. "), "{id}: the text opens with the state of the own engine");
+        let text = if plant() == 8 { e.desc.replace("EXPERIMENTAL", "Tested").replace("was checked against llama.cpp", "was tried") } else { e.desc.to_string() };
+        if verified {
+            // a verified row never opens with the experimental state, and says that the own engine was checked on the real file
+            assert!(!text.contains("EXPERIMENTAL") && text.contains("Buriti's own engine was checked against llama.cpp on the real file"), "{id}: the text of a verified row");
+        } else {
+            assert!(text.starts_with("EXPERIMENTAL on the own engine. "), "{id}: the text opens with the state of the own engine");
+        }
         // since the real-file runs of round a76 the text says what was compared with llama.cpp, or that nothing was
         assert!(text.contains("llama.cpp"), "{id}: the text says what was compared with llama.cpp");
         for needle in r.says.iter().copied() {

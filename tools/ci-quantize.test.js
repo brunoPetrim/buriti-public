@@ -270,3 +270,68 @@ test("trailing dimensions of one are not a shape difference (llama-quantize writ
   assert.deepStrictEqual(C.trimDims([1, 4]), [1, 4]);
   assert.notDeepStrictEqual(C.trimDims([1024, 2]), C.trimDims([1024, 2, 3]));
 });
+
+// ---------- 2027-01-02: where the difference is, and notices that lose no line
+test("a differing file says whether type, shape and size are equal and only block bytes differ, with the share of differing blocks per tensor type", () => {
+  const ref = gguf({ kv: KV, tensors: base() });
+  const t = base(); t[0].data = Buffer.from(t[0].data); t[0].data[60] ^= 1; // one of the two IQ1_S blocks
+  const c = C.compareTensors(side(gguf({ kv: KV, tensors: t })), side(ref));
+  assert.deepStrictEqual(c.by_type, { IQ1_S: { tensors: 1, tensors_different: 1, blocks: 2, blocks_different: 1, header_differs: 0 }, Q4_K: { tensors: 1, tensors_different: 0, blocks: 1, blocks_different: 0, header_differs: 0 }, F32: { tensors: 1, tensors_different: 0, blocks: 5, blocks_different: 0, header_differs: 0 } });
+  assert.strictEqual(c.header_differs, 0);
+  assert.strictEqual(C.diffShareLine(c), "type, shape and size are equal in all 1 differing tensors: only block bytes differ; share of differing blocks by reference tensor type: IQ1_S 50.00% of its blocks (1 of 2, in 1 of 1 tensors)");
+  // another type with the same bytes is NOT "only block bytes"
+  const u = base(); u[1].type = 13; u[1].data = fill(176, 2); u[0].data = Buffer.from(u[0].data); u[0].data[0] ^= 1;
+  const d = C.compareTensors(side(gguf({ kv: KV, tensors: u })), side(ref));
+  assert.strictEqual(d.header_differs, 1);
+  assert.match(C.diffShareLine(d), /^1 of the 2 differing tensors differ in type, shape or size \(not only in block bytes\); share of differing blocks by reference tensor type: IQ1_S 50\.00% of its blocks \(1 of 2, in 1 of 1 tensors\); Q4_K no block compared \(1 tensor\(s\) differ in type, shape or size\)$/);
+  // identical files, and a result written before the counts existed: no line
+  assert.strictEqual(C.diffShareLine(C.compareTensors(side(ref), side(ref))), null);
+  assert.strictEqual(C.diffShareLine(diff), null);
+  // the report: one DIFFWHERE line under the DIFF line of that file, and the verdict is the same as before
+  const R = { platform: "linux", arch: "x64", types: [{ type: "IQ1_M", reference: { ok: true }, ours: { default: { ok: true, cmp: c }, stable: { ok: true, cmp: C.compareTensors(side(ref), side(ref)) } }, qsort: null }] };
+  const L = C.render(R);
+  const i = L.findIndex((l) => /^DIFF {2}IQ1_M: 2 of 3 tensors byte-identical/.test(l));
+  assert.ok(i > 0 && /^DIFFWHERE IQ1_M: type, shape and size are equal in all 1 differing tensors: only block bytes differ; share/.test(L[i + 1]), L.join("\n"));
+  assert.strictEqual(L.filter((l) => /^DIFFWHERE/.test(l)).length, 1, "an identical file has no such line");
+  assert.strictEqual(C.allDefaultSame(R), false);
+});
+test("the notices: whole lines only, none above the limit, no line of any type lost, the lines of a type kept together (the IQ1_M lines and the default line of IQ1_S were cut off)", () => {
+  const long = (tag, type, mode) => `${tag} ${type}${mode ? " [BURITI_IQ1_QSORT=" + mode + "]" : ""}: 180 of 310 tensors byte-identical; first differing: ` + Array.from({ length: 4 }, (_, k) => `blk.${k}.ffn_up.weight [${type}: 2 of 12288 blocks differ, the first at byte 4410]`).join("; ") + "; and 126 more (reference tensor types: " + type + " 196, Q4_K 114)";
+  const lines = ["system linux/x64; llama.cpp b13683"];
+  for (const ty of ["IQ3_M", "IQ3_S", "IQ3_XS", "IQ3_XXS", "IQ2_M", "IQ2_S", "IQ2_XS", "IQ2_XXS"]) { lines.push(long("DIFF ", ty)); lines.push(`DIFFWHERE ${ty}: type, shape and size are equal in all 130 differing tensors: only block bytes differ; share of differing blocks by reference tensor type: ${ty} 0.31% of its blocks (420 of 135000, in 130 of 196 tensors)`); }
+  for (const ty of ["IQ1_M", "IQ1_S"]) { for (const m of ["", "stable", "msvc"]) lines.push(long("DIFF ", ty, m)); lines.push(`QSORT ${ty}: NEITHER order equals this system's llama-quantize`); }
+  lines.push("VERDICT: at least one default output differs");
+  const parts = C.splitNotices(lines);
+  assert.ok(parts.length >= 2, "this report does not fit one notice: " + parts.length);
+  const esc = (s) => s.replace(/%/g, "%25").replace(/\n/g, "%0A");
+  for (const p of parts) assert.ok(esc(p).length <= C.NOTICE_MAX, "a notice above the limit would be cut: " + esc(p).length);
+  assert.deepStrictEqual(parts.join("\n").split("\n"), lines, "every line, whole, in the order of the report");
+  // the old way: one notice, cut at the limit: the last types are gone
+  const old = esc(lines.join("\n")).slice(0, C.NOTICE_MAX);
+  assert.ok(!old.includes("DIFF  IQ1_S:") && !old.includes("QSORT IQ1_M"), "the fixture reproduces the loss");
+  // the three runs and the QSORT line of one type are in the same notice
+  for (const ty of ["IQ1_M", "IQ1_S"]) assert.strictEqual(parts.filter((p) => p.split("\n").some((l) => new RegExp("^[A-Z]+\\s+" + ty + "\\b").test(l))).length, 1, ty);
+  // a short report stays one notice; a single line above the limit is cut and says so
+  assert.deepStrictEqual(C.splitNotices(["a", "b"]), ["a\nb"]);
+  const huge = C.splitNotices(["x".repeat(9000), "tail"]);
+  assert.ok(huge.length === 2 && /\[line cut: the full line is in the job log\]$/.test(huge[0]) && huge[0].length <= C.NOTICE_MAX && huge[1] === "tail");
+});
+test("summary: the notices of a long report are numbered 'report N of M' and hold every DIFF line; the exit code is what it was", () => {
+  const { spawnSync } = require("child_process");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "qsum-"));
+  const many = { ...diff, different: Array.from({ length: 4 }, (_, k) => ({ name: `blk.${k}.a_rather_long_tensor_name_to_fill_the_line.weight`, type: "IQ1_S", why: "2 of 12288 blocks differ, the first at byte 4410" })) };
+  const types = C.DEFAULT_TYPES.map((type) => ({ type, reference: { ok: true }, ours: { default: { ok: true, cmp: many } }, qsort: null }));
+  fs.writeFileSync(path.join(d, "results.json"), JSON.stringify({ platform: "linux", arch: "x64", llama_tag: "b13683", types }));
+  const r = spawnSync(process.execPath, [path.join(__dirname, "ci-quantize.js"), "summary", "--dir", d], { encoding: "utf8" });
+  assert.strictEqual(r.status, 1, "a default output differs: the job fails, as before");
+  const n = r.stdout.split(/\r?\n/).filter((l) => l.startsWith("::error title=quantize comparison"));
+  assert.ok(n.length >= 2 && n.every((l, i) => l.startsWith(`::error title=quantize comparison, report ${i + 1} of ${n.length}::`)), n.map((l) => l.slice(0, 60)).join(" | "));
+  assert.ok(n.every((l) => l.length <= C.NOTICE_MAX + 80));
+  assert.ok(n[0].includes("::VERDICT: at least one default output differs"), "the verdict is the first line of the first notice");
+  for (const ty of C.DEFAULT_TYPES) assert.ok(n.some((l) => l.includes(`DIFF  ${ty}: 276 of 310`)), ty + " is in a notice");
+  // all identical: exit 0, one notice of each kind
+  fs.writeFileSync(path.join(d, "results.json"), JSON.stringify({ platform: "linux", arch: "x64", types: [{ type: "IQ3_M", reference: { ok: true }, ours: { default: { ok: true, cmp: same } }, qsort: null }] }));
+  const g = spawnSync(process.execPath, [path.join(__dirname, "ci-quantize.js"), "summary", "--dir", d], { encoding: "utf8" });
+  assert.strictEqual(g.status, 0);
+  assert.ok(/^::notice title=quantize comparison::VERDICT: every default output/m.test(g.stdout) && /^::notice title=quantize identical types::SAME {2}IQ3_M/m.test(g.stdout));
+});

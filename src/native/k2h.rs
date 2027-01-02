@@ -25,13 +25,32 @@
 //!
 //! The chat is rendered from the Jinja of the file (884 lines, almost all of it the presentation of tools) by the generic path
 //! (`chat_generic.rs`); `<|ifm|im_end|>` closes every turn and ends an answer. The model thinks between `<ifm|think>` and `</ifm|think>`
-//! (tokens of the vocabulary that are not control tokens), which the page does not know as a thinking block.
+//! (tokens of the vocabulary that are not control tokens; `<ifm|think_fast>` and `<ifm|think_faster>` for the efforts medium and low).
+//!
+//! The thinking and the rest of the program (0.9.14). The program knows a thinking block as the TEXT `<think>` ... `</think>`, and a prompt
+//! that ends inside the block (Qwen 3.5, Maple, the DeepSeek-R1 distills) gives an answer `reasoning</think>answer` without the opening tag.
+//! K2-Horizon is put in that same form, in three places:
+//! - decoding (`think_ids`, used by `Tokenizer::token_bytes`, `token_named` and `render_all`): the ids of the three opening marks read as
+//!   `<think>` and the ids of the three closing marks as `</think>`, so the answer is `why\n</think>\nanswer`, the mark of the model never
+//!   shows as text, and `think_limit` finds the open block at the end of the prompt and closes it with the TOKEN of the model. Encoding is
+//!   untouched: the template writes the marks of the model and the prompt has the same ids as before;
+//! - history (`split_history`, used by `chat_generic::GenericChat::render_opts`): an earlier answer kept as `<think>why</think>answer`, or as
+//!   it was streamed (`why\n</think>\nanswer`), goes to the template as `reasoning_content` = why and `content` = answer, cut by the rule the
+//!   template itself applies to `</ifm|think>` inside the content; the template then writes `<ifm|think>\nwhy\n</ifm|think>\nanswer`;
+//! - the switches: the template reads `enable_thinking` (the tokenizer reports a thinking switch) and `reasoning_effort` with the words high,
+//!   medium and low (`template_reads_effort`; any other word makes the template raise, so no other word is passed).
+//! NOT covered: a block opened with `<ifm|think_fast>` is written back to the history as `<ifm|think>` (the kept text does not say which mark
+//! opened it; the template does the same with `reasoning_content`), and when `think_limit` cuts such a block it closes it with `</ifm|think>`.
 //!
 //! Planted bugs (`BURITI_PLANT_A76_K2=n`, tests only): 1 one group (the ordinary RMS norm), 2 the groups are taken interleaved instead of as
 //! contiguous slices, 3 each group is multiplied by the first slice of the weight, 4 the final norm alone is not grouped, 5 a file with an
 //! attention output gate (`attn_gate`) is accepted, 6 a mark or a zero-width joiner cuts a word (the Llama 3 split), 7 every digit alone,
 //! 8 a file with experts is accepted, 9 `<|ifm|im_end|>` does not end an answer, 10 the pass that serves several conversations at once
-//! (`multi.rs`) uses the ordinary norm, 11 a BOS is put before a plain text although the file does not ask for one.
+//! (`multi.rs`) uses the ordinary norm, 11 a BOS is put before a plain text although the file does not ask for one, 12 the think marks keep
+//! their own text (`<ifm|think>`, `</ifm|think>`), 13 only the first pair of marks is read as think tags (not the fast and faster ones), 14 an
+//! earlier answer kept as `<think>why</think>answer` goes to the template as it is, 15 the answer of such a turn is cut after the FIRST closing
+//! tag instead of the last, 16 the reasoning effort does not reach the template, 17 `token_named("</think>")` does not find the mark (the limit
+//! on the thinking would close the block with plain text), 18 the tokenizer reports no thinking switch.
 
 use crate::native::gguf::Gguf;
 use crate::native::quant::dot_f32;
@@ -53,6 +72,63 @@ pub(crate) fn plant(n: u32) -> bool {
 #[inline(always)]
 pub(crate) fn plant(_: u32) -> bool {
     false
+}
+
+/// The three pairs of think marks of the template (`<tag>` opens, `</tag>` closes), in the order of the efforts of `EFFORTS`.
+pub(crate) const THINK_TAGS: [&str; 3] = ["ifm|think", "ifm|think_fast", "ifm|think_faster"];
+/// The words the template accepts as `reasoning_effort`; it raises on any other.
+pub(crate) const EFFORTS: [&str; 3] = ["high", "medium", "low"];
+/// The think tags of the rest of the program.
+const PLAIN_OPEN: &str = "<think>";
+const PLAIN_CLOSE: &str = "</think>";
+
+/// The ids of the opening and of the closing think marks of a vocabulary (`find` = the id of a token by its exact text): the tokenizer reads
+/// the first list as `<think>` and the second as `</think>`. `None` without the pair `<ifm|think>` / `</ifm|think>`; a fast or faster mark
+/// counts only as a whole pair. Planted 12: no mark is read as a think tag. Planted 13: only the first pair.
+pub(crate) fn think_ids(find: impl Fn(&str) -> Option<u32>) -> Option<(Vec<u32>, Vec<u32>)> {
+    if plant(12) {
+        return None;
+    }
+    let (mut open, mut close) = (Vec::new(), Vec::new());
+    for (i, tag) in THINK_TAGS.iter().enumerate() {
+        match (find(&format!("<{tag}>")), find(&format!("</{tag}>"))) {
+            (Some(o), Some(c)) => {
+                open.push(o);
+                close.push(c);
+            }
+            _ if i == 0 => return None,
+            _ => {}
+        }
+        if plant(13) {
+            break;
+        }
+    }
+    Some((open, close))
+}
+
+/// Is this the chat template of the family (turns between the `ifm` marks, the think block of the model)?
+pub(crate) fn is_template(tmpl: &str) -> bool {
+    tmpl.contains("<|ifm|im_start|>") && tmpl.contains("</ifm|think>")
+}
+
+/// The template reads `reasoning_effort` with the words of `EFFORTS`. Planted 16: the effort is never passed.
+pub(crate) fn template_reads_effort(tmpl: &str) -> bool {
+    is_template(tmpl) && tmpl.contains("reasoning_effort") && !plant(16)
+}
+
+/// An earlier answer as the program keeps it (`<think>why</think>answer`, or `why</think>answer` as it was streamed after a prompt that had
+/// opened the block): (why, answer), cut by the rule the template applies to its own mark inside the content
+/// (`content.split(close)[0].rstrip('\n').split(open)[-1].lstrip('\n')` and `content.split(close)[-1].lstrip('\n')`). `None` for a text
+/// without the closing tag. Planted 14: never cut. Planted 15: the answer starts after the first closing tag.
+pub(crate) fn split_history(content: &str) -> Option<(&str, &str)> {
+    if plant(14) {
+        return None;
+    }
+    let first = content.find(PLAIN_CLOSE)?;
+    let last = if plant(15) { first } else { content.rfind(PLAIN_CLOSE)? };
+    let why = content[..first].trim_end_matches('\n');
+    let why = why.rsplit(PLAIN_OPEN).next().unwrap_or(why).trim_start_matches('\n');
+    Some((why, content[last + PLAIN_CLOSE.len()..].trim_start_matches('\n')))
 }
 
 /// The number of groups of every norm of the model (1 = the ordinary RMS norm), after refusing every variant of the architecture this

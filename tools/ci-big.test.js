@@ -84,6 +84,27 @@ test("a placeholder, a missing pin or a wrong catalog value refuses the entry (a
   assert.ok(B.checkManifest({ schema: "x", models: {} }, {}).problems.length === 2);
 });
 
+test("the thinking switch of an entry: a boolean, the extra position needs it, and a gemma4 entry must ask for thinking off (llama.cpp's default writes a think turn the own engine does not)", () => {
+  const p = (edit) => { const e = good(); edit(e); return B.entryProblems("big-toy-9b", e, [row]).join(" | "); };
+  assert.strictEqual(p(() => {}), "");
+  assert.strictEqual(p((e) => { e.thinking = false; }), "");
+  assert.strictEqual(p((e) => { e.thinking = true; e.chat_thinking_extra = true; }), "");
+  assert.match(p((e) => { e.thinking = "off"; }), /thinking must be true or false/);
+  assert.match(p((e) => { e.chat_thinking_extra = true; }), /chat_thinking_extra must be true or false and needs thinking/);
+  assert.match(p((e) => { e.arch = "gemma4"; }), /a gemma4 entry must say "thinking": false/);
+  assert.match(p((e) => { e.arch = "gemma4"; e.thinking = true; }), /a gemma4 entry must say "thinking": false/);
+  assert.strictEqual(p((e) => { e.arch = "gemma4"; e.thinking = false; }), "");
+  // the manifest of the repository: every gemma4 entry asks for thinking off, and no other entry changed what it asks
+  const m = manifest().models;
+  const g4 = Object.entries(m).filter(([, e]) => e.arch === "gemma4");
+  assert.ok(g4.length >= 4 && g4.every(([, e]) => e.thinking === false), g4.map(([id]) => id).join(","));
+  assert.deepStrictEqual(Object.entries(m).filter(([, e]) => e.arch !== "gemma4" && ("thinking" in e || "chat_thinking_extra" in e)).map(([id]) => id), []);
+  // and the runner hands the switch of the entry to the plan
+  const CR = require("./ci-compare-run.js");
+  const spec = CR.loadModels().models["float-gemma4-e2b"];
+  assert.ok(CR.buildPlan(spec).chats.every((c) => c.thinking === false));
+  assert.ok(CR.buildPlan(CR.loadModels().models["float-qwen3.5-4b"]).chats.every((c) => !("thinking" in c)));
+});
 const usable = () => ({
   "big-a": Object.assign(good(), { title: "A (x)" }), "big-b": Object.assign(good(), { title: "B (x)", limit_minutes: 100 }),
   "big-s": Object.assign(good(), { title: "S (x)", group: "stretch", limit_minutes: 170 }),
@@ -166,6 +187,13 @@ test("the result notice: the counts as they are, and a flag for every thing to l
   // an excluded position is said, and is not by itself a flag
   const ex = B.summaryLines(comp((v) => { v.skipped = ["position excluded: t0.0: prompt tokens differ (own 3, llama.cpp 4)"]; }));
   assert.ok(!ex.bad && /position excluded/.test(ex.lines.join("\n")));
+  // 2027-01-02: the kind and the number of positions of the error against the float file, what was left out, and "not computed"
+  const kind = B.summaryLines(comp((v) => { v.chat_thinking = "off on both sides (chat_template_kwargs.enable_thinking=false)"; v.error_vs_float.kind = "text top-5"; v.error_vs_float.positions = 12; v.error_vs_float.dropped_note = "5 position(s) left out because the prompt tokens differ between the runs: c0 (own 10, llama.cpp 17, float run 17)"; }));
+  assert.match(kind.lines.join("\n"), /error against the float file \(text top-5, 12 positions; 5 position\(s\) left out because the prompt tokens differ between the runs: c0 [^)]*\)\): own 0\.12, llama\.cpp 0\.13, ratio 0\.923/);
+  assert.match(kind.lines.join("\n"), /chat asked with thinking off on both sides/);
+  const nc = B.summaryLines(comp((v) => { delete v.error_vs_float; v.error_vs_float_not_computed = "not computed: no position where the three runs read the same prompt (17 position(s) left out ...)"; v.verdicts.error_ratio = "not computed"; }));
+  assert.match(nc.lines.join("\n"), /error against the float file: not computed: no position where the three runs read the same prompt/);
+  assert.ok(!/ratio \d/.test(nc.lines.join("\n")), "no ratio is printed when none was computed");
   assert.strictEqual(B.summaryLines({ models: [] }).bad, true);
   assert.strictEqual(B.summaryLines(null).bad, true);
 });

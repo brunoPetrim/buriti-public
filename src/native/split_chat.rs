@@ -68,7 +68,7 @@ fn generate(split: &Split, req: &ChatRequest, tx: &mpsc::Sender<Bytes>) {
 
     // the prompt; when it does not fit the context the oldest messages go (the last one stays), as in `generate`
     let mut msgs: Vec<ChatMsg> = req.messages.clone();
-    let thinking = req.sampling.enable_thinking.unwrap_or(true);
+    let thinking = req.sampling.enable_thinking.unwrap_or_else(|| tok.thinking_default()); // a77: the default is per model (off for Gemma 4)
     let truncate = req.sampling.truncate_history_thinking.unwrap_or(false);
     let effort = req.sampling.reasoning_effort.as_deref();
     let mut prompt = tok.chat_prompt_full(&msgs, None, thinking, truncate, effort);

@@ -208,6 +208,9 @@ mod multi_tests;
 #[path = "attn_block_tests.rs"]
 mod attn_block_tests;
 #[cfg(test)]
+#[path = "a77_dec_model_tests.rs"]
+mod a77_dec_model_tests; // a77: the decode candidates of `forward` against the old routes, bit for bit
+#[cfg(test)]
 #[path = "batch_spike_tests.rs"]
 mod batch_spike_tests;
 #[cfg(test)]
@@ -1927,8 +1930,10 @@ impl Model {
                 out.par_chunks_mut(rows_per_task).enumerate().for_each(|(ci, chunk)| work(ci, chunk));
             }
             let i = t.dtype as usize;
-            MV_NS[i].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+            let ns = t0.elapsed().as_nanos() as u64;
+            MV_NS[i].fetch_add(ns, std::sync::atomic::Ordering::Relaxed);
             MV_BYTES[i].fetch_add(rp.size_bytes() as u64, std::sync::atomic::Ordering::Relaxed);
+            self.note_head(t, ns, rp.size_bytes() as u64);
             return;
         }
         out.par_chunks_mut(16).enumerate().for_each(|(ci, chunk)| {
@@ -1948,8 +1953,21 @@ impl Model {
             }
         }
         let i = t.dtype as usize;
-        MV_NS[i].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        let ns = t0.elapsed().as_nanos() as u64;
+        MV_NS[i].fetch_add(ns, std::sync::atomic::Ordering::Relaxed);
         MV_BYTES[i].fetch_add((t.rows * t.row_bytes) as u64, std::sync::atomic::Ordering::Relaxed);
+        self.note_head(t, ns, (t.rows * t.row_bytes) as u64);
+    }
+
+    /// a77 (diagnosis, `BURITI_DIAG=1`): the one-token product of the OUTPUT HEAD (the logits) is counted a second time in its own
+    /// counters, so the report can show it apart from the other tensors of the same format. `MV_NS` and `MV_BYTES` still hold it too
+    /// (every sum that existed keeps its meaning). One pointer comparison per product when `t` is not the head.
+    #[inline]
+    fn note_head(&self, t: &Tensor, ns: u64, bytes: u64) {
+        if std::ptr::eq(t, &self.output) {
+            HEAD_NS.fetch_add(ns, std::sync::atomic::Ordering::Relaxed);
+            HEAD_BYTES.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// out[i] = W · xs[i] para `n` vetores de uma vez (`xs`: n×cols, `out`: n×rows_out, token a token).
@@ -2737,6 +2755,12 @@ impl Model {
             cs
         });
 
+        // a77: the (sin, cos) pairs of this position, once per rotary plan instead of once per head of every layer (same bits, see
+        // `a77_dec::RopeOnce`); `BURITI_ROPE_PER_HEAD=1` is the old route. The extra clocks only run with `BURITI_DIAG`.
+        let rope_per_head = super::a77_dec::switches().rope_per_head;
+        let mut rope_once = super::a77_dec::RopeOnce::new();
+        let a77_diag = super::a77_dec::diag_on();
+
         let (n_phys, loops, loop_norm) = self.loop_plan();
         let mut hrm_run = hrm::Run::begin(self, &mut s.x); // HRM-Text (a76): zH, zL and the input of the first pass; `None` for every other model
         for li in 0..n_phys * loops {
@@ -2781,9 +2805,20 @@ impl Model {
                 Some(sp) => (sp.inv(), 1.0), // Spark-X2.5 (a76): the pairs and the base of this kind of layer
                 None => (inv, ms),
             };
+            let t_rope = a77_diag.then(std::time::Instant::now);
+            // a77: the pairs of this layer's plan, computed once per token (`None` = the old route: `rope` computes them per head)
+            let table: Option<&[(f32, f32)]> = match &mrope {
+                Some(cs) => Some(&cs[..]),
+                None if rope_per_head || l.nope => None,
+                None => {
+                    // planted 2: the local plan reads the global frequencies
+                    let (inv_t, ms_t) = if l.local && l.spark.is_none() && super::a77_dec::a77_plant(2) { (self.inv_global(ctx_cfg), c.rope_mscale) } else { (inv, ms) };
+                    Some(rope_once.get(pos, inv_t, ms_t))
+                }
+            };
             for h in 0..(if l.nope { 0 } else { n_head }) {
                 let v = &mut s.q[h * hd..(h + 1) * hd];
-                match &mrope {
+                match table {
                     Some(cs) => rope_cs(v, cs, c.rope_norm),
                     None => rope(v, pos, inv, c.rope_norm, ms),
                 }
@@ -2791,10 +2826,13 @@ impl Model {
             mistral3::scale_q(&mut s.q, self.attn_temp, pos);
             for h in 0..(if l.nope { 0 } else { n_kv }) {
                 let v = &mut s.kk[h * hd..(h + 1) * hd];
-                match &mrope {
+                match table {
                     Some(cs) => rope_cs(v, cs, c.rope_norm),
                     None => rope(v, pos, inv, c.rope_norm, ms),
                 }
+            }
+            if let Some(t) = t_rope {
+                PH_NS[6].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             }
             if l.norm_after_rope {
                 norm_heads(&mut s.q, &l.q_norm, c.eps);
@@ -2816,11 +2854,29 @@ impl Model {
             let t_att = std::time::Instant::now();
             // camada local (Gemma 3): só as últimas `window` posições (cache a partir do início da janela)
             let t0 = if l.swa { (pos + 1).saturating_sub(c.window) } else { 0 };
-            for g in 0..n_kv {
-                // as mesmas contas do lote (`attend_group`): o resultado é idêntico
-                let (a, b) = (g * group * hd, (g + 1) * group * hd);
+            // a77: with enough cache positions the KV heads of the layer are parallel tasks (`a77_dec::DECODE_PAR_MIN_WORK`). Each head
+            // is still one call of the same kernel with its own scores and its own slice of `att`, so no bit depends on who runs it;
+            // `BURITI_ATTN_DECODE_SERIAL=1` keeps the loop below at every length.
+            let np = pos - t0 + 1;
+            let heads_par = n_kv > 1 && n_kv * group == n_head && super::a77_dec::decode_heads_parallel(np, n_head * hd, rayon::current_num_threads());
+            if heads_par {
+                #[cfg(test)]
+                super::a77_dec::PAR_LAYERS.with(|c| c.set(c.get() + 1));
                 let kvv = if s.q8 { KvView::Q8 { k: &s.kq[kli], v: &s.vq[kli] } } else if s.q4 { KvView::Q4 { k: &s.k4[kli], v: &s.v4[kli], rot: s.rot } } else { KvView::F16 { k: &s.k[kli], v: &s.v[kli] } };
-                kvv.attend(&s.q[a..b], t0, pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, &mut s.scores, &mut s.att[a..b]);
+                let (qv, cap) = (&s.q[..], c.att_softcap);
+                s.att[..n_kv * group * hd].par_chunks_mut(group * hd).enumerate().for_each(|(idx, out)| {
+                    // planted 3: the slice of head g + 1 receives the attention of head g
+                    let g = if super::a77_dec::a77_plant(3) { (idx + n_kv - 1) % n_kv } else { idx };
+                    let (a, b) = (g * group * hd, (g + 1) * group * hd);
+                    super::a77_dec::with_scores(group * np, |sc| kvv.attend(&qv[a..b], t0, pos - t0, g, group, hd, kv_dim, scale, cap, sc, out));
+                });
+            } else {
+                for g in 0..n_kv {
+                    // as mesmas contas do lote (`attend_group`): o resultado é idêntico
+                    let (a, b) = (g * group * hd, (g + 1) * group * hd);
+                    let kvv = if s.q8 { KvView::Q8 { k: &s.kq[kli], v: &s.vq[kli] } } else if s.q4 { KvView::Q4 { k: &s.k4[kli], v: &s.v4[kli], rot: s.rot } } else { KvView::F16 { k: &s.k[kli], v: &s.v[kli] } };
+                    kvv.attend(&s.q[a..b], t0, pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, &mut s.scores, &mut s.att[a..b]);
+                }
             }
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             let mut post_eps = c.eps;
@@ -2915,7 +2971,12 @@ impl Model {
 
 /// Diagnóstico das fases fora das multiplicações (só na passada de um token): 0 = quantização da
 /// ativação, 1 = atenção, 2 = SwiGLU (silu), 3 = amostragem (preenchido em mod.rs).
+/// 6 = RoPE of the one-token pass (a77; only counted with `BURITI_DIAG`, the clock does not run otherwise).
 pub static PH_NS: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+
+/// Diagnosis (a77): time and weight bytes of the one-token products of the output head alone (`Model::note_head`); also inside `MV_NS`/`MV_BYTES`.
+pub static HEAD_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static HEAD_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Diagnóstico por tipo de quantização (índice = `Dtype as usize`): ns e bytes de pesos lidos.
 pub static MV_NS: [std::sync::atomic::AtomicU64; Dtype::COUNT] = [const { std::sync::atomic::AtomicU64::new(0) }; Dtype::COUNT];

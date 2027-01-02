@@ -58,6 +58,8 @@ const arg = (a, n, d) => { const i = a.indexOf("--" + n); return i >= 0 && a[i +
 // `--name` alone, or `--name true|yes|1|on`, is on; `--name false` is off; absent = the default
 const flag = (a, n, d = false) => { const i = a.indexOf("--" + n); if (i < 0) return d; const v = a[i + 1]; return v === undefined || v.startsWith("--") ? true : /^(1|true|yes|on)$/i.test(v); };
 const log = (...x) => console.log("[compare]", ...x);
+// planted defects, tests only (BURITI_PLANT_A77_CMP): 1 = the error against the float run keeps a position whose prompt differs (the old behaviour)
+const plantRun = (n) => Number(process.env.BURITI_PLANT_A77_CMP || 0) === n;
 function freeGiB(dir) { try { const s = fs.statfsSync(dir); return (s.bavail * s.bsize) / GiB; } catch (_) { return Infinity; } }
 // The big models and the float controls of compare-llama-big.yml (a76) live in their own manifest, tools/ci-big-manifest.json (same entry shape,
 // checked by tools/ci-big.js); they are added to the table here so that `run --model <id>` finds them. An id of ci-compare-models.json always
@@ -170,8 +172,10 @@ class OwnApp {
       await sleep(500);
     }
   }
-  async chatTop(messages, top = 20) {
-    const j = await this.v1("POST", "/v1/chat/completions", { messages, max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: top, stream: false }, { timeoutMs: 300000 });
+  // `kwargs` (optional): chat_template_kwargs, the same spelling llama-server reads (src/openai.rs `parse_enable_thinking` reads
+  // chat_template_kwargs.enable_thinking first). Absent = the program's default.
+  async chatTop(messages, top = 20, kwargs) {
+    const j = await this.v1("POST", "/v1/chat/completions", { messages, max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: top, stream: false, ...(kwargs ? { chat_template_kwargs: kwargs } : {}) }, { timeoutMs: 300000 });
     const c = j.choices && j.choices[0] && j.choices[0].logprobs && j.choices[0].logprobs.content && j.choices[0].logprobs.content[0];
     if (!c || !Array.isArray(c.top_logprobs)) throw new Error("own engine: no top_logprobs in the chat answer");
     return { prompt_tokens: j.usage && j.usage.prompt_tokens, top: c.top_logprobs.map((t) => ({ token: t.token, bytes: t.bytes, lp: t.logprob })) };
@@ -257,10 +261,20 @@ function cutWords(text, fracs) {
   cuts.add(text);
   return [...cuts];
 }
+// The thinking switch of a chat request, THE SAME on both sides. An entry of the model table may say `"thinking": false` (or true): both
+// engines are then asked with chat_template_kwargs { enable_thinking: <that> } (llama-server: /apply-template and /v1/chat/completions; the own
+// engine: /v1/chat/completions, and BURITI_TEST_THINKING for the ids of `dump_tokens`). Absent = nothing is sent and each side uses its own
+// default, as before. Why: llama-server b13683 defaults to thinking ON and the own engine writes the Gemma 4 prompt with thinking off, so the
+// Gemma 4 template got a `<|think|>` system turn (7 tokens) on one side only: a different REQUEST, reported as "chat prompt ids 0 of 3" and
+// every chat position excluded (compare-llama-big #3, 2027-01-02).
+const thinkingKwargs = (t) => (typeof t === "boolean" ? { enable_thinking: t } : undefined);
 function buildPlan(spec) {
   const texts = [];
   LOGIT_TEXTS.forEach((t, i) => cutWords(t, [0.4, 0.75]).forEach((c, j) => texts.push({ id: `t${i}.${j}`, text: c })));
-  const chats = spec.no_chat_template ? [] : CHAT_CONVS.map((m, i) => ({ id: `c${i}`, messages: m }));
+  const th = typeof spec.thinking === "boolean" ? { thinking: spec.thinking } : {};
+  const chats = spec.no_chat_template ? [] : CHAT_CONVS.map((m, i) => ({ id: `c${i}`, messages: m, ...th }));
+  // `chat_thinking_extra` (default off; needs `thinking`): the first conversation once more with the OTHER setting, on both sides
+  if (chats.length && spec.chat_thinking_extra === true && typeof spec.thinking === "boolean") chats.push({ id: spec.thinking ? "c0.think-off" : "c0.think-on", messages: CHAT_CONVS[0], thinking: !spec.thinking });
   return { texts, chats };
 }
 
@@ -269,17 +283,40 @@ async function collectLlama(server, plan, spec, tokenTexts, wantTokens) {
   if (wantTokens) {
     r.tokens = { texts: [], chats: [] };
     for (const t of tokenTexts) r.tokens.texts.push((await server.tokenize(t, { addSpecial: false, parseSpecial: false })).join(","));
-    if (!spec.no_chat_template) for (const c of TOKEN_CONVS) { const p = await server.applyTemplate(c); r.tokens.chats.push((await server.tokenize(p, { addSpecial: true, parseSpecial: true })).join(",")); }
+    if (!spec.no_chat_template) for (const c of TOKEN_CONVS) { const p = await server.applyTemplate(c, thinkingKwargs(spec.thinking)); r.tokens.chats.push((await server.tokenize(p, { addSpecial: true, parseSpecial: true })).join(",")); }
   }
   for (const p of plan.texts) { const x = await server.completionTop(p.text, 10); r.text[p.id] = { prompt_tokens: x.tokens_evaluated, top: x.top }; }
-  for (const p of plan.chats) { const x = await server.chatTop(p.messages, 20); r.chat[p.id] = x; }
+  for (const p of plan.chats) { const x = await server.chatTop(p.messages, 20, thinkingKwargs(p.thinking)); r.chat[p.id] = x; }
+  // what llama.cpp puts in front of a raw prompt: /completion tokenizes a text prompt with the special tokens of the file (a BOS when
+  // `tokenizer.ggml.add_bos_token` says so); /tokenize without them is the plain text. Only read by rawPromptNote.
+  if (plan.texts.length) try {
+    const t = plan.texts[0].text;
+    r.raw_probe = { special: await server.tokenize(t, { addSpecial: true, parseSpecial: true }), plain: await server.tokenize(t, { addSpecial: false, parseSpecial: false }) };
+  } catch (_) {}
   return r;
 }
 async function collectOwn(app, plan) {
   const r = { text: {}, chat: {} };
   for (const p of plan.texts) r.text[p.id] = await app.textTop(p.text, 5);
-  for (const p of plan.chats) r.chat[p.id] = await app.chatTop(p.messages, 20);
+  for (const p of plan.chats) r.chat[p.id] = await app.chatTop(p.messages, 20, thinkingKwargs(p.thinking));
   return r;
+}
+// When EVERY raw text position was left out because llama.cpp evaluated more prompt tokens than the own engine, say what llama.cpp put in
+// front (from the probe of collectLlama). One line for the report, or null. It changes no number: the positions stay excluded.
+function rawPromptNote(own, llama, plan) {
+  const both = plan.texts.filter((p) => own.text[p.id] && llama.text[p.id] && typeof own.text[p.id].prompt_tokens === "number" && typeof llama.text[p.id].prompt_tokens === "number");
+  if (!both.length) return null;
+  const d = both.map((p) => llama.text[p.id].prompt_tokens - own.text[p.id].prompt_tokens);
+  if (!d.every((x) => x === d[0]) || d[0] === 0) return null;
+  const pr = llama.raw_probe;
+  let front = "";
+  if (pr && Array.isArray(pr.special) && Array.isArray(pr.plain)) {
+    const n = pr.special.length - pr.plain.length;
+    const tail = n > 0 && pr.special.slice(n).join(",") === pr.plain.join(",");
+    front = tail ? `; llama.cpp starts a raw prompt with token id(s) ${pr.special.slice(0, n).join(",")} that the plain text does not have (the BOS the file asks for)`
+      : n === 0 ? "; llama.cpp adds no special token to a raw prompt (its /tokenize with and without special tokens agree)" : "";
+  }
+  return `raw text prompts: on all ${both.length} positions llama.cpp evaluated ${Math.abs(d[0])} token(s) ${d[0] > 0 ? "MORE" : "FEWER"} than the own engine${front}. The two engines did not read the same raw prompt: no text position is compared`;
 }
 
 // own engine vs llama.cpp on the same positions
@@ -304,20 +341,51 @@ function compareLogits(own, llama, plan) {
   if (text.length) out.text = C.aggregate(text, 5);
   return { logits: out, excluded };
 }
-// the error of an engine's quantized file against a float reference (same engine family): chat positions with top-10, text with top-5
-function errorAgainst(data, ref, plan) {
-  const chat = [], text = [];
-  for (const p of plan.chats) if (data.chat[p.id] && ref.chat[p.id]) chat.push(C.positionStats(data.chat[p.id].top, ref.chat[p.id].top, { k: 10, mode: "bytes" }));
-  for (const p of plan.texts) if (data.text[p.id] && ref.text[p.id]) text.push(C.positionStats(data.text[p.id].top, ref.text[p.id].top, { k: 5, mode: "string" }));
-  return { chat: chat.length ? C.aggregate(chat, 10) : null, text: text.length ? C.aggregate(text, 5) : null };
+// Two runs read the same prompt at a position only when their prompt-token counts are equal (the counts are what the two APIs return; a
+// count that one side does not give cannot refuse the position, as in compareLogits).
+const samePrompt = (a, b) => plantRun(1) || !(typeof a.prompt_tokens === "number" && typeof b.prompt_tokens === "number" && a.prompt_tokens !== b.prompt_tokens);
+// the error of an engine's quantized file against a float reference: chat positions with top-10, text with top-5. A position whose prompt
+// differs between the two runs is NOT compared (logits of different prompts are not an error of the file): it is named in `dropped`.
+// `only` (optional): { chat: Set of ids, text: Set of ids }, the positions to use.
+function errorAgainst(data, ref, plan, only) {
+  const chat = [], text = [], dropped = [], used = { chat: [], text: [] };
+  for (const [kind, list, acc, opt] of [["chat", plan.chats, chat, { k: 10, mode: "bytes" }], ["text", plan.texts, text, { k: 5, mode: "string" }]]) {
+    for (const p of list) {
+      const a = data[kind][p.id], b = ref[kind][p.id];
+      if (!a || !b || (only && !only[kind].has(p.id))) continue;
+      if (!samePrompt(a, b)) { dropped.push(`${p.id}: prompt tokens differ (${a.prompt_tokens} against ${b.prompt_tokens} in the float run)`); continue; }
+      acc.push(C.positionStats(a.top, b.top, opt));
+      used[kind].push(p.id);
+    }
+  }
+  return { chat: chat.length ? C.aggregate(chat, 10) : null, text: text.length ? C.aggregate(text, 5) : null, used, dropped };
+}
+// The "error against the float file" of one quantized file: each engine's run of the file against llama.cpp's run of the FLOAT file, on the
+// positions where ALL THREE runs read the same prompt (so the two means are over the same positions and the ratio means something).
+// Chat positions when at least one is left, else the text positions, else no ratio at all. Never a ratio over different prompts: the first
+// float controls of Gemma 4 E2B and SEA-LION v5 E2B published 6.45 and 8.05 that way (compare-llama-big #3, 2027-01-02).
+function errorVsFloat(odata, ldata, ref, plan) {
+  const ok = { chat: new Set(), text: new Set() }, left = [];
+  for (const [kind, list] of [["chat", plan.chats], ["text", plan.texts]]) for (const p of list) {
+    const o = odata[kind][p.id], l = ldata[kind][p.id], f = ref[kind][p.id];
+    if (!o || !l || !f) continue;
+    if (samePrompt(o, f) && samePrompt(l, f)) ok[kind].add(p.id);
+    else left.push(`${p.id} (own ${o.prompt_tokens}, llama.cpp ${l.prompt_tokens}, float run ${f.prompt_tokens})`);
+  }
+  const eo = errorAgainst(odata, ref, plan, ok), el = errorAgainst(ldata, ref, plan, ok);
+  const dropped_note = left.length ? `${left.length} position(s) left out because the prompt tokens differ between the runs: ${left.slice(0, 6).join(", ")}${left.length > 6 ? ", ..." : ""}` : undefined;
+  const head = eo.chat && el.chat ? { own: eo.chat, llama: el.chat, kind: "chat top-10", positions: eo.chat.positions } : eo.text && el.text ? { own: eo.text, llama: el.text, kind: "text top-5", positions: eo.text.positions } : null;
+  if (!head) return { computed: false, why: left.length ? `not computed: no position where the three runs read the same prompt (${dropped_note})` : "not computed: no position in common with the float run" };
+  return { computed: true, value: { ...head, dropped: left.length, dropped_note, ratio: C.errorRatio(head.own, head.llama), definition: "mean |dlogprob| of each engine's file against llama.cpp's float (F16) run of the same prompts, over the positions where the three runs have the same prompt tokens; ratio = own / llama.cpp" } };
 }
 
 // ---------------------------------------------------------------- token ids (own code: the ignored test dump_tokens)
-async function ownTokenIds({ cargo, repo, model, texts, timeoutMs = 3600000, cargoArgs = ["test", "--locked", "--bin", "buriti", "dump_tokens", "--", "--ignored", "--nocapture"] }) {
+async function ownTokenIds({ cargo, repo, model, texts, thinking, timeoutMs = 3600000, cargoArgs = ["test", "--locked", "--bin", "buriti", "dump_tokens", "--", "--ignored", "--nocapture"] }) {
   const tf = path.join(os.tmpdir(), "buriti-token-texts.json");
   fs.writeFileSync(tf, JSON.stringify(texts || TOKEN_TEXTS));
   return new Promise((resolve) => {
-    const p = spawn(cargo, cargoArgs, { cwd: repo, env: { ...process.env, BURITI_TEST_MODEL: model, BURITI_TEST_FILE: tf }, stdio: ["ignore", "pipe", "pipe"] });
+    // `thinking` (the entry's switch): dump_tokens renders the chat prompts with thinking off when BURITI_TEST_THINKING=0 (src/native/model.rs)
+    const p = spawn(cargo, cargoArgs, { cwd: repo, env: { ...process.env, BURITI_TEST_MODEL: model, BURITI_TEST_FILE: tf, ...(typeof thinking === "boolean" ? { BURITI_TEST_THINKING: thinking ? "1" : "0" } : {}) }, stdio: ["ignore", "pipe", "pipe"] });
     let o = "";
     p.stdout.on("data", (d) => (o += d));
     p.stderr.on("data", (d) => (o += d));
@@ -379,6 +447,7 @@ async function pairedSpeed({ app, llamaBin, llamaRoot, modelFile, threads, round
 async function runVariant(ctx, spec, label, file, { floatRef = null, speed = true, tokens = true, keepData = false }) {
   const v = { label, file: path.basename(file), bytes: fs.statSync(file).size, sha256_verified: true, skipped: [] };
   const plan = buildPlan(spec);
+  if (typeof spec.thinking === "boolean" && plan.chats.length) v.chat_thinking = `${spec.thinking ? "on" : "off"} on both sides (chat_template_kwargs.enable_thinking=${spec.thinking})${spec.chat_thinking_extra === true ? "; one extra position with the other setting" : ""}`;
   const llamaArgs = ["-m", file, "-t", String(ctx.threads), "-c", "4096", "-np", "1", ...(ctx.llamaDevice ? ["-dev", "none", "-ngl", "0"] : ["-ngl", "0"]), ...(spec.llama_args || [])];
   let ldata, odata, ltok = null;
   const server = new L.LlamaServer({ bin: ctx.llama.server, root: ctx.llama.root, args: llamaArgs });
@@ -400,13 +469,15 @@ async function runVariant(ctx, spec, label, file, { floatRef = null, speed = tru
     if (ldata) {
       const cl = compareLogits(odata, ldata, plan);
       v.logits = cl.logits;
+      const rn = rawPromptNote(odata, ldata, plan);
+      if (rn) v.skipped.push(rn); // before the positions: the report keeps only the first lines
       if (cl.excluded.length) v.skipped.push(...cl.excluded.slice(0, 8).map((x) => "position excluded: " + x));
       if (floatRef && floatRef.llama && floatRef.own) {
-        const eo = errorAgainst(odata, floatRef.llama, plan), el = errorAgainst(ldata, floatRef.llama, plan);
-        const head = eo.chat && el.chat ? { own: eo.chat, llama: el.chat, kind: "chat top-10" } : eo.text && el.text ? { own: eo.text, llama: el.text, kind: "text top-5" } : null;
-        if (head) v.error_vs_float = { ...head, ratio: C.errorRatio(head.own, head.llama), definition: "mean |dlogprob| of each engine's file against llama.cpp's float (F16) run of the same prompts; ratio = own / llama.cpp" };
+        const e = errorVsFloat(odata, ldata, floatRef.llama, plan);
+        if (e.computed) v.error_vs_float = e.value;
+        else v.error_vs_float_not_computed = e.why;
         const ownF = errorAgainst(odata, floatRef.own, plan);
-        if (ownF.chat) v.error_vs_float_own_engine = { own_vs_own_float: ownF.chat };
+        if (ownF.chat) v.error_vs_float_own_engine = { own_vs_own_float: ownF.chat, positions: ownF.chat.positions, dropped: ownF.dropped.length };
       }
     }
     if (speed && ldata) v.speed = await pairedSpeed({ app, llamaBin: ctx.llama.bench, llamaRoot: ctx.llama.root, modelFile: file, threads: ctx.threads, rounds: ctx.rounds, coolSeconds: ctx.cool, llamaExtra: ctx.llamaDevice ? ["-dev", "none", "-ngl", "0"] : ["-ngl", "0"] });
@@ -422,7 +493,7 @@ async function runVariant(ctx, spec, label, file, { floatRef = null, speed = tru
   } finally { await app.stop(); }
   if (tokens && ldata && ldata.tokens) {
     if (ctx.cargo) {
-      const t = await ownTokenIds({ cargo: ctx.cargo, repo: ctx.repo, model: file, texts: tokenTextsFor(spec) });
+      const t = await ownTokenIds({ cargo: ctx.cargo, repo: ctx.repo, model: file, texts: tokenTextsFor(spec), thinking: spec.thinking });
       v.tokens = t.ok ? compareTokens(t, ldata.tokens, spec) : { status: "skipped", why: t.why };
     } else v.tokens = { status: "skipped", why: "token ids were not compared: cargo is not available or --no-tokens was given (the token ids of the own tokenizer come from `cargo test dump_tokens`)" };
   } else if (!tokens) v.tokens = { status: "skipped", why: "same vocabulary as the first file of this model: not repeated" };
@@ -430,7 +501,7 @@ async function runVariant(ctx, spec, label, file, { floatRef = null, speed = tru
   v.verdicts = {
     tokens: C.tokensVerdict(v.tokens),
     logits: v.logits ? (label.startsWith("F16") || label === "float" ? C.logitsVerdictFloat(C.combineLogits(v.logits.chat, v.logits.text)) : C.logitsVerdictQuant(C.combineLogits(v.logits.chat, v.logits.text))) : "not run",
-    error_ratio: v.error_vs_float ? C.errorRatioVerdict(v.error_vs_float.ratio) : undefined,
+    error_ratio: v.error_vs_float ? C.errorRatioVerdict(v.error_vs_float.ratio) : v.error_vs_float_not_computed ? "not computed" : undefined,
     speed: v.speed && v.speed.status === "measured" ? `prefill ${v.speed.prefill.ratio_of_medians_pct}% (${C.speedLabel(v.speed.prefill.ratio_of_medians_pct, v.speed.prefill.spread_pct)}), generation ${v.speed.generation.ratio_of_medians_pct}% (${C.speedLabel(v.speed.generation.ratio_of_medians_pct, v.speed.generation.spread_pct)})` : "not measured",
   };
   return { v, plan, ldata, odata: keepData ? odata : null };
@@ -728,7 +799,7 @@ async function runMain(a) {
   return comp;
 }
 
-module.exports = { fetchFile, loadModels, noteData, pinnedUrl, ownEncoderDumps, compareWordpiece, wordpieceVerdict, variantLabels, normalizeDiagEnv, diagLines, neonModeLine, DIAG_KEEP, arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
+module.exports = { errorVsFloat, rawPromptNote, thinkingKwargs, collectLlama, collectOwn, fetchFile, loadModels, noteData, pinnedUrl, ownEncoderDumps, compareWordpiece, wordpieceVerdict, variantLabels, normalizeDiagEnv, diagLines, neonModeLine, DIAG_KEEP, arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

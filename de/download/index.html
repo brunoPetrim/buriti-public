@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Herkunftsnachweis (ab Version 0.9.10)</h3>
     <p data-i18n="d849bce5">Die Prüfsumme sagt, dass der Download unversehrt ist; sie sagt nicht, wer die Datei gebaut hat. Ab Version 0.9.10 trägt jede veröffentlichte Datei außerdem eine GitHub-Artefakt-Attestierung (Sigstore, ohne gespeicherten Schlüssel), die besagt, dass die Datei vom Veröffentlichungs-Workflow des öffentlichen Repositorys gebaut wurde. Jeder, der die GitHub-Kommandozeile hat, kann sie prüfen:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti führt dieselbe Prüfung mit eigenem Code durch, bevor es sich bei einer Aktualisierung selbst ersetzt. Das ist keine Windows- oder Apple-Signatur: SmartScreen und Gatekeeper warnen beim ersten Start weiterhin. Bis 0.9.10 veröffentlicht ist, gibt es noch keine Attestierung einer Buriti-Datei, deshalb schlägt der Befehl für die Dateien älterer Versionen fehl.</p>
+    <p data-i18n="3f25369e">Buriti führt dieselbe Prüfung mit eigenem Code durch, bevor es sich bei einer Aktualisierung selbst ersetzt. Das ist keine Windows- oder Apple-Signatur: SmartScreen und Gatekeeper warnen beim ersten Start weiterhin. Dateien, die vor 0.9.10 veröffentlicht wurden, tragen keine Attestierung, deshalb schlägt der Befehl für sie fehl.</p>
   </div>
 </section>
 

@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Preuve d'origine (à partir de la version 0.9.10)</h3>
     <p data-i18n="d849bce5">La somme de contrôle dit que le téléchargement est intact ; elle ne dit pas qui a compilé le fichier. À partir de la version 0.9.10, chaque fichier publié porte aussi une attestation d'artefact GitHub (Sigstore, sans clé stockée), qui dit que le fichier a été compilé par le workflow de publication du dépôt public. Toute personne qui a la ligne de commande GitHub peut la vérifier :</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti fait la même vérification avec son propre code avant de se remplacer lui-même lors d'une mise à jour. Ce n'est pas une signature Windows ni Apple : SmartScreen et Gatekeeper avertissent toujours au premier démarrage. Tant que la 0.9.10 n'est pas publiée, il n'existe encore aucune attestation d'un fichier Buriti, donc la commande échoue pour les fichiers des versions plus anciennes.</p>
+    <p data-i18n="3f25369e">Buriti fait la même vérification avec son propre code avant de se remplacer lui-même lors d'une mise à jour. Ce n'est pas une signature Windows ni Apple : SmartScreen et Gatekeeper avertissent toujours au premier démarrage. Les fichiers publiés avant la 0.9.10 ne portent aucune attestation, donc la commande échoue pour eux.</p>
   </div>
 </section>
 

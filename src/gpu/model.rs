@@ -455,8 +455,9 @@ impl GpuModel {
         let add_res = ops::add(&dev, &add, n_embd as u32)?;
         let act = ops::act(&dev, &Op::act(if c.gelu { Act::GeluMul } else { Act::SiluMul }), n_ff as u32)?;
         let kvw = KvWrite::new(&dev, &Op::kv_write(), shape)?;
-        let attn = Attention::new(&dev, &Op::attn_decode(), shape)?;
-        let attn_local = Attention::new(&dev, &Op::attn_decode(), shape)?;
+        // a77: the kernel shared across a grouped-query group when the model has groups and it passes its check; the per-head kernel otherwise
+        let attn = Attention::auto(&dev, shape)?;
+        let attn_local = attn.twin(&dev)?;
 
         let mut weight_bytes = embd.resident_bytes + output.as_ref().map_or(0, |o| o.resident_bytes);
         for l in &layers {

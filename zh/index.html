@@ -97,7 +97,7 @@
     <p data-i18n="dc3f72fb" class="sub">单个可执行文件，大小约 45 至 50 MB。你的聊天记录加密保存在你的机器上。没有遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
       <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn primary" href="download/">下载</a> <a class="btn secondary" href="#build">从源码构建</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.9.13</strong>
+      <strong class="ver" translate="no" id="site-version">v0.9.14</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
       <li data-i18n="47d06b58"><strong>获取方式。</strong>单个可执行文件，大小约 45 至 50 MB：<a href="download/">下载适用于你系统的测试版本</a>（尚无 Windows 或 Apple 签名），或从源代码构建（见<a href="#build">从源代码构建</a>）。</li>
@@ -161,7 +161,7 @@
       <li data-i18n="64f3148f">可附加文本、代码、PDF 和 Word 文件、音频或图片，也可以指定一个文件夹向自己的文档提问：一切都留在你的电脑上。音频（Voxtral Mini）和图片（Qwen3-VL 2B、SmolVLM 500M）在自有引擎中用 CPU 运行；它们只用电脑合成的语音和绘制的图片与 llama.cpp 对照检查过，没有用真实录音或照片检查过。</li>
       <li data-i18n="b5e2d153">导出对话，查看每秒 tokens 和内存占用，并在空闲时卸载模型。</li>
       <li data-i18n="dff2faa8">自带引擎：函数调用（部分模型系列）、嵌入、重排序和 JSON Schema 输出。</li>
-      <li data-i18n="bccf23ad"><strong>把模型变小</strong>（“模型”标签页）：用 Buriti 自带的、以 Rust 编写的量化器，为你已有的模型创建一个更小的副本，可选 25 种格式之一，从 <code>Q8_0</code> 一直到 <code>IQ1_S</code>，不使用 <code>llama-quantize</code>。它会先显示确切大小，检查磁盘剩余空间，可以随时取消，并且绝不修改原文件。非常小的格式会用到重要性矩阵，该矩阵也由 Buriti 自己生成。在两个小型测试模型上，其输出与 llama.cpp 逐字节完全相同。尚未在大模型上或 Windows 以外的系统上测试，也没有人评判过最小格式的回答质量。</li>
+      <li data-i18n="f80e154e"><strong>把模型变小</strong>（“模型”标签页）：用 Buriti 自带的、以 Rust 编写的量化器，为你已有的模型创建一个更小的副本，可选 25 种格式之一，从 <code>Q8_0</code> 一直到 <code>IQ1_S</code>，不使用 <code>llama-quantize</code>。它会先显示确切大小，检查磁盘剩余空间，可以随时取消，并且绝不修改原文件。非常小的格式会用到重要性矩阵，该矩阵也由 Buriti 自己生成。在两个小型测试模型上，其输出与 llama.cpp 逐字节完全相同。在 CI 中，它在 Linux x86-64 上也逐字节完全相同；在 ARM64 和 macOS 上有一小部分块不同，原因未知。尚未在大模型上测试，也没有人评判过最小格式的回答质量。</li>
       <li data-i18n="d4fde27e"><strong>LoRA 适配器</strong>：在模型之上添加一个小文件（一种语言、一个主题、一种风格）；它就地使用，不会复制任何内容。在自带引擎中，它适用于 Qwen2、Qwen3、Llama、Gemma 3、Phi-3、Granite、SmolLM3、Qwen3-MoE 和 OLMoE 模型，不会合并进权重；使用 llama.cpp 时则原样传递。在一次使用真实适配器的测试中，两个引擎对首选词元的判断一致，变化幅度相近；生成速度慢约 8%，提示词处理慢 12% 到 19%。即使选择了 GPU，它也在 CPU 上计算。</li>
       <li data-i18n="3b3e4833"><strong>翻译按钮</strong>位于消息框旁边：打开一个窗口，使用它自己的翻译模型，并在窗口中选择（TranslateGemma 4B，或 MADLAD-400 3B，后者在 14 个简短测试句中译对 12 个，斯瓦希里语和约鲁巴语译错，或小型的 Hy-MT3 1.8B，尚无人评判，或 TranslatePsy-AfriSLM 2B，用于英语与 19 种非洲语言之间的互译，同样尚无人评判；它们从“模型”标签页下载；如果都没有安装，窗口会带你到它们那里）。对于配置较低的电脑，窗口还提供 Opus-MT（实验性），英语和西班牙语的下载大小从 52 MB 起。它与聊天模型相互独立，不会改动聊天模型。TranslateGemma 支持 51 种语言之间的翻译，窗口会按语言说明该模型的作者对其评测得好、较差还是完全没有评测（依据他们发布的评估）。文本不会保存到你的对话中。</li>
       <li data-i18n="ad297fbf"><strong>非洲语言翻译</strong>：TranslatePsy-AfriSLM 2B（1.6 GB，由 Tether AI Research 发布）可在英语与 19 种非洲语言之间翻译，其中包括阿姆哈拉语、豪萨语、伊博语、奥罗莫语、绍纳语、斯瓦希里语、约鲁巴语和祖鲁语。其中一方必须是英语。在真实文件上，Buriti 的引擎写出的对话与 llama.cpp 完全一致，并且在 4 段文本中有 4 段给出了相同的首选；尚无人评判过它的译文，它的制作者也只用自动评分衡量过它。它的权重采用 Apache 2.0；制作者称训练用的译文来自一个采用非商业许可证的模型。</li>
@@ -220,7 +220,7 @@
       <li data-i18n="48dc06cd"><strong>控制会思考的模型</strong>：思考上限和“现在回答”按钮。在一个问题上，一个真实的 0.6B 模型在 900 个 token 内没有给出回答；设了上限后，它在 9 秒内给出了正确回答。</li>
       <li data-i18n="70189f6d"><strong>你选择保存的事实</strong>（默认关闭，加密保存）可以随你的问题一起发送，可选的守卫模型可以在回答之前检查消息。</li>
       <li data-i18n="6ad38d3d"><strong>教一个小模型</strong>（实验性）：一个引导流程，由较大的模型编写示例，用这些示例训练小模型，再用表格对比训练前后的表现。在一次真实运行中（1.5B 的教师、0.5B 的学生、57 个示例、在笔记本电脑上训练 21 分钟），一项四个标签的分类任务在 24 个新问题上的正确回答数从 6 个升到 23 个。一项范围很窄的任务，运行一次。</li>
-      <li data-i18n="1931bbab"><strong>谁在说话</strong>（实验性）：转写结果可以标明每一段是哪个人说的。对 Buriti 生成的两个声音识别正确；尚未用真人测试。除 Whisper 之外，还有三个模型可以把语音转成文字：Cohere Transcribe 2 Nano 支持 14 种语言，Qwen3-ASR 支持 30 种语言，包括葡萄牙语（在三段简短录音上，两段葡萄牙语、一段英语，0.6B 给出的句子与 llama.cpp 相同；1.7B 没有试过），以及自 0.9.11 起的 TinyASR，这是一个 32 MB 的文件，支持英语、西班牙语、意大利语和葡萄牙语，需要告诉它是哪种语言。TinyASR 是依据其制作者的库编写的；它在一台笔记本电脑上转写了两段简短的真实录音，一段英语、一段葡萄牙语，尚未与该库做过对比。</li>
+      <li data-i18n="d1235922"><strong>谁在说话</strong>（实验性）：转写结果可以标明每一段是哪个人说的。对 Buriti 生成的两个声音识别正确；尚未用真人测试。除 Whisper 之外，还有三个模型可以把语音转成文字：Cohere Transcribe 2 Nano 支持 14 种语言，Qwen3-ASR 支持 30 种语言，包括葡萄牙语（在三段简短录音上，两段葡萄牙语、一段英语，0.6B 给出的句子与 llama.cpp 相同；1.7B 没有试过），以及自 0.9.11 起的 TinyASR，这是一个 32 MB 的文件，支持英语、西班牙语、意大利语和葡萄牙语，需要告诉它是哪种语言。TinyASR 是依据其制作者的库编写的；它在一台笔记本电脑上转写了两段简短的真实录音，一段英语、一段葡萄牙语，在 CI 中，它在一个片段上给出了与该库相同的 token。</li>
       <li data-i18n="d31dbfcf"><strong>JSON 回答和工具调用写得更快了</strong>：只能有一种写法的部分不再逐个猜测。在一台笔记本上用三个小模型生成同样的 12 个回答，耗时减少了 11% 到 25%。</li>
       <li data-i18n="9a08785c"><strong>面向使用 API 的程序</strong>：在每个请求中选择 LoRA 适配器，文件只需发送一次、之后引用即可（<code>/v1/files</code>，加密存储，除非你另选天数，否则 30 天后删除），并可用 Prometheus 读取服务器的各项数据（<code>GET /metrics</code>）。</li>
       <li data-i18n="cfdaed35"><strong>图片工具</strong>（实验性）：在你的电脑上去除图片背景或将图片放大四倍。第二个抠图模型 BEN3 对一张照片抠得更好，在笔记本上用了两分钟；其许可证禁止军事和武器用途，模型卡片上也有说明。你还可以在照片中指向某个物体来选中它：打开照片需 28 秒，之后每个点半秒。</li>
@@ -229,9 +229,9 @@
       <li data-i18n="839d16cf"><strong>从零训练一个微型模型</strong>（实验性）：一个非常小的 DeepSeek 风格模型在你的处理器上从纯文本文件中学习。仅供学习：结果不是一个助手。自 0.9.11 起，被暂停或因关闭 Buriti 而中断的训练可以在下次启动时继续（仅在一次虚构的运行上测试过）。</li>
       <li data-i18n="48bdce56"><strong>低精度面板</strong>：8 位浮点会给你的模型权重带来哪些变化、节省多少。这是一份说明，不是速度测试。</li>
       <li data-i18n="63b80c60"><strong>检查新版本</strong>（0.9.10 新增）：设置中的一个按钮会向项目的公开发布页询问是否有更新的版本。在你按下它之前，不会发出任何询问。它会显示版本、日期和大小，只有在你确认之后，Buriti 才会下载适用于你系统的文件、校验它、替换程序并重新启动。0.9.10 是第一个带有该按钮的版本，因此第一次真正的更新将是升级到它之后的那个版本：两个已发布版本之间的更新还没有发生过，重新启动也没有在 Linux 或 macOS 上试过。</li>
-      <li data-i18n="f177f773"><strong>已发布文件的来源证明</strong>（自 0.9.10 起）：每个已发布的文件都带有一份 GitHub 工件证明（Sigstore，不存储密钥），说明它是由公开仓库的发布工作流构建的。Buriti 在替换自身之前会用自己的代码验证它，任何人也都可以用 <code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code> 检查文件。它不是 Windows 或 Apple 签名：SmartScreen 和 Gatekeeper 仍会发出警告。Buriti 自身文件的首批证明是在 0.9.10 发布时生成的（Buriti 自己的验证器接受了六个已发布文件中的三个，并拒绝了一个被改动的文件和另一个项目的证明）。自 0.9.11 起，发布工作流还会用它刚构建的程序逐一检查这些证明；这项检查将在 0.9.11 发布时首次运行。</li>
+      <li data-i18n="69ac0acb"><strong>已发布文件的来源证明</strong>（自 0.9.10 起）：每个已发布的文件都带有一份 GitHub 工件证明（Sigstore，不存储密钥），说明它是由公开仓库的发布工作流构建的。Buriti 在替换自身之前会用自己的代码验证它，任何人也都可以用 <code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code> 检查文件。它不是 Windows 或 Apple 签名：SmartScreen 和 Gatekeeper 仍会发出警告。Buriti 自身文件的首批证明是在 0.9.10 发布时生成的（Buriti 自己的验证器接受了六个已发布文件中的三个，并拒绝了一个被改动的文件和另一个项目的证明）。自 0.9.11 起，发布工作流还会用它刚构建的程序逐一检查这些证明；自 0.9.11 起，这项检查在每次发布时都已通过。</li>
     </ul>
-    <p data-i18n="4471030e">目录包含 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat、LFM、DeepSeek、Mellum、Nemotron、Aion、Ternary Bonsai、TinyLlama、MobileLLaMA、Voxtral、GLM、Laguna、Muse、Kimi、Clef、gpt-oss 和 SmolVLM 模型，从 0.5B 到非常大的实验性模型都有，另有嵌入、重排序和翻译模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 42 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen3.5、Qwen2.5、Qwen2.5-Coder、Qwen3-Coder 30B、Llama 3.1 和 3.2、Mistral 7B v0.3、Ministral 3、DeepSeek-R1-0528 8B、Gemma 3、Phi、SmolLM3 和 MiniCPM 5；多数为 4-bit，部分为 8-bit 或 DWQ；其中有几个从未用真实文件运行过）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。</p>
+    <p data-i18n="a5ce0f02">目录包含 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat、LFM、DeepSeek、Mellum、Nemotron、Aion、Quark、Spark-X2.5、K2-Horizon、Mimir、Maple、CodeGemma、Ternary Bonsai、TinyLlama、MobileLLaMA、Voxtral、GLM、Laguna、Muse、Kimi、Clef、gpt-oss 和 SmolVLM 模型，从 0.5B 到非常大的实验性模型都有，另有嵌入、重排序和翻译模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 42 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen3.5、Qwen2.5、Qwen2.5-Coder、Qwen3-Coder 30B、Llama 3.1 和 3.2、Mistral 7B v0.3、Ministral 3、DeepSeek-R1-0528 8B、Gemma 3、Phi、SmolLM3 和 MiniCPM 5；多数为 4-bit，部分为 8-bit 或 DWQ；其中有几个从未用真实文件运行过）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。</p>
     <p data-i18n="7f8a57af">在 Buriti 自有引擎上仍属实验性、也可通过 llama.cpp 运行的目录模型：<strong>GLM-OCR</strong>（读取文档图像中的文字，MIT 许可证）、<strong>Granite Docling 258M</strong>（仅在一页合成页面上检查过），以及 <strong>gpt-oss 20B</strong>（12 GB 的推理模型：在一台 16 GB 的电脑上加载约花了 11 分钟，在一次简短测试中每秒生成约 1 到 3 个词元）。</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> 既能在 Buriti 自带的引擎中运行，也能通过 llama.cpp 运行（已与 llama.cpp 对照检查：11 个文本中有 11 个词元 id 完全一致；在四个短文本上，相对于同等大小的浮点参考的误差与 llama.cpp 的相当）。它是社区转换版本，翻译窗口需要用到它。</p>
     <p data-i18n="73c18b8f"><strong>DeepSeek-R1 Distill Qwen 1.5B 和 Llama 8B</strong>（在 <code>&lt;think&gt;</code> 标签内思考的推理模型）可在 Buriti 自有引擎中运行，也可通过 llama.cpp 运行。1.5B 已在 F16 文件上与 llama.cpp 对照检查：在四段短文本上 top-10 相同，logits 相差在 0.0011 以内。8B 已在其 Q8_0 和 Q4_K_M 文件上检查：在四段文本上 token id 相同、聊天提示 id 相同、top-1 相同。Qwen 7B 和 0528 Qwen3 8B 蒸馏版在自有引擎中为实验性（token 与 llama.cpp 相同，在四段文本上 top-1 相同，没有浮点参照）；Qwen 14B 在自有引擎中为实验性，且未做比较。</p>
@@ -273,11 +273,11 @@
           <tr><td translate="no">Qwen3-VL 2B</td><td translate="no">F16: text + image</td></tr>
           <tr><td translate="no">StarCoder2 (3B, 7B, 15B)</td><td data-i18n="9125c3e5">仅验证了量化文件（证据较弱）</td></tr>
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">仅验证了量化文件（证据较弱）</td></tr>
-          <tr><td data-i18n="6fed4aed">Qwen 3.5（Gated DeltaNet 混合架构）</td><td data-i18n="ef5c1acd">0.8B：token id、聊天 id 以及扩展为 F32 的 logits 相差在 0.0006 以内。4B 和 9B：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）。2B：token id 和聊天 id 相同，6 个文本中有 6 个首选答案相同，量化误差约为 llama.cpp 的 0.87</td></tr>
+          <tr><td data-i18n="6fed4aed">Qwen 3.5（Gated DeltaNet 混合架构）</td><td data-i18n="f78977b8">0.8B：token id、聊天 id 以及扩展为 F32 的 logits 相差在 0.0006 以内。4B 和 9B：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同；在 CI 中 4B 还与未量化的文件做了比较（运行一次，差异 0.008 到 0.028），9B 仅与量化文件比较（证据较弱）。2B：token id 和聊天 id 相同，6 个文本中有 6 个首选答案相同，量化误差约为 llama.cpp 的 0.87</td></tr>
           <tr><td translate="no">MiniCPM 5 (1B, 2B)</td><td data-i18n="c5c718d2">token id 和聊天 id 相同；F16 对照：对数概率最大差异为 0.0026（1B）和 0.002（2B）</td></tr>
           <tr><td translate="no">Granite 4.2 3B</td><td data-i18n="9840fedc">11 个文本中 11 个的 token id 相同；各引擎的量化文件相对官方 BF16 的误差为 Buriti 0.330、llama.cpp 0.365（比值 0.90）；在 BF16 文件本身上，最大差异为 0.02 到 0.07，高于严格的 0.003</td></tr>
           <tr><td translate="no">SmolLM3 3B</td><td data-i18n="60b0eb48">token id 和聊天 id 相同；F16 对照：对数概率最大差异 0.0018，量化误差比值 1.00</td></tr>
-          <tr><td translate="no">Ornith 1.5 9B, Gemma-SEA-LION v4 4B, GigaChat 3.1</td><td data-i18n="fbf1bafc">token id 和聊天 id 相同，4 个文本中 4 个的最佳答案相同，仅限量化文件（证据较弱）</td></tr>
+          <tr><td translate="no">Ornith 1.5 9B, Gemma-SEA-LION v4 4B, GigaChat 3.1</td><td data-i18n="a8ce9116">token id 和聊天 id 相同，4 个文本中 4 个的最佳答案相同；在 CI 中 SEA-LION 模型还与未量化的文件做了比较（运行一次，差异 0.0016），另外两个仅与量化文件比较（证据较弱）</td></tr>
           <tr><td translate="no">Jan v3.5 4B</td><td data-i18n="96c88829">Qwen 3 的微调版本：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）</td></tr>
           <tr><td translate="no">LFM2.5 1.2B, LFM3 1.7B</td><td data-i18n="c6ad7b8f">在五段文本上的 F16 对照：前 10 名相同，最大对数概率差为 0.0019 和 0.0034；没有比较目录中的量化文件</td></tr>
           <tr><td translate="no">Gemma 4 (E2B, E4B: experimental)</td><td data-i18n="0276aca2">E2B：token id、聊天 id 和最佳答案相同，差异最高 3.1；两个引擎都与更精细的文件相差较远，Buriti 稍小一些（平均 1.8 对 2.3）。E4B：5 个文本中 5 个的最佳答案相同，差异最高 1.3，没有 float 参考。12B（不再是实验性）：token id 和聊天 id 相同，差异最高 3.4；在三个短文本上，两个引擎与不做舍入计算的同一文件相差程度相当</td></tr>
@@ -286,9 +286,10 @@
           <tr><td translate="no">Mistral Small 4, Muse Glimmer 1.5, Inkling 2 Mini</td><td data-i18n="4eb24ec8">实验性。token id 相同，4 段文本中有 4 段的首选一致，只以裁剪到几层的文件做过比较</td></tr>
           <tr><td translate="no">TinyLlama 1.1B, MobileLLaMA 1.4B / 2.7B</td><td data-i18n="87eb5c56">11 段文本中有 11 段的 token id 相同；在 TinyLlama 和 MobileLLaMA 1.4B 上有 F16 对照（最大对数概率差 0.0026）；MobileLLaMA 2.7B 只与 Q8_0 文件对照（证据较弱）</td></tr>
           <tr><td translate="no">Gemma 3 270M, Gemma-SEA-LION v5 E2B</td><td data-i18n="6289a6b0">实验性。真实文件：4 段文本中有 4 段的首选一致；SEA-LION v5 的 token 和聊天提示也相同，而它的数值差异比这类文件通常的差异更大</td></tr>
-          <tr><td translate="no">Nemotron 3 Nano 4B, Hy-MT3 1.8B, Nanbeige4.3 3B</td><td data-i18n="d640acb9">真实文件：token id 和聊天 id 相同，所有试过的文本（4 到 6 段）首选一致；对数概率的最大差异在 Nemotron 上为 0.23，在 Hy-MT3 上为 0.43；Nanbeige 在该模型精度较高的文件上很接近（平均 0.07 到 0.12），在较小的文件上差一些；仅量化文件（证据较弱）</td></tr>
+          <tr><td translate="no">Nemotron 3 Nano 4B, Hy-MT3 1.8B, Nanbeige4.3 3B</td><td data-i18n="84636322">真实文件：token id 和聊天 id 相同，所有试过的文本（4 到 6 段）首选一致；对数概率的最大差异在 Nemotron 上为 0.23，在 Hy-MT3 上为 0.43；Nanbeige 在该模型精度较高的文件上很接近（平均 0.07 到 0.12），在较小的文件上差一些；在 CI 中每个模型还与未量化的文件做了比较（运行一次：Nemotron 差异 0.0076，Hy-MT3 差异 0.0005，Nanbeige 差异 0.025 到 0.098）</td></tr>
           <tr><td translate="no">Aion 1.0 Instruct 2.3B</td><td data-i18n="cf392077">真实文件：token id 和聊天 id 相同，4 段文本中有 4 段的首选一致；在该模型精度较高的文件上两个引擎非常接近（平均差异 0.02 到 0.09），在较小的文件上差一些（0.13 到 0.31）；仅量化文件（证据较弱）</td></tr>
-          <tr><td translate="no">TranslatePsy-AfriSLM 2B</td><td data-i18n="c65162f8">仅用于翻译。真实文件：11 段文本中有 11 段的 token id 相同，4 段中有 4 段的首选一致，平均差异 0.07 到 0.13；带有旧回答的聊天提示需要一处修正，修正后在 3 个对话中有 3 个相同；仅量化文件</td></tr>
+          <tr><td translate="no">Quark 150M, Spark-X2.5 (1.7B, 4B), K2-Horizon 3.7B</td><td data-i18n="c63c69d7">真实文件：token id 和聊天 id 相同，所有试过的文本（4 到 6 段）首选一致；Quark 很接近（平均 0.03 到 0.11），Spark-X2.5 和 K2-Horizon 略有差距（最高 0.31 和 0.23），用精确激活值运行一次表明这是两个引擎中的舍入所致；仅量化文件（证据较弱）</td></tr>
+          <tr><td translate="no">TranslatePsy-AfriSLM 2B</td><td data-i18n="dc187cf1">仅用于翻译。真实文件：11 段文本中有 11 段的 token id 相同，4 段中有 4 段的首选一致，平均差异 0.07 到 0.13；带有旧回答的聊天提示需要一处修正，修正后在 3 个对话中有 3 个相同；在 CI 中还与未量化的文件做了比较（运行一次，差异 0.0004）</td></tr>
           <tr><td translate="no">Mellum 2.1 12B, MiniCPM 5 15B</td><td data-i18n="6208538f">实验性。各自前 4 层的裁剪文件与 llama.cpp 一致；完整文件没有运行过</td></tr>
           <tr><td data-i18n="6b17858c">gpt-oss 20B（experimental）</td><td data-i18n="e622af86">真实的 12 GB 文件：在 5 段文本上 top-1 相同，前 8 个生成的 token 相同，但有一段文本的平均 logprob 相差 0.31；没有可供对照的 F16 文件</td></tr>
         </tbody>
@@ -775,7 +776,7 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="55d713ca">模型文件被视为不可信输入：GGUF 解析器在各处都做了边界检查。</li>
       <li data-i18n="8d10b54a">可选的 Whisper 转写引擎（whisper.cpp）同样只监听 <code>127.0.0.1</code>。它的本地端口没有密码，但只在 Buriti 每次启动时生成的<strong>秘密路径</strong>下响应，因此你电脑上的其他程序没有该路径就无法使用它（同一用户、能列出正在运行进程的程序仍可能读到它）。帮助页面对此有说明。</li>
       <li data-i18n="e4ccbfa7">你网络中的其他电脑只能访问一份固定的路由列表；llama.cpp 辅助程序监听随机的本地端口，并需要秘密密钥；每次启动前，它的软件包都会与安装时记录的哈希值核对；下载在声明的大小处停止，并且只通过 https 跟随重定向到 Buriti 已经联系的站点；网页则带着内容安全策略和常用的安全标头提供。这些是通过与代码一起编写的测试和在浏览器中的运行来检查的，不是由外部审查者检查的。</li>
-      <li data-i18n="0527e59f"><strong>更新与来源证明</strong>（自 0.9.10 起）：只有当你按下设置中的按钮时，Buriti 才会查找新版本。在替换自身之前，它会用自己的代码检查所下载文件的大小和 SHA-256，以及它的 GitHub 工件证明（Sigstore，不存储密钥）：文件必须来自公开仓库的发布工作流。限制：这不是 Windows 或 Apple 签名；首批证明是在 0.9.10 发布时生成的，自 0.9.11 起发布工作流会用程序本身再次检查它们（首次运行：0.9.11 的发布）；当 Sigstore 更换它的某个密钥时，较旧的 Buriti 会停止接受新版本并指向下载页面；没有外部审阅者读过这段代码。</li>
+      <li data-i18n="a287ea09"><strong>更新与来源证明</strong>（自 0.9.10 起）：只有当你按下设置中的按钮时，Buriti 才会查找新版本。在替换自身之前，它会用自己的代码检查所下载文件的大小和 SHA-256，以及它的 GitHub 工件证明（Sigstore，不存储密钥）：文件必须来自公开仓库的发布工作流。限制：这不是 Windows 或 Apple 签名；首批证明是在 0.9.10 发布时生成的，自 0.9.11 起发布工作流会用程序本身再次检查它们（自 0.9.11 起，这项检查在每次发布时都已通过）；当 Sigstore 更换它的某个密钥时，较旧的 Buriti 会停止接受新版本并指向下载页面；没有外部审阅者读过这段代码。</li>
       <li data-i18n="5e361dd1">你输入的文本绝不会被解释为特殊 token，因此无法注入聊天分隔符。</li>
       <li data-i18n="a43faabf"><strong>无遥测。</strong>只有在你点击下载时才会使用网络。本项目网站也不发出任何外部请求：没有统计分析，没有 CDN，没有网络字体。</li>
     </ul>
@@ -799,7 +800,7 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="c38092cb">测试构建可供下载，但目前还没有安装程序，也没有 Windows 或 Apple 代码签名。自 0.9.10 起，设置中的一个按钮会检查新版本，并在你确认后更新，每个已发布的文件都带有来源证明；两个已发布版本之间的第一次更新是从 0.9.10 到 0.9.11 的更新。</li>
       <li data-i18n="7ee79786">MLX 模型只能在 macOS 上运行：有三个文件夹在一台真实的 Mac 上运行过（Qwen3 4B、Llama 3.2 3B 和 Gemma 3 1B），七个出现在第二台 Mac 的报告中，另有几个在 CI 中运行过；列表中有若干模型从未在 Mac 上运行过。</li>
       <li data-i18n="4f09a2e3">在 ARM64 上，自有引擎在共享 CI 机器上测量过：在 ARM Linux 上，它处理提示比 llama.cpp 快，生成速度为 llama.cpp 的 80% 至 91%；在虚拟 Apple M1 上介于 37% 和 111% 之间。两台真实的 Mac 各发来一份“帮助我们”报告（正在使用中的电脑，不是基准测试）：在一台 Apple M1 Pro（0.9.8）上，10 个模型中有 8 个读取提示的速度为 llama.cpp 的 52% 至 68%，写出回答的速度为 127% 至 284%；在一台 Apple M5（0.9.9，使用电池）上，提示为 37% 至 117%（大多数文件接近 63%），回答为 31% 至 119%。没有人在手机、Raspberry Pi 或 Windows ARM 机器上测试过。</li>
-      <li data-i18n="ce4e2da8">0.9.11 中新增且几乎未在真实文件上试过的内容：TinyASR 转写了两段简短录音，尚未与其制作者的库做过对比；豪萨语、伊博语、约鲁巴语、高棉语和孟加拉语的声音各说了一句话，还没有说该语言的人听过；低精度面板中对激活值的测量只在虚构的小模型上运行过。</li>
+      <li data-i18n="6e299b6d">0.9.11 中新增且几乎未在真实文件上试过的内容：TinyASR 转写了两段简短录音，只在一个片段上与其制作者的库做过对比；豪萨语、伊博语、约鲁巴语、高棉语和孟加拉语的声音各说了一句话，还没有说该语言的人听过；低精度面板中对激活值的测量只在虚构的小模型上运行过。</li>
     </ul>
     <h3 data-i18n="9cbe42aa">计划中</h3>
     <ul>
@@ -823,7 +824,7 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="d1cdf3c0">测量速度时，与 llama.cpp 交替运行，在冷态下运行，重复 3 次或更多，并注明测量条件；不要把噪声说成提升。</li>
       <li data-i18n="89ee24d6">将第三方代码和二进制文件视为不可信：运行任何东西之前先审查。</li>
     </ul>
-    <p data-i18n="7bffb8b4">用 <code>cargo test</code> 运行测试（0.9.11 版：在 Windows x86-64 上有 6188 个测试通过，无一失败；在 0.9.10 版的 CI 中，Linux x86-64 上为 6118 个，Linux ARM64 上为 6089 个，macOS Apple Silicon 上为 6088 个）。欢迎在 <a href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a>提交 issue、Linux、macOS 和 ARM 机器的测试报告以及翻译审校。</p>
+    <p data-i18n="20ab2fde">用 <code>cargo test</code> 运行测试（0.9.13 版：在 Windows x86-64 上有 6319 个测试通过，无一失败，其 CI 在 Linux x86-64、Linux ARM64 和 macOS Apple Silicon 上均为绿色）。欢迎在 <a href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a>提交 issue、Linux、macOS 和 ARM 机器的测试报告以及翻译审校。</p>
   </div>
 </section>
 

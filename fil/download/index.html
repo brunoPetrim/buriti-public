@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">Patunay ng pinagmulan (mula bersyon 0.9.10)</h3>
     <p data-i18n="d849bce5">Sinasabi ng checksum na buo ang download; hindi nito sinasabi kung sino ang bumuo ng file. Mula bersyon 0.9.10, bawat nai-publish na file ay may dala ring GitHub artifact attestation (Sigstore, walang nakaimbak na key), na nagsasabing ang file ay binuo ng publishing workflow ng pampublikong repository. Kahit sinong may command line ng GitHub ay makakapagsuri nito:</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Ginagawa ng Buriti ang parehong pag-verify gamit ang sarili nitong code bago nito palitan ang sarili sa isang update. Hindi ito signature ng Windows o Apple: nagbababala pa rin ang SmartScreen at Gatekeeper sa unang pagsisimula. Hangga't hindi nai-publish ang 0.9.10, wala pang attestation ng anumang file ng Buriti, kaya pumapalya ang command para sa mga file ng mas lumang bersyon.</p>
+    <p data-i18n="3f25369e">Ginagawa ng Buriti ang parehong pag-verify gamit ang sarili nitong code bago nito palitan ang sarili sa isang update. Hindi ito signature ng Windows o Apple: nagbababala pa rin ang SmartScreen at Gatekeeper sa unang pagsisimula. Walang attestation ang mga file na nai-publish bago ang 0.9.10, kaya pumapalya ang command para sa mga iyon.</p>
   </div>
 </section>
 

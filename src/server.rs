@@ -750,7 +750,7 @@ async fn vision_caps(State(st): State<Shared>) -> Json<Value> {
 /// D173: whether the loaded model has a thinking on/off switch; the UI shows its checkbox only when `switch` is true.
 async fn thinking_caps(State(st): State<Shared>) -> Json<Value> {
     let e = active(&st).await;
-    Json(json!({ "switch": e.thinking_switch(), "limit": e.thinking_limit() }))
+    Json(json!({ "switch": e.thinking_switch(), "limit": e.thinking_limit(), "default": e.thinking_default() }))
 }
 
 /// What the active engine does with audio (`null` = nothing); the UI only prepares an audio when this is set.
@@ -1087,7 +1087,7 @@ async fn chat(State(st): State<Shared>, headers: HeaderMap, Json(body): Json<Val
     // D234: what happens when the conversation does not fit (images and audio keep the size check above)
     let (messages, dropped) = if images.is_empty() && audios.is_empty() {
         let s = st.settings.read().await.clone();
-        crate::ctxpolicy::prepare(&engine, &s, messages, body.get("max_tokens").and_then(Value::as_u64).map(|v| v as u32), crate::openai::parse_enable_thinking(&body).unwrap_or(true)).await.map_err(err400)?
+        crate::ctxpolicy::prepare(&engine, &s, messages, body.get("max_tokens").and_then(Value::as_u64).map(|v| v as u32), crate::openai::parse_enable_thinking(&body).unwrap_or_else(|| engine.thinking_default())).await.map_err(err400)?
     } else {
         (crate::media_order::from_page(messages, raw, &images, &audios), 0) // a69: both kinds in a message: the text keeps the place of each
     };

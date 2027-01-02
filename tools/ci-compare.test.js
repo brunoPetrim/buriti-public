@@ -442,3 +442,157 @@ test("WordPiece embedders: pinned revision URL, both dumps from dump_encoder, an
     assert.match(R.wordpieceVerdict(diff), /token ids DIFFER/);
   } finally { server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---------- 2027-01-02: the three tool defects of compare-llama-big #3
+// a fake llama-server / own engine that writes the Gemma 4 think system turn (7 prompt tokens more) unless thinking is asked OFF
+const chatAnswer = (prompt_tokens) => ({ usage: { prompt_tokens }, choices: [{ logprobs: { content: [{ token: "x", top_logprobs: [{ token: "x", logprob: -0.2, bytes: [120] }, { token: "y", logprob: -2, bytes: [121] }] }] } }] });
+test("thinking: an entry with `thinking: false` sends chat_template_kwargs.enable_thinking=false to BOTH sides (apply-template, both chat completions) and to dump_tokens; without it nothing is sent", async () => {
+  const L = require("./ci-llama.js");
+  const seenL = [], seenO = [];
+  const thinkOff = (b) => !!(b && b.chat_template_kwargs && b.chat_template_kwargs.enable_thinking === false);
+  const llamaSrv = await fakeApp((req, body, res) => {
+    seenL.push([req.url, body]);
+    if (req.url === "/health") return json(res, { status: "ok" });
+    if (req.url === "/apply-template") return json(res, { prompt: (thinkOff(body) ? "" : "<|turn>system\n<|think|>\n<turn|>\n") + "<|turn>user\nhi<turn|>\n<|turn>model\n" });
+    if (req.url === "/tokenize") return json(res, { tokens: body.add_special ? [2, 5, 6] : [5, 6] });
+    if (req.url === "/completion") return json(res, { tokens_evaluated: 3, completion_probabilities: [{ top_logprobs: [{ token: "a", logprob: -0.1, bytes: [97] }] }] });
+    if (req.url === "/v1/chat/completions") return json(res, chatAnswer(thinkOff(body) ? 10 : 17));
+    json(res, {}, 404);
+  });
+  const ownSrv = await fakeApp((req, body, res) => {
+    seenO.push([req.url, body]);
+    if (req.url === "/v1/chat/completions") return json(res, chatAnswer(10)); // the own engine never writes the think turn
+    if (req.url === "/v1/completions") return json(res, { usage: { prompt_tokens: 3 }, choices: [{ text: "a", logprobs: { tokens: ["a"], top_logprobs: [{ a: -0.1 }] } }] });
+    json(res, {}, 404);
+  });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ll-"));
+  fs.writeFileSync(path.join(root, "llama-server"), "");
+  const server = new L.LlamaServer({ bin: path.join(root, "llama-server"), root, args: ["-m", "x.gguf"], port: llamaSrv.address().port });
+  const app = await ownFor(ownSrv);
+  // BEFORE (no switch in the entry): the two sides are asked different things, every chat position is excluded
+  const plan0 = R.buildPlan({});
+  assert.ok(plan0.chats.every((c) => !("thinking" in c)));
+  const l0 = await R.collectLlama(server, plan0, {}, ["a b"], true), o0 = await R.collectOwn(app, plan0);
+  assert.ok(seenL.concat(seenO).every(([, b]) => !b || !("chat_template_kwargs" in b)), "no switch in the entry: nothing is sent, as before");
+  const c0 = R.compareLogits(o0, l0, plan0);
+  assert.strictEqual(c0.logits.chat, undefined);
+  assert.strictEqual(c0.excluded.filter((x) => /chat prompt tokens differ \(own 10, llama.cpp 17\)/.test(x)).length, 5);
+  assert.match(l0.tokens.chats[0], /^2,5,6$/);
+  // AFTER: the entry says thinking false
+  seenL.length = 0; seenO.length = 0;
+  const spec = { thinking: false };
+  const plan = R.buildPlan(spec);
+  assert.ok(plan.chats.length === 5 && plan.chats.every((c) => c.thinking === false));
+  const l1 = await R.collectLlama(server, plan, spec, ["a b"], true), o1 = await R.collectOwn(app, plan);
+  const kw = (list, url) => list.filter(([u]) => u === url).map(([, b]) => b.chat_template_kwargs);
+  assert.deepStrictEqual(kw(seenL, "/apply-template"), [{ enable_thinking: false }, { enable_thinking: false }, { enable_thinking: false }]);
+  assert.strictEqual(kw(seenL, "/v1/chat/completions").length, 5);
+  assert.ok(kw(seenL, "/v1/chat/completions").every((k) => k && k.enable_thinking === false));
+  assert.ok(kw(seenO, "/v1/chat/completions").length === 5 && kw(seenO, "/v1/chat/completions").every((k) => k && k.enable_thinking === false));
+  assert.ok(seenL.filter(([u]) => u === "/completion").every(([, b]) => !("chat_template_kwargs" in b)), "the raw completion is not a chat request");
+  const c1 = R.compareLogits(o1, l1, plan);
+  assert.strictEqual(c1.logits.chat.positions, 5);
+  assert.deepStrictEqual(c1.excluded, []);
+  // the optional extra position asks BOTH sides for the other setting; off unless the entry says so
+  const px = R.buildPlan({ thinking: false, chat_thinking_extra: true });
+  assert.deepStrictEqual(px.chats.slice(5).map((c) => [c.id, c.thinking]), [["c0.think-on", true]]);
+  assert.strictEqual(R.buildPlan({ chat_thinking_extra: true }).chats.length, 5, "the extra position needs the switch");
+  assert.deepStrictEqual([R.thinkingKwargs(false), R.thinkingKwargs(true), R.thinkingKwargs(undefined), R.thinkingKwargs("no")], [{ enable_thinking: false }, { enable_thinking: true }, undefined, undefined]);
+  // dump_tokens gets BURITI_TEST_THINKING=0 (and nothing when the entry has no switch)
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "tok-"));
+  const js = path.join(d, "env.js");
+  fs.writeFileSync(js, 'console.log("TOK 0 " + (process.env.BURITI_TEST_THINKING === undefined ? "9" : process.env.BURITI_TEST_THINKING));');
+  const saved = process.env.BURITI_TEST_THINKING; delete process.env.BURITI_TEST_THINKING;
+  try {
+    assert.strictEqual((await R.ownTokenIds({ cargo: process.execPath, cargoArgs: [js], repo: d, model: "m.gguf", texts: ["a"], thinking: false })).texts[0], "0");
+    assert.strictEqual((await R.ownTokenIds({ cargo: process.execPath, cargoArgs: [js], repo: d, model: "m.gguf", texts: ["a"], thinking: true })).texts[0], "1");
+    assert.strictEqual((await R.ownTokenIds({ cargo: process.execPath, cargoArgs: [js], repo: d, model: "m.gguf", texts: ["a"] })).texts[0], "9");
+  } finally { if (saved !== undefined) process.env.BURITI_TEST_THINKING = saved; }
+  llamaSrv.close(); ownSrv.close();
+});
+
+// the artifact of the float controls: the own engine's chat prompts are 7 tokens shorter than llama.cpp's, and the "error against the float
+// file" was computed on those positions all the same (ratio 6.45 for Gemma 4 E2B)
+const farTop = top([["b", -0.3], ["a", -1.9], ["c", -3.4]]), nearTop = top([["a", -0.12], ["b", -2.1], ["c", -3.1]]), refTop = top([["a", -0.1], ["b", -2], ["c", -3]]);
+const artifact = () => {
+  const plan = { texts: [{ id: "t0" }, { id: "t1" }], chats: [{ id: "c0" }, { id: "c1" }] };
+  const own = { text: { t0: { prompt_tokens: 5, top: nearTop }, t1: { prompt_tokens: 6, top: nearTop } }, chat: { c0: { prompt_tokens: 10, top: farTop }, c1: { prompt_tokens: 12, top: farTop } } };
+  const llama = { text: { t0: { prompt_tokens: 5, top: nearTop }, t1: { prompt_tokens: 6, top: nearTop } }, chat: { c0: { prompt_tokens: 17, top: nearTop }, c1: { prompt_tokens: 19, top: nearTop } } };
+  const float = { text: { t0: { prompt_tokens: 5, top: refTop }, t1: { prompt_tokens: 6, top: refTop } }, chat: { c0: { prompt_tokens: 17, top: refTop }, c1: { prompt_tokens: 19, top: refTop } } };
+  return { plan, own, llama, float };
+};
+test("error against the float file: different chat prompts give NO chat ratio; the text positions are used and the report says which and how many (TEETH: the old behaviour gives the false ratio)", () => {
+  const { plan, own, llama, float } = artifact();
+  const e = R.errorVsFloat(own, llama, float, plan);
+  assert.strictEqual(e.computed, true);
+  assert.strictEqual(e.value.kind, "text top-5");
+  assert.strictEqual(e.value.positions, 2);
+  assert.strictEqual(e.value.dropped, 2);
+  assert.match(e.value.dropped_note, /^2 position\(s\) left out because the prompt tokens differ between the runs: c0 \(own 10, llama\.cpp 17, float run 17\), c1 /);
+  assert.strictEqual(e.value.ratio, 1, "same error on the text positions");
+  // the old behaviour, planted: the chat positions of DIFFERENT prompts are compared and the own engine looks many times further
+  process.env.BURITI_PLANT_A77_CMP = "1";
+  try {
+    const old = R.errorVsFloat(own, llama, float, plan);
+    assert.strictEqual(old.value.kind, "chat top-10");
+    assert.ok(old.value.ratio > 5, "the false ratio of the first report: " + old.value.ratio);
+    assert.match(C.errorRatioVerdict(old.value.ratio), /FURTHER/);
+  } finally { delete process.env.BURITI_PLANT_A77_CMP; }
+  // errorAgainst alone also refuses the positions and names them
+  const ea = R.errorAgainst(own, float, plan);
+  assert.strictEqual(ea.chat, null);
+  assert.strictEqual(ea.text.positions, 2);
+  assert.deepStrictEqual(ea.used, { chat: [], text: ["t0", "t1"] });
+  assert.match(ea.dropped[0], /^c0: prompt tokens differ \(10 against 17 in the float run\)$/);
+});
+test("error against the float file: equal prompts keep the chat ratio; one bad position is left out of BOTH means; nothing left gives no ratio and says why", () => {
+  const { plan, own, llama, float } = artifact();
+  own.chat.c0.prompt_tokens = 17; own.chat.c1.prompt_tokens = 19; own.chat.c0.top = nearTop; own.chat.c1.top = nearTop;
+  const e = R.errorVsFloat(own, llama, float, plan);
+  assert.deepStrictEqual([e.value.kind, e.value.positions, e.value.dropped, e.value.dropped_note, e.value.ratio], ["chat top-10", 2, 0, undefined, 1]);
+  // llama.cpp's own two runs disagree on c1 (another template in the float file): c1 leaves both means, c0 stays
+  llama.chat.c1.prompt_tokens = 21; llama.chat.c1.top = farTop;
+  const e1 = R.errorVsFloat(own, llama, float, plan);
+  assert.deepStrictEqual([e1.value.kind, e1.value.positions, e1.value.dropped, e1.value.own.positions, e1.value.llama.positions], ["chat top-10", 1, 1, 1, 1]);
+  assert.strictEqual(e1.value.ratio, 1);
+  // every position differs: no ratio at all
+  for (const k of ["t0", "t1"]) own.text[k].prompt_tokens = 2;
+  for (const k of ["c0", "c1"]) own.chat[k].prompt_tokens = 3;
+  const none = R.errorVsFloat(own, llama, float, plan);
+  assert.strictEqual(none.computed, false);
+  assert.strictEqual(none.value, undefined);
+  assert.match(none.why, /^not computed: no position where the three runs read the same prompt \(4 position\(s\) left out/);
+  // a count that one side does not give cannot refuse a position (as in compareLogits)
+  const { plan: p2, own: o2, llama: l2, float: f2 } = artifact();
+  for (const k of ["c0", "c1"]) delete o2.chat[k].prompt_tokens;
+  assert.strictEqual(R.errorVsFloat(o2, l2, f2, p2).value.kind, "chat top-10");
+});
+test("the report shows the kind and the positions of the error against the float file, what was left out, and 'not computed'", () => {
+  const { plan, own, llama, float } = artifact();
+  const e = R.errorVsFloat(own, llama, float, plan);
+  const c = { status: "measured", suite: "big", machine: {}, models: [{ id: "m", title: "M", variants: [
+    { label: "Q4_K_M", file: "a.gguf", chat_thinking: "off on both sides (chat_template_kwargs.enable_thinking=false)", error_vs_float: e.value, verdicts: { error_ratio: C.errorRatioVerdict(e.value.ratio) } },
+    { label: "Q8_0", file: "b.gguf", error_vs_float_not_computed: "not computed: no position where the three runs read the same prompt (4 position(s) left out ...)", verdicts: { error_ratio: "not computed" } },
+    { label: "OLD", file: "c.gguf", error_vs_float: { own: { mean_abs_dlogprob: 0.1 }, llama: { mean_abs_dlogprob: 0.1 }, ratio: 1 }, verdicts: {} },
+  ] }] };
+  const md = C.renderComparisonMd(c).join("\n");
+  assert.match(md, /against the float model \(text top-5, 2 positions\): own 0\.0733, llama\.cpp 0\.0733, ratio own\/llama 1; 2 position\(s\) left out because the prompt tokens differ between the runs: c0 /);
+  assert.match(md, /chat prompts asked with thinking off on both sides/);
+  assert.match(md, /against the float model: not computed: no position where the three runs read the same prompt/);
+  assert.match(md, /against the float model: own 0\.1, llama\.cpp 0\.1, ratio own\/llama 1$/m, "a result written before the change still prints");
+});
+test("raw text prompts: when llama.cpp evaluated one token more on EVERY position, the report says what it put in front; equal counts say nothing", () => {
+  const plan = { texts: [{ id: "t0", text: "The capital" }, { id: "t1", text: "The capital of" }], chats: [] };
+  const a = top([["a", -0.1]]);
+  const own = { text: { t0: { prompt_tokens: 2, top: a }, t1: { prompt_tokens: 3, top: a } }, chat: {} };
+  const llama = { text: { t0: { prompt_tokens: 3, top: a }, t1: { prompt_tokens: 4, top: a } }, chat: {}, raw_probe: { special: [1, 1784, 8961], plain: [1784, 8961] } };
+  const n = R.rawPromptNote(own, llama, plan);
+  assert.match(n, /^raw text prompts: on all 2 positions llama\.cpp evaluated 1 token\(s\) MORE than the own engine; llama\.cpp starts a raw prompt with token id\(s\) 1 that the plain text does not have \(the BOS the file asks for\)\. .*no text position is compared$/);
+  assert.match(R.rawPromptNote(own, { ...llama, raw_probe: undefined }, plan), /1 token\(s\) MORE than the own engine\. The two engines/);
+  assert.match(R.rawPromptNote(own, { ...llama, raw_probe: { special: [5, 6], plain: [5, 6] } }, plan), /adds no special token to a raw prompt/);
+  llama.text.t1.prompt_tokens = 3; // only one position differs: the per-position line is enough
+  assert.strictEqual(R.rawPromptNote(own, llama, plan), null);
+  llama.text.t0.prompt_tokens = 2;
+  assert.strictEqual(R.rawPromptNote(own, llama, plan), null);
+  assert.strictEqual(R.compareLogits(own, llama, plan).logits.text.positions, 2);
+});

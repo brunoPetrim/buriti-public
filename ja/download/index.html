@@ -158,7 +158,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h3 data-i18n="ed48a174">出所の証明（バージョン 0.9.10 から）</h3>
     <p data-i18n="d849bce5">チェックサムは、ダウンロードが壊れていないことを示しますが、誰がそのファイルをビルドしたかは示しません。バージョン 0.9.10 からは、公開される各ファイルに GitHub の artifact attestation（Sigstore、保存された鍵なし）も付き、そのファイルが公開リポジトリの公開用ワークフローでビルドされたことを示します。GitHub のコマンドラインを持っている人なら誰でも確認できます：</p>
     <pre translate="no"><code>gh attestation verify &lt;file&gt; --repo brunoPetrim/buriti-public</code></pre>
-    <p data-i18n="a8818b02">Buriti は、更新で自分自身を置き換える前に、独自のコードで同じ検証を行います。これは Windows や Apple の署名ではありません。SmartScreen と Gatekeeper は、初回起動時に引き続き警告を出します。0.9.10 が公開されるまでは Buriti のファイルの attestation はまだ存在しないため、それより古いバージョンのファイルではこのコマンドは失敗します。</p>
+    <p data-i18n="3f25369e">Buriti は、更新で自分自身を置き換える前に、独自のコードで同じ検証を行います。これは Windows や Apple の署名ではありません。SmartScreen と Gatekeeper は、初回起動時に引き続き警告を出します。0.9.10 より前に公開されたファイルには attestation がないため、それらのファイルではこのコマンドは失敗します。</p>
   </div>
 </section>
 

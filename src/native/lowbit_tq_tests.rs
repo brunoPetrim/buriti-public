@@ -7,6 +7,12 @@
 //! No real file of these formats was read when the tests were written; the comparison with llama.cpp on a real file is a separate run.
 //! Plants (test-only defects, `tools/plants.js`): `BURITI_PLANT_A73_TQ` 1..10 (the Rust code) and `BURITI_PLANT_A57_LBAVX` 10..13 (the
 //! AVX2 kernel of these two formats).
+//!
+//! a77: these formats multiply with a 16-BIT activation by default (`Act::new_tq`, the TQ section of `lowbit.rs`). The tests of the 16-bit
+//! path are the `a77_tq16_*` ones at the end of the kernel part (plants `BURITI_PLANT_A77_TQ16` 1..7). The `a73_tq_*` kernel tests now
+//! build their activations with an explicit width, so they do not depend on `BURITI_TQ_ACT8` / `BURITI_ACT_GGML`: the ones whose data is
+//! exact only at 8 bits (|max| = 127 per group) ask for the old 8-bit activation, the others run BOTH widths, so the plants of the old
+//! kernels (A73_TQ 8..10, A57_LBAVX 13) are still caught.
 
 use crate::native::gguf::Dtype;
 use crate::native::kernels::{dot_row_q, dot_row_q_impl, dot_row_q_x4, dot_row_q_x8, Act};
@@ -318,14 +324,18 @@ fn a73_tq_an_activation_shorter_than_the_row_is_refused() {
     dot_row_q(Dtype::TQ2_0, &row, &act);
 }
 
+/// The OLD activation (a77: now only with `BURITI_TQ_ACT8=1` or `BURITI_ACT_GGML=1`; here by the explicit argument) is still the Q8_0 one,
+/// bit for bit. Before a77 this test read `Act::new`, which now gives the 16-bit activation (`a77_tq16_the_activation_has_16_bits_in_blocks_of_32`).
 #[test]
-fn a73_tq_the_activation_is_the_q8_0_one_with_blocks_of_32() {
+fn a73_tq_the_8_bit_activation_is_the_q8_0_one_with_blocks_of_32() {
     let mut rng = Rng(99);
     let x: Vec<f32> = (0..512).map(|_| rng.f() * 2.0).collect();
     let q8 = Act::new(Dtype::Q8_0, &x).unwrap();
     for dt in FORMATS {
-        let a = Act::new(dt, &x).unwrap();
+        let a = Act::new_tq(dt, &x, false);
+        assert_eq!(a.q.len(), 512, "{dt:?}");
         assert_eq!(a.q, q8.q, "{dt:?}");
+        assert_eq!(a.bsums, q8.bsums, "{dt:?}");
         assert_eq!(a.d.len(), 512 / 32, "{dt:?}: one scale per 32 values");
         assert!(a.d.iter().zip(&q8.d).all(|(p, q)| p.to_bits() == q.to_bits()));
     }
@@ -335,8 +345,10 @@ fn a73_tq_the_activation_is_the_q8_0_one_with_blocks_of_32() {
 // the kernels: 1, 4 and 8 activations, strict equality; the float reference; the AVX2 kernel
 // =====================================================================================================================
 
-/// Integer activations with |max| = 127 in every group of 32 give an `Act` with scale exactly 1 and the values unchanged; with
+/// Integer activations with |max| = 127 in every group of 32 give an 8-bit `Act` with scale exactly 1 and the values unchanged; with
 /// power-of-two weight scales every partial sum is exact, so the kernels must EQUAL the f64 reference bit for bit.
+/// (a77: the data is exact at 8 bits only, so the activation is the explicit 8-bit one; `a77_tq16_kernels_equal_the_float_reference_exactly_on_exact_data`
+/// is the same test for the 16-bit activation, with |max| = 32767.)
 #[test]
 fn a73_tq_kernels_equal_the_float_reference_exactly_on_exact_data() {
     let mut rng = Rng(0xA5A5_7357_9876_4321);
@@ -346,7 +358,7 @@ fn a73_tq_kernels_equal_the_float_reference_exactly_on_exact_data() {
             for trial in 0..6 {
                 let row = random_row(dt, &mut rng, nb, true);
                 let x: Vec<f32> = (0..nb * 256).map(|i| if i % 32 == 5 { 127.0 } else { (rng.next() % 255) as i32 as f32 - 127.0 }).collect();
-                let act = Act::new(dt, &x).unwrap();
+                let act = Act::new_tq(dt, &x, false);
                 let mut want = 0f64;
                 for (b, blk) in row.chunks_exact(bb).enumerate() {
                     let w = spec_block(dt, blk);
@@ -372,12 +384,12 @@ fn a73_tq_kernels_equal_the_float_reference_exactly_on_exact_data() {
 #[test]
 fn a73_tq_kernels_1_4_8_are_strictly_equal_and_close_to_the_reference() {
     let mut rng = Rng(0x2468_7357_1357_9BDF);
-    for dt in FORMATS {
+    for (dt, wide) in [(Dtype::TQ1_0, false), (Dtype::TQ2_0, false), (Dtype::TQ1_0, true), (Dtype::TQ2_0, true)] {
         for nb in [1usize, 2, 3, 5, 7] {
             for trial in 0..6 {
                 let row = random_row(dt, &mut rng, nb, false);
                 let xs: Vec<Vec<f32>> = (0..8).map(|k| (0..nb * 256).map(|_| rng.f() * (1.0 + k as f32)).collect()).collect();
-                let acts: Vec<Act> = xs.iter().map(|x| Act::new(dt, x).unwrap()).collect();
+                let acts: Vec<Act> = xs.iter().map(|x| Act::new_tq(dt, x, wide)).collect();
                 let r8: [&Act; 8] = std::array::from_fn(|i| &acts[i]);
                 let r4: [&Act; 4] = std::array::from_fn(|i| &acts[i]);
                 let (k4, k8) = (dot_row_q_x4(dt, &row, r4), dot_row_q_x8(dt, &row, r8));
@@ -401,6 +413,7 @@ fn a73_tq_kernels_1_4_8_are_strictly_equal_and_close_to_the_reference() {
 }
 
 /// One activation alone in the block: the activation 127 at `j` (int8 127 with scale exactly 1) and zeros elsewhere gives 127 times weight `j`.
+/// (The explicit 8-bit activation; `a77_tq16_one_weight_at_a_time` is the 16-bit one.)
 #[test]
 fn a73_tq_one_weight_at_a_time() {
     let mut rng = Rng(0x7157_0003);
@@ -409,7 +422,7 @@ fn a73_tq_one_weight_at_a_time() {
         let w = spec_block(dt, &row);
         for j in 0..256 {
             let x: Vec<f32> = (0..256).map(|i| if i == j { 127.0 } else { 0.0 }).collect();
-            let act = Act::new(dt, &x).unwrap();
+            let act = Act::new_tq(dt, &x, false);
             assert_eq!(dot_row_q(dt, &row, &act), (w[j] * 127.0) as f32, "{dt:?} element {j}");
         }
     }
@@ -442,10 +455,11 @@ fn a73_tq_avx2_equals_the_rust_code_bit_for_bit() {
         }
     }
     let mut rng = Rng(0x5717_BEEF_0A73_0001);
-    for dt in FORMATS {
+    // a77: both widths of the activation (the old 8-bit kernel and the 16-bit one), each against the Rust code of its own width
+    for (dt, wide) in [(Dtype::TQ1_0, false), (Dtype::TQ2_0, false), (Dtype::TQ1_0, true), (Dtype::TQ2_0, true)] {
         let bb = dt.block().1;
         let acts_of = |rng: &mut Rng, n: usize| -> Vec<Act> {
-            (0..8).map(|k| Act::new(dt, &(0..n).map(|_| rng.f() * (0.5 + k as f32)).collect::<Vec<f32>>()).unwrap()).collect()
+            (0..8).map(|k| Act::new_tq(dt, &(0..n).map(|_| rng.f() * (0.5 + k as f32)).collect::<Vec<f32>>(), wide)).collect()
         };
         let acts = acts_of(&mut rng, 3 * 256);
         for pos in 0..d_off(dt) {
@@ -453,24 +467,28 @@ fn a73_tq_avx2_equals_the_rust_code_bit_for_bit() {
                 let nb = 1 + (v as usize + pos) % 3;
                 let mut row = random_row(dt, &mut rng, nb, false);
                 row[(nb - 1) * bb + pos] = v;
-                same(dt, &row, std::array::from_fn(|i| &acts[i]), &format!("byte {pos} = {v}, {nb} blocks"));
+                same(dt, &row, std::array::from_fn(|i| &acts[i]), &format!("byte {pos} = {v}, {nb} blocks, wide {wide}"));
             }
         }
         for nb in 1..=9 {
             let acts = acts_of(&mut rng, nb * 256);
             let row = random_row(dt, &mut rng, nb, false);
-            same(dt, &row, std::array::from_fn(|i| &acts[i]), &format!("{nb} blocks"));
+            same(dt, &row, std::array::from_fn(|i| &acts[i]), &format!("{nb} blocks, wide {wide}"));
         }
-        // the largest sums of a group: they must not wrap in i16
+        // the largest sums of a group: they must not wrap in i16 (8-bit activation) or in i32 (16-bit activation)
         for fill in [0xFFu8, 0x00, 0xAA, 0x55] {
             let mut row = vec![fill; 3 * bb];
             for b in 0..3 {
                 row[b * bb + d_off(dt)..b * bb + d_off(dt) + 2].copy_from_slice(&f16le(0.37));
             }
             for sign in [1.0f32, -1.0] {
-                let act = Act::new(dt, &vec![sign * 3.1; 3 * 256]).unwrap();
-                assert!(act.q.iter().all(|q| *q == sign as i8 * 127));
-                same(dt, &row, [&act; 8], &format!("fill {fill:#x}, sign {sign}"));
+                let act = Act::new_tq(dt, &vec![sign * 3.1; 3 * 256], wide);
+                if wide {
+                    assert!(act.q.is_empty() && act.bsums.len() == 3 * 256 && act.bsums.iter().all(|q| *q == sign as i16 * 32767));
+                } else {
+                    assert!(act.q.len() == 3 * 256 && act.q.iter().all(|q| *q == sign as i8 * 127));
+                }
+                same(dt, &row, [&act; 8], &format!("fill {fill:#x}, sign {sign}, wide {wide}"));
             }
         }
     }
@@ -480,16 +498,366 @@ fn a73_tq_avx2_equals_the_rust_code_bit_for_bit() {
 #[test]
 fn a73_tq_an_activation_does_not_depend_on_the_others_in_the_batch() {
     let mut rng = Rng(0x7157_0004);
-    for dt in FORMATS {
+    for (dt, wide) in [(Dtype::TQ1_0, false), (Dtype::TQ2_0, false), (Dtype::TQ1_0, true), (Dtype::TQ2_0, true)] {
         let row = random_row(dt, &mut rng, 3, false);
-        let acts: Vec<Act> = (0..9).map(|k| Act::new(dt, &(0..3 * 256).map(|_| rng.f() * (1.0 + k as f32)).collect::<Vec<f32>>()).unwrap()).collect();
+        let acts: Vec<Act> = (0..9).map(|k| Act::new_tq(dt, &(0..3 * 256).map(|_| rng.f() * (1.0 + k as f32)).collect::<Vec<f32>>(), wide)).collect();
         let alone = dot_row_q(dt, &row, &acts[8]);
         for slot in 0..8 {
             let r8: [&Act; 8] = std::array::from_fn(|i| if i == slot { &acts[8] } else { &acts[i] });
-            assert_eq!(dot_row_q_x8(dt, &row, r8)[slot].to_bits(), alone.to_bits(), "{dt:?} slot {slot}");
+            assert_eq!(dot_row_q_x8(dt, &row, r8)[slot].to_bits(), alone.to_bits(), "{dt:?} slot {slot} wide {wide}");
         }
     }
 }
+
+// =====================================================================================================================
+// a77: the 16-bit activation of the ternary formats (the default). Plants `BURITI_PLANT_A77_TQ16` 1..7:
+//   1 both quantizers round to 127 levels      -> a77_tq16_close_to_the_float_reference_where_8_bits_are_not (and the activation test)
+//   2 the Rust kernel adds where the weight is -1 -> a77_tq16_close_to_the_float_reference_where_8_bits_are_not
+//   3 the Rust kernel takes the activation scale of the first group of the block -> the same test
+//   4 the Rust kernel of 4 activations multiplies in another order -> a77_tq16_kernels_1_4_8_and_the_avx2_kernel_are_strictly_equal
+//   5 the scalar quantizer (the generic path) keeps 127 levels -> a77_tq16_the_activation_has_16_bits_in_blocks_of_32 (and the reference test)
+//   6, 7 the AVX2 kernel (high half of a group; the halves of a block) -> a77_tq16_kernels_1_4_8_and_the_avx2_kernel_are_strictly_equal
+//        and a77_tq16_one_weight_at_a_time (they need a CPU with AVX2)
+// =====================================================================================================================
+
+/// The 16-bit activation: shape, scale, values, rounding of ties, a block of zeros, a tail, and the scalar quantizer against the
+/// dispatched one (AVX2 where the CPU has it). Also: `Act::new` follows the switches, and the class of the ternary formats is their own.
+#[test]
+fn a77_tq16_the_activation_has_16_bits_in_blocks_of_32() {
+    let mut rng = Rng(0x0A77_0001);
+    let x: Vec<f32> = (0..512).map(|i| rng.f() * if i / 32 % 3 == 0 { 40.0 } else { 0.01 }).collect();
+    for dt in FORMATS {
+        let a = Act::new_tq(dt, &x, true);
+        assert!(a.q.is_empty() && a.bp.is_empty(), "{dt:?}: the 16-bit activation has no int8 data");
+        assert_eq!(a.bsums.len(), 512, "{dt:?}: one i16 per value");
+        assert_eq!(a.d.len(), 512 / 32, "{dt:?}: one scale per 32 values");
+        for b in 0..16 {
+            let xb = &x[b * 32..b * 32 + 32];
+            let am = amax(xb);
+            assert_eq!(a.d[b].to_bits(), (am / 32767.0).to_bits(), "{dt:?} block {b}: the scale is amax / 32767");
+            let id = 32767.0f32 / am;
+            let mut top = 0i32;
+            for j in 0..32 {
+                let got = a.bsums[b * 32 + j];
+                assert_eq!(got, (xb[j] * id).round_ties_even().clamp(-32767.0, 32767.0) as i16, "{dt:?} block {b} value {j}");
+                // independent of the formula: the value read back is within half a step (and a little float slack) of the input
+                assert!((got as f64 * a.d[b] as f64 - xb[j] as f64).abs() <= 0.51 * a.d[b] as f64, "{dt:?} block {b} value {j}: {got} * {} against {}", a.d[b], xb[j]);
+                top = top.max((got as i32).abs());
+            }
+            assert_eq!(top, 32767, "{dt:?} block {b}: the largest value of a block uses the whole range");
+        }
+        // the scalar quantizer (the only one without AVX2) gives the same bits as the dispatched one
+        let s = Act::new_tq16_scalar(&x);
+        assert_eq!(s.bsums, a.bsums, "{dt:?}: scalar quantizer against the dispatched one");
+        assert!(s.q.is_empty() && s.d.len() == a.d.len() && s.d.iter().zip(&a.d).all(|(p, q)| p.to_bits() == q.to_bits()), "{dt:?}");
+    }
+    // exact ties go to the even value in both quantizers; amax 32767 makes the scale exactly 1
+    let mut t = vec![0f32; 32];
+    t[..8].copy_from_slice(&[32767.0, 0.5, 1.5, 2.5, -0.5, -1.5, -2.5, 3.5]);
+    for a in [Act::new_tq(Dtype::TQ1_0, &t, true), Act::new_tq16_scalar(&t)] {
+        assert_eq!(a.d, vec![1.0f32]);
+        assert_eq!(&a.bsums[..8], &[32767i16, 0, 2, 2, 0, -2, -2, 4]);
+        assert!(a.bsums[8..].iter().all(|v| *v == 0));
+    }
+    // a block of zeros, a block too small for a finite 32767 / amax, and values after the last whole block
+    let mut z = vec![0f32; 32 + 32 + 32 + 8];
+    z[32..64].fill(1e-40);
+    z[64..96].fill(-2.0);
+    z[96..].fill(5.0);
+    for a in [Act::new_tq(Dtype::TQ2_0, &z, true), Act::new_tq16_scalar(&z)] {
+        assert_eq!(a.bsums.len(), z.len());
+        assert_eq!(a.d.len(), 3);
+        assert_eq!(a.d[0], 0.0);
+        assert!(a.bsums[..64].iter().all(|v| *v == 0), "zeros and a vanishing block quantize to zeros");
+        assert!(a.bsums[64..96].iter().all(|v| *v == -32767));
+        assert!(a.bsums[96..].iter().all(|v| *v == 0), "the tail after the last whole block stays 0");
+    }
+    // `Act::new` follows the switches (read once per process): 16 bits unless BURITI_TQ_ACT8 or BURITI_ACT_GGML is set
+    let on = |k: &str| std::env::var_os(k).is_some_and(|v| v != "0" && !v.is_empty());
+    let want_wide = !on("BURITI_TQ_ACT8") && !on("BURITI_ACT_GGML");
+    for dt in FORMATS {
+        let (a, e) = (Act::new(dt, &x).unwrap(), Act::new_tq(dt, &x, want_wide));
+        assert_eq!(a.q.is_empty(), want_wide, "{dt:?}: the default width");
+        assert!(a.q == e.q && a.bsums == e.bsums && a.d.iter().zip(&e.d).all(|(p, q)| p.to_bits() == q.to_bits()), "{dt:?}");
+    }
+    // the class: a Q8_0 tensor on the same input keeps its int8 activation whatever the order of the requests, the ternary one its own
+    for tq_first in [false, true] {
+        let mut ac = crate::native::kernels::ActCache::default();
+        let mut shapes = Vec::new();
+        let order = if tq_first { [Dtype::TQ1_0, Dtype::Q8_0, Dtype::TQ2_0, Dtype::Q8_0] } else { [Dtype::Q8_0, Dtype::TQ2_0, Dtype::Q8_0, Dtype::TQ1_0] };
+        for dt in order {
+            let a = ac.get(dt, &x).unwrap();
+            shapes.push((dt, a.q.len(), a.bsums.len()));
+        }
+        for (dt, nq, ns) in shapes {
+            if dt == Dtype::Q8_0 {
+                assert_eq!((nq, ns), (512, 512 / 16), "Q8_0 keeps the int8 activation (tq first: {tq_first})");
+            } else if want_wide {
+                assert_eq!((nq, ns), (0, 512), "{dt:?} reads the 16-bit activation (tq first: {tq_first})");
+            } else {
+                assert_eq!(nq, 512, "{dt:?} with the 8-bit switch (tq first: {tq_first})");
+            }
+        }
+    }
+}
+
+/// THE POINT OF THE 16-BIT ACTIVATION. Against the f64 product of the dequantized row and the float input:
+///   the rounding of one value is at most half a step, 0.5 * amax(group) / 32767, so the error of a row is at most
+///       0.5 / 32767 * B,   B = sum over the row of |w| * amax(group of the value)          (1.53e-5 * B)
+///   plus float slack: the scales (`32767 / amax` times `amax / 32767` is 1 within 2.4e-7) and at most 64 float additions and two
+///   multiplications per group, each within 6e-8 of a partial sum that is at most B                                    (< 0.5e-5 * B)
+/// so every path must be within `B / 32767` (3.05e-5 * B, a margin of 1.5 over the worst case).
+/// The 8-bit activation cannot keep that: its step is 258 times larger. With errors uniform in half a step the error of a row of `n`
+/// non-zero trits has a standard deviation of `sqrt(n / 12) / 127` against a tolerance of `n / 32767` (in units of scale times amax): the
+/// ratio is 74.5 / sqrt(n), that is 5.7 for one block (n about 170) and 3.3 for three, so the 8-bit path misses the tolerance in roughly
+/// 8 cases out of 10. The test requires it to miss in MORE THAN HALF of the cases on the same data, so a "16-bit" activation that really
+/// has 8 bits of precision (plants 1 and 5) cannot pass the first assertion. Plants 2 and 3 break the Rust kernel by far more than this.
+#[test]
+fn a77_tq16_close_to_the_float_reference_where_8_bits_are_not() {
+    use crate::native::kernels::lowbit_dot_generic as gen;
+    let mut rng = Rng(0x0A77_1616_2468_ACE1);
+    let (mut cases, mut fails8) = (0usize, 0usize);
+    for dt in FORMATS {
+        for nb in [1usize, 2, 3] {
+            for trial in 0..40 {
+                let row = random_row(dt, &mut rng, nb, false);
+                let mut w = vec![0f32; nb * 256];
+                dequant_row(dt, &row, &mut w);
+                for k in 0..8 {
+                    let x: Vec<f32> = (0..nb * 256).map(|_| rng.f() * (0.25 + k as f32)).collect();
+                    let reference: f64 = w.iter().zip(&x).map(|(a, b)| *a as f64 * *b as f64).sum();
+                    let group_max: Vec<f64> = x.chunks_exact(32).map(|g| amax(g) as f64).collect();
+                    let bound: f64 = w.iter().enumerate().map(|(j, v)| v.abs() as f64 * group_max[j / 32]).sum();
+                    let tol = bound / 32767.0;
+                    let (wide, scalar, narrow) = (Act::new_tq(dt, &x, true), Act::new_tq16_scalar(&x), Act::new_tq(dt, &x, false));
+                    let paths = [
+                        ("dispatch", dot_row_q(dt, &row, &wide)),
+                        ("the Rust code", gen::<1>(dt, &row, [&wide])[0]),
+                        ("the Rust code, 4 activations", gen::<4>(dt, &row, [&wide; 4])[2]),
+                        ("dispatch, 8 activations", dot_row_q_x8(dt, &row, [&wide; 8])[5]),
+                        ("dispatch, scalar quantizer", dot_row_q(dt, &row, &scalar)),
+                        ("the Rust code, scalar quantizer", gen::<1>(dt, &row, [&scalar])[0]),
+                    ];
+                    for (what, got) in paths {
+                        let err = (got as f64 - reference).abs();
+                        assert!(err <= tol, "{dt:?} nb {nb} trial {trial} act {k}, {what}: {got} against {reference}, error {err} over the tolerance {tol}");
+                    }
+                    cases += 1;
+                    if (dot_row_q(dt, &row, &narrow) as f64 - reference).abs() > tol {
+                        fails8 += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("TQ16 reference: {cases} cases, the 8-bit activation misses the 16-bit tolerance in {fails8}");
+    assert!(fails8 * 2 > cases, "the tolerance must be one the 8-bit activation cannot keep: it missed only {fails8} of {cases}");
+}
+
+/// 16-bit activations whose values are integers with |max| = 32767 in every group quantize to themselves with scale exactly 1. With the
+/// weight scales 0.5, 1 and 2 every term is a multiple of 0.5 and the sum of the magnitudes of a row of at most 3 blocks is at most
+/// 24 groups * (32767 + 31 * 1023) * 4 (a code 3 at scale 2) = 6_190_080, that is 12_380_160 halves, below 2^24: every partial sum is exact
+/// in f32 in any order, so every path must EQUAL the f64 reference.
+#[test]
+fn a77_tq16_kernels_equal_the_float_reference_exactly_on_exact_data() {
+    use crate::native::kernels::lowbit_dot_generic as gen;
+    let mut rng = Rng(0x0A77_5A5A_1234_4321);
+    for dt in FORMATS {
+        let bb = dt.block().1;
+        for nb in [1usize, 2, 3] {
+            for trial in 0..8 {
+                let mut row = random_row(dt, &mut rng, nb, true);
+                for b in 0..nb {
+                    let d = [0.5f32, 1.0, 2.0][(rng.next() % 3) as usize];
+                    row[b * bb + d_off(dt)..b * bb + d_off(dt) + 2].copy_from_slice(&f16le(d));
+                }
+                let x: Vec<f32> = (0..nb * 256).map(|i| if i % 32 == 5 { 32767.0 } else { (rng.next() % 2047) as i32 as f32 - 1023.0 }).collect();
+                let act = Act::new_tq(dt, &x, true);
+                assert!(act.d.iter().all(|d| *d == 1.0) && act.bsums.iter().zip(&x).all(|(q, v)| *q as f32 == *v), "{dt:?}: the activation is exact");
+                let mut want = 0f64;
+                for (b, blk) in row.chunks_exact(bb).enumerate() {
+                    let w = spec_block(dt, blk);
+                    for j in 0..256 {
+                        want += w[j] * x[b * 256 + j] as f64;
+                    }
+                }
+                let want = want as f32;
+                assert_eq!(dot_row(dt, &row, &x), want, "{dt:?} float path, nb {nb} trial {trial}");
+                assert_eq!(dot_row_q(dt, &row, &act), want, "{dt:?} dispatch x1, nb {nb} trial {trial}");
+                assert_eq!(dot_row_q_impl(dt, &row, &act), want, "{dt:?} generic, nb {nb} trial {trial}");
+                let (k4, k8) = (dot_row_q_x4(dt, &row, [&act; 4]), dot_row_q_x8(dt, &row, [&act; 8]));
+                assert!(k4.iter().all(|v| *v == want), "{dt:?} x4 {k4:?} vs {want}");
+                assert!(k8.iter().all(|v| *v == want), "{dt:?} x8 {k8:?} vs {want}");
+                let (g4, g8) = (gen::<4>(dt, &row, [&act; 4]), gen::<8>(dt, &row, [&act; 8]));
+                assert!(g4.iter().all(|v| *v == want) && g8.iter().all(|v| *v == want), "{dt:?} the Rust code x4 {g4:?} x8 {g8:?} vs {want}");
+            }
+        }
+    }
+}
+
+/// Strict equality (bits, not a tolerance) of the 16-bit kernels: 1, 4 and 8 activations, the dispatch (AVX2 where the CPU has it) and the
+/// Rust code, on random rows and on the adversarial ones: every weight at its top or at its bottom against activations that are all at
+/// +amax or all at -amax, all-zero weights, an all-zero activation, a group of zeros inside an ordinary activation, groups whose
+/// magnitudes are six orders apart, a block of weights with scale 0, and every block count from 1 to 9 (a row is always whole blocks of
+/// 256: the formats do not allow another length).
+#[test]
+fn a77_tq16_kernels_1_4_8_and_the_avx2_kernel_are_strictly_equal() {
+    fn same(dt: Dtype, row: &[u8], r8: [&Act; 8], what: &str) {
+        use crate::native::kernels::lowbit_dot_generic as gen;
+        let r4: [&Act; 4] = std::array::from_fn(|i| r8[i + 3]);
+        let (g8, g4) = (gen::<8>(dt, row, r8), gen::<4>(dt, row, r4));
+        let (k8, k4) = (dot_row_q_x8(dt, row, r8), dot_row_q_x4(dt, row, r4));
+        for k in 0..8 {
+            let want = gen::<1>(dt, row, [r8[k]])[0].to_bits();
+            assert_eq!(dot_row_q(dt, row, r8[k]).to_bits(), want, "{dt:?} dispatch x1 act {k}, {what}");
+            assert_eq!(dot_row_q_impl(dt, row, r8[k]).to_bits(), want, "{dt:?} generic entry act {k}, {what}");
+            assert_eq!(g8[k].to_bits(), want, "{dt:?} the Rust code x8 act {k}, {what}");
+            assert_eq!(k8[k].to_bits(), want, "{dt:?} dispatch x8 act {k}, {what}");
+            if (3..7).contains(&k) {
+                assert_eq!(g4[k - 3].to_bits(), want, "{dt:?} the Rust code x4 act {k}, {what}");
+                assert_eq!(k4[k - 3].to_bits(), want, "{dt:?} dispatch x4 act {k}, {what}");
+            }
+        }
+    }
+    let mut rng = Rng(0x0A77_BEEF_0A77_0003);
+    for dt in FORMATS {
+        let bb = dt.block().1;
+        let random_acts = |rng: &mut Rng, n: usize| -> Vec<Act> {
+            (0..8).map(|k| Act::new_tq(dt, &(0..n).map(|_| rng.f() * (0.5 + k as f32)).collect::<Vec<f32>>(), true)).collect()
+        };
+        for nb in 1..=9 {
+            for _ in 0..12 {
+                let acts = random_acts(&mut rng, nb * 256);
+                let row = random_row(dt, &mut rng, nb, false);
+                same(dt, &row, std::array::from_fn(|i| &acts[i]), &format!("{nb} random blocks"));
+            }
+        }
+        // adversarial activations for rows of 3 blocks
+        let n = 3 * 256;
+        let mut hard: Vec<(String, Act)> = Vec::new();
+        for sign in [1.0f32, -1.0] {
+            let a = Act::new_tq(dt, &vec![sign * 3.1; n], true);
+            assert!(a.bsums.iter().all(|q| *q == sign as i16 * 32767), "every value at the end of the range");
+            hard.push((format!("all at {sign} * amax"), a));
+        }
+        hard.push(("all zeros".into(), Act::new_tq(dt, &vec![0f32; n], true)));
+        let mut hole: Vec<f32> = (0..n).map(|_| rng.f()).collect();
+        hole[32..64].fill(0.0);
+        hole[9 * 32..10 * 32].fill(0.0);
+        hard.push(("two groups of zeros".into(), Act::new_tq(dt, &hole, true)));
+        let far: Vec<f32> = (0..n).map(|i| rng.f() * [1e-3f32, 1e3, 1.0][i / 32 % 3]).collect();
+        hard.push(("groups six orders apart".into(), Act::new_tq(dt, &far, true)));
+        let spike: Vec<f32> = (0..n).map(|i| if i % 32 == (i / 32) % 32 { -7.0 } else { 0.0 }).collect();
+        hard.push(("one value per group".into(), Act::new_tq(dt, &spike, true)));
+        let mixed = random_acts(&mut rng, n);
+        let mut rows: Vec<(String, Vec<u8>)> = Vec::new();
+        for fill in [0xFFu8, 0x00, 0xAA, 0x55, 128] {
+            let mut row = vec![fill; 3 * bb];
+            for b in 0..3 {
+                row[b * bb + d_off(dt)..b * bb + d_off(dt) + 2].copy_from_slice(&f16le(0.37));
+            }
+            rows.push((format!("fill {fill:#x}"), row));
+        }
+        let mut dead = random_row(dt, &mut rng, 3, false);
+        dead[bb + d_off(dt)..bb + d_off(dt) + 2].copy_from_slice(&f16le(0.0));
+        rows.push(("a block with scale 0".into(), dead));
+        rows.push(("random".into(), random_row(dt, &mut rng, 3, false)));
+        for (rname, row) in &rows {
+            for (aname, act) in &hard {
+                same(dt, row, [act; 8], &format!("{rname}, {aname}"));
+                // the hard activation beside ordinary ones, in every slot of the x4 window
+                same(dt, row, std::array::from_fn(|i| if i == 4 { act } else { &mixed[i] }), &format!("{rname}, {aname} in slot 4"));
+                if aname == "all zeros" {
+                    assert_eq!(dot_row_q(dt, row, act), 0.0, "{dt:?} {rname}: zeros give zero");
+                }
+            }
+        }
+        // all-zero weights (TQ2_0: every code 1; TQ1_0: the byte 128 is the digits 1 1 1 1 1) give zero against anything
+        let zero_w = if dt == Dtype::TQ2_0 { &rows[3].1 } else { &rows[4].1 };
+        for a in &mixed {
+            assert_eq!(dot_row_q(dt, zero_w, a), 0.0, "{dt:?}: all-zero weights");
+        }
+    }
+}
+
+/// NO OVERFLOW AT THE BOUND. The largest group sum the formats can produce: 32 values of +-32767 against 32 weights of +2 (TQ2_0, the
+/// code 3 that ggml reads as +2d) is 32 * 2 * 32767 = 2_097_088, and with trits 32 * 32767 = 1_048_544. Both fit in i32 (the AVX2 `madd`
+/// lanes hold at most 2 * 2 * 32767 each) and are below 2^24, so the conversion to f32 is exact. With scale 1 on both sides the row is
+/// `blocks * 256 * w * q`, exact in f32 (a multiple of 32767 * 64 with a small factor), and every path must return exactly that.
+#[test]
+fn a77_tq16_the_largest_sums_do_not_overflow() {
+    use crate::native::kernels::lowbit_dot_generic as gen;
+    assert!(32i64 * 2 * 32767 == 2_097_088 && 2_097_088 < (1 << 24) && 2_097_088 < i32::MAX as i64);
+    for dt in FORMATS {
+        let bb = dt.block().1;
+        // fill 0xFF: every TQ2_0 code is 3 (+2), every TQ1_0 trit is 2 (+1); fill 0: every weight is -1 in both
+        for (fill, w) in [(0xFFu8, if dt == Dtype::TQ2_0 { 2.0f64 } else { 1.0 }), (0x00, -1.0)] {
+            for nb in [1usize, 3, 8] {
+                let mut row = vec![fill; nb * bb];
+                for b in 0..nb {
+                    row[b * bb + d_off(dt)..b * bb + d_off(dt) + 2].copy_from_slice(&f16le(1.0));
+                }
+                assert!(spec_block(dt, &row[..bb]).iter().all(|v| *v == w), "{dt:?} fill {fill:#x}: every weight is {w}");
+                for sign in [1.0f32, -1.0] {
+                    let act = Act::new_tq(dt, &vec![sign * 32767.0; nb * 256], true);
+                    assert!(act.d.iter().all(|d| *d == 1.0) && act.bsums.iter().all(|q| *q == sign as i16 * 32767));
+                    let exact = (nb * 256) as f64 * w * sign as f64 * 32767.0;
+                    let want = exact as f32;
+                    assert_eq!(want as f64, exact, "the expected value is exact in f32");
+                    let what = format!("{dt:?} fill {fill:#x} sign {sign} blocks {nb}");
+                    assert_eq!(dot_row_q(dt, &row, &act), want, "{what}: dispatch x1");
+                    assert_eq!(dot_row_q_impl(dt, &row, &act), want, "{what}: generic entry");
+                    assert!(dot_row_q_x4(dt, &row, [&act; 4]).iter().all(|v| *v == want), "{what}: dispatch x4");
+                    assert!(dot_row_q_x8(dt, &row, [&act; 8]).iter().all(|v| *v == want), "{what}: dispatch x8");
+                    assert!(gen::<1>(dt, &row, [&act]).iter().chain(&gen::<4>(dt, &row, [&act; 4])).chain(&gen::<8>(dt, &row, [&act; 8])).all(|v| *v == want), "{what}: the Rust code");
+                }
+            }
+        }
+    }
+}
+
+/// One activation alone in the row: 32767 at `j` (scale exactly 1) and zeros elsewhere gives 32767 times weight `j`, for every `j` of two
+/// blocks, in every path: each element of the widened weights and each lane of the group sums is read at its own place.
+#[test]
+fn a77_tq16_one_weight_at_a_time() {
+    use crate::native::kernels::lowbit_dot_generic as gen;
+    let mut rng = Rng(0x0A77_0005);
+    for dt in FORMATS {
+        let bb = dt.block().1;
+        let row = random_row(dt, &mut rng, 2, true);
+        let w: Vec<f64> = row.chunks_exact(bb).flat_map(|blk| spec_block(dt, blk)).collect();
+        for j in 0..512 {
+            let x: Vec<f32> = (0..512).map(|i| if i == j { 32767.0 } else { 0.0 }).collect();
+            let act = Act::new_tq(dt, &x, true);
+            let want = (w[j] * 32767.0) as f32;
+            assert_eq!(dot_row_q(dt, &row, &act), want, "{dt:?} element {j}: dispatch x1");
+            assert_eq!(gen::<1>(dt, &row, [&act])[0], want, "{dt:?} element {j}: the Rust code");
+            assert!(dot_row_q_x4(dt, &row, [&act; 4]).iter().all(|v| *v == want), "{dt:?} element {j}: x4");
+            assert!(dot_row_q_x8(dt, &row, [&act; 8]).iter().all(|v| *v == want), "{dt:?} element {j}: x8");
+        }
+    }
+}
+
+/// The two widths do not mix in one call: the kernel follows the first activation and refuses an 8-bit one beside it.
+#[test]
+#[should_panic(expected = "8-bit activation")]
+fn a77_tq16_a_batch_of_mixed_widths_is_refused() {
+    let mut rng = Rng(5);
+    let row = random_row(Dtype::TQ1_0, &mut rng, 1, false);
+    let (wide, narrow) = (Act::new_tq(Dtype::TQ1_0, &[0.5f32; 256], true), Act::new_tq(Dtype::TQ1_0, &[0.5f32; 256], false));
+    dot_row_q_x4(Dtype::TQ1_0, &row, [&wide, &wide, &narrow, &wide]);
+}
+
+/// A 16-bit activation shorter than the row is refused, as the 8-bit one is.
+#[test]
+#[should_panic(expected = "shorter than the row")]
+fn a77_tq16_an_activation_shorter_than_the_row_is_refused() {
+    let mut rng = Rng(3);
+    let row = random_row(Dtype::TQ2_0, &mut rng, 2, false);
+    let act = Act::new_tq(Dtype::TQ2_0, &[0.5f32; 256], true);
+    dot_row_q(Dtype::TQ2_0, &row, &act);
+}
+
 
 // =====================================================================================================================
 // a tiny model with these weights: the format end to end
